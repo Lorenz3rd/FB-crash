@@ -8,11 +8,11 @@ const N = Number(process.argv[2] ?? 1000);
 const physical = (v: number): Partial<Stats> => ({ speed: v, acceleration: v, agility: v, strength: v, carrying: v });
 
 const backs: { name: string; stats: Partial<Stats> }[] = [
-  { name: 'Low stats (68), high Insight (95)', stats: { ...physical(68), insight: 95 } },
-  { name: 'Low stats (68), low Insight (15)', stats: { ...physical(68), insight: 15 } },
-  { name: 'Average stats (82), average Insight (65)', stats: { ...physical(82), insight: 65 } },
-  { name: 'High stats (92), high Insight (95)', stats: { ...physical(92), insight: 95 } },
-  { name: 'High stats (92), low Insight (15)', stats: { ...physical(92), insight: 15 } },
+  { name: 'Low stats (68), high Offensive Insight (95)', stats: { ...physical(68), offensiveInsight: 95 } },
+  { name: 'Low stats (68), low Offensive Insight (15)', stats: { ...physical(68), offensiveInsight: 15 } },
+  { name: 'Average stats (82), average Offensive Insight (65)', stats: { ...physical(82), offensiveInsight: 65 } },
+  { name: 'High stats (92), high Offensive Insight (95)', stats: { ...physical(92), offensiveInsight: 95 } },
+  { name: 'High stats (92), low Offensive Insight (15)', stats: { ...physical(92), offensiveInsight: 15 } },
 ];
 
 for (const defId of ['cover-3', 'cover-1']) {

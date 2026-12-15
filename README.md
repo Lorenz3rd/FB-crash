@@ -44,7 +44,8 @@ For now every player is a generic humanoid built from a position template (`src/
 | agility | Keeps speed through sharp cuts, helps break tackles |
 | strength | Blocking and shedding power, breaking tackles, falling forward |
 | awareness | Reaction speed: get-off at the snap, how fast defenders read run vs pass, how fast the QB works through reads and feels pressure, how fast receivers pick up the ball |
-| insight | Decision quality: how often the player makes the best choice (see below) |
+| offensiveInsight | Decision quality on offense: running paths and gaps, QB reads (see Insight below) |
+| defensiveInsight | Decision quality on defense: chase angles, biting on route breaks, which receiver to cover in a zone |
 | throwPower | Ball speed and max throw distance |
 | throwAccuracy | How close throws land to where the QB aimed |
 | catching | Catch chance, and interception chance for defenders |
@@ -57,13 +58,18 @@ For now every player is a generic humanoid built from a position template (`src/
 
 ## Insight
 
-Insight makes players feel human: they don't always make the optimal decision. Every time a player makes a choice, Insight sets the chance it's the best one (Insight 95 ≈ 93%, 65 ≈ 66%, 20 ≈ 34%).
+Insight makes players feel human: they don't always make the optimal decision. Every player has two Insight stats, **Offensive Insight** for decisions made on offense and **Defensive Insight** for decisions made on defense. Every time a player makes a choice, the matching Insight sets the chance it's the best one (95 ≈ 93%, 65 ≈ 66%, 20 ≈ 34%). The generic humanoids have their side's Insight at the position's normal level and the other side's at 35.
 
+**Offensive Insight**
 - **Ball carriers** pick which gap to hit at the line, then keep re-reading the field and choosing a path. A bad read sends them down a different lane, which in traffic can run them straight into a defender. Low-Insight runners also take longer to correct.
 - **QBs** judge how open each receiver is. A bad read misjudges it, usually overconfidently, so they force throws into coverage or pass up open receivers.
-- **Pursuing defenders** choose a chase angle. A bad read under- or over-runs the ball carrier.
 
-Running back test (`npm run insight-test`, 1,000 carries vs Cover 3):
+**Defensive Insight**
+- **Pursuing defenders** choose a chase angle. A bad read under- or over-runs the ball carrier.
+- **Coverage defenders** decide whether to trust a receiver's route break. A bad read bites and keeps running the wrong way for a moment.
+- **Zone defenders** decide which receiver in their area to cover.
+
+Running back test of Offensive Insight (`npm run insight-test`, 1,000 carries vs Cover 3):
 
 | Running back | Avg | Middle 50% | Stuffed (≤1 yd) | 15+ yds |
 | --- | --- | --- | --- | --- |
@@ -72,6 +78,8 @@ Running back test (`npm run insight-test`, 1,000 carries vs Cover 3):
 | High stats, high Insight | 13.2 | 2.9 to 7 | 2% | 13% |
 
 The low-stat, high-Insight back gains almost the same every carry. The high-stat, low-Insight back is boom or bust, with some long runs and more carries stuffed than a smart back with the same stats.
+
+Defensive Insight: with every defender at 15, Quick Slants vs Cover 1 completes 58% of passes; at 95 it drops to 47%.
 
 ## Play calls
 
@@ -104,7 +112,7 @@ Every play uses a seeded random generator, so the same seed always gives the sam
 See [docs/sim-results.md](docs/sim-results.md). In short:
 
 - Inside Run gains about 3.3 yards a carry against both coverages and gets stuffed by the blitz.
-- Quick Slants are best against Cover 3 (72% completions).
+- Quick Slants are best against Cover 3 (68% completions).
 - Deep Shot hits big plays against Cover 1, is forced into checkdowns by Cover 3, and is boom or bust against the blitz (26% sacks, 23% explosive plays).
 - Changing player stats moves results the way you'd expect (faster receivers, better blockers, better tacklers and so on).
 

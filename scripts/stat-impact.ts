@@ -51,14 +51,19 @@ const experiments: Experiment[] = [
     apply: (o, d, l) => [withStats(o, ['RB'], set(l, ['agility', 'strength', 'speed'], 60, 95)), d],
   },
   {
-    label: 'Running back Insight (15 vs 95)',
+    label: 'Running back Offensive Insight (15 vs 95)',
     offense: 'inside-run', defense: 'cover-3', metric: 'stuffRate',
-    apply: (o, d, l) => [withStats(o, ['RB'], set(l, ['insight'], 15, 95)), d],
+    apply: (o, d, l) => [withStats(o, ['RB'], set(l, ['offensiveInsight'], 15, 95)), d],
   },
   {
-    label: 'QB Insight (15 vs 95)',
+    label: 'QB Offensive Insight (15 vs 95)',
     offense: 'quick-slants', defense: 'cover-1', metric: 'completionRate',
-    apply: (o, d, l) => [withStats(o, ['QB'], set(l, ['insight'], 15, 95)), d],
+    apply: (o, d, l) => [withStats(o, ['QB'], set(l, ['offensiveInsight'], 15, 95)), d],
+  },
+  {
+    label: 'Defensive Insight, all defenders (15 vs 95)',
+    offense: 'quick-slants', defense: 'cover-1', metric: 'completionRate',
+    apply: (o, d, l) => [o, withStats(d, ['DL1', 'DL2', 'LB1', 'LB2', 'CB1', 'CB2', 'S'], set(l, ['defensiveInsight'], 15, 95))],
   },
   {
     label: 'O-line run blocking (blocking, strength: 55 vs 95)',

@@ -8,7 +8,8 @@ export const STAT_KEYS = [
   'agility', // cutting, changing direction, making tacklers miss
   'strength', // blocking/shedding power, breaking tackles, falling forward
   'awareness', // reaction speed: get-off, reading run vs pass, noticing pressure and the ball
-  'insight', // decision quality: how often the player makes the best choice (path, throw, chase angle)
+  'offensiveInsight', // offensive decision quality: running paths and gaps, QB reads
+  'defensiveInsight', // defensive decision quality: chase angles, which receiver to cover in a zone
   'throwPower', // ball speed and max throw distance
   'throwAccuracy', // how close throws land to the aim point
   'catching', // catch chance, interceptions for defenders

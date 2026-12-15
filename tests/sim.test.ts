@@ -79,15 +79,15 @@ describe('stats drive outcomes', () => {
   });
 });
 
-describe('insight', () => {
+describe('offensive insight', () => {
   const N = 400;
   const physical = (v: number) => ({ speed: v, acceleration: v, agility: v, strength: v, carrying: v });
   const carry = (stats: object) =>
     runMatchup(withStats(offense, ['RB'], stats), defense, findOffense('inside-run'), findDefense('cover-3'), N, 11).summary;
 
   it('a low-stat, high-Insight back is more consistent than a high-stat, low-Insight back', () => {
-    const steady = carry({ ...physical(68), insight: 95 });
-    const wild = carry({ ...physical(92), insight: 15 });
+    const steady = carry({ ...physical(68), offensiveInsight: 95 });
+    const wild = carry({ ...physical(92), offensiveInsight: 15 });
     expect(steady.stdDevYards).toBeLessThan(wild.stdDevYards / 2);
     expect(steady.p75Yards - steady.p25Yards).toBeLessThan(wild.p75Yards - wild.p25Yards);
     expect(wild.explosiveRate).toBeGreaterThan(steady.explosiveRate);
@@ -95,10 +95,24 @@ describe('insight', () => {
 
   it('low-Insight backs run into defenders early more often', () => {
     for (const v of [68, 92]) {
-      const smart = carry({ ...physical(v), insight: 95 });
-      const reckless = carry({ ...physical(v), insight: 15 });
+      const smart = carry({ ...physical(v), offensiveInsight: 95 });
+      const reckless = carry({ ...physical(v), offensiveInsight: 15 });
       expect(reckless.stuffRate).toBeGreaterThan(smart.stuffRate + 0.04);
     }
+  });
+});
+
+describe('defensive insight', () => {
+  const all = ['DL1', 'DL2', 'LB1', 'LB2', 'CB1', 'CB2', 'S'] as const;
+  const vs = (off: string, def: string, v: number) =>
+    runMatchup(offense, withStats(defense, [...all], { defensiveInsight: v }), findOffense(off), findDefense(def), 400, 7).summary;
+
+  it('man defenders who bite on route breaks give up more completions', () => {
+    expect(vs('quick-slants', 'cover-1', 15).completionRate!).toBeGreaterThan(vs('quick-slants', 'cover-1', 95).completionRate! + 0.05);
+  });
+
+  it('defenders with bad chase angles give up more yards on runs', () => {
+    expect(vs('inside-run', 'cover-3', 15).avgYards).toBeGreaterThan(vs('inside-run', 'cover-3', 95).avgYards);
   });
 });
 

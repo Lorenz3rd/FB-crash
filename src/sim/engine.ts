@@ -98,6 +98,15 @@ interface SimPlayer {
   /** Committed chase-angle error (1 = perfect angle) and when it's re-chosen. */
   chaseLead: number;
   chaseUntil: number;
+  /** Zone defenders: the receiver they've chosen to cover, and when they re-decide. */
+  zoneThreat: SimPlayer | null;
+  zoneUntil: number;
+  /** Receivers: when they last made a route break. */
+  cutAt: number;
+  /** Coverage defenders: last route break they reacted to, and how long they're fooled by it. */
+  cutHandled: number;
+  fooledUntil: number;
+  fooledVel: Vec;
   /** Seconds after the snap before this player moves (aware players get off faster). */
   getOff: number;
   history: Vec[];
@@ -130,7 +139,7 @@ const maxThrow = (s: Stats) => 35 + (s.throwPower / 100) * 30;
 const p01 = (n: number) => n / 100;
 
 /**
- * Chance a player makes the best available decision, from their Insight.
+ * Chance a player makes the best available decision, from their Offensive or Defensive Insight.
  * Insight 95 ≈ 93%, 65 ≈ 66%, 20 ≈ 34%.
  */
 export const optimalChance = (insight: number) => 0.25 + 0.73 * Math.pow(p01(insight), 1.3);
@@ -211,6 +220,12 @@ export class PlaySim {
       pathUntil: -1,
       chaseLead: 1,
       chaseUntil: -1,
+      zoneThreat: null,
+      zoneUntil: -1,
+      cutAt: -1,
+      cutHandled: -1,
+      fooledUntil: -1,
+      fooledVel: vec(0, 0),
       getOff: clamp(this.rng.normal(0.2 - p01(def.stats.awareness) * 0.15, 0.07), 0, 0.4),
       history: [],
     };
@@ -490,7 +505,7 @@ export class PlaySim {
     if (pressured) {
       if (perceived(best) > -0.6) return this.throwBall(qb, best, true);
       // Smart QBs throw it away instead of taking the sack.
-      if (pressure < 0.15 && this.rng.chance(optimalChance(qb.s.insight) * 0.15)) return this.throwAway(qb);
+      if (pressure < 0.15 && this.rng.chance(optimalChance(qb.s.offensiveInsight) * 0.15)) return this.throwAway(qb);
       return;
     }
     if (readIdx >= reads.length) {
@@ -515,7 +530,7 @@ export class PlaySim {
     if (m === undefined) {
       const qb = this.p('QB');
       // A good read sees the field as it is; a bad one can be badly wrong.
-      m = this.rng.chance(optimalChance(qb.s.insight)) ? this.rng.normal(0, 0.15) : this.rng.normal(0.8, 2.5); // bad reads lean overconfident
+      m = this.rng.chance(optimalChance(qb.s.offensiveInsight)) ? this.rng.normal(0, 0.15) : this.rng.normal(0.8, 2.5); // bad reads lean overconfident
       this.qbMisread.set(r, m);
     }
     return m;
@@ -615,6 +630,7 @@ export class PlaySim {
       p.routeIdx++;
       if (p.routeIdx < p.route.length) {
         p.routeDir = norm(sub(p.route[p.routeIdx], prev));
+        p.cutAt = this.t;
         // Crisp route runners keep more speed through the cut.
         p.vel = scale(p.vel, 0.3 + 0.6 * p01(p.s.routeRunning));
       }
@@ -682,7 +698,7 @@ export class PlaySim {
     let best = options[0];
     for (const o of options) if (o.score > best.score) best = o;
     let choice = best;
-    if (!this.rng.chance(optimalChance(p.s.insight))) {
+    if (!this.rng.chance(optimalChance(p.s.offensiveInsight))) {
       // A poor read: pick some other forward lane without really seeing what's there.
       // In space that costs little; in traffic it can run straight into a defender.
       const forwardish = options.filter((o) => o !== best && o.dir.x > 0.3);
@@ -690,7 +706,7 @@ export class PlaySim {
     }
     p.pathDir = choice.dir;
     // High-Insight runners re-read the field more often; bad reads take a moment to correct.
-    p.pathUntil = this.t + 0.2 + (1 - p01(p.s.insight)) * 0.3 + (choice === best ? 0 : 0.15);
+    p.pathUntil = this.t + 0.2 + (1 - p01(p.s.offensiveInsight)) * 0.3 + (choice === best ? 0 : 0.15);
     return scale(choice.dir, p.maxSpeed);
   }
 
@@ -711,7 +727,7 @@ export class PlaySim {
       return -danger;
     };
     const ranked = [...gaps].sort((a, b) => score(b) - score(a));
-    return this.rng.chance(optimalChance(p.s.insight)) ? ranked[0] : this.rng.pick(ranked.slice(1));
+    return this.rng.chance(optimalChance(p.s.offensiveInsight)) ? ranked[0] : this.rng.pick(ranked.slice(1));
   }
 
   /** Score a fan of headings by forward gain vs nearby danger (the "true" value of each path). */
@@ -822,14 +838,32 @@ export class PlaySim {
       }
     }
     if (this.t >= d.chaseUntil) {
-      d.chaseLead = this.rng.chance(optimalChance(d.s.insight)) ? 1 : this.rng.range(0, 1.6);
+      d.chaseLead = this.rng.chance(optimalChance(d.s.defensiveInsight)) ? 1 : this.rng.range(0, 1.6);
       d.chaseUntil = this.t + 0.4;
     }
     const lead = meetT * d.chaseLead;
     return this.steer(d, add(target.pos, scale(target.vel, lead)), 1, false);
   }
 
+  /**
+   * When a receiver breaks off their route, the defender decides whether to
+   * trust it. Low Defensive Insight defenders often bite and keep running the
+   * old way for a moment.
+   */
+  private bitOnCut(d: SimPlayer, target: SimPlayer): Vec | null {
+    if (target.cutAt > d.cutHandled) {
+      d.cutHandled = target.cutAt;
+      if (!this.rng.chance(optimalChance(d.s.defensiveInsight))) {
+        d.fooledUntil = this.t + 0.45;
+        d.fooledVel = d.vel;
+      }
+    }
+    return this.t < d.fooledUntil ? d.fooledVel : null;
+  }
+
   private manCoverage(d: SimPlayer, target: SimPlayer): Vec {
+    const fooled = this.bitOnCut(d, target);
+    if (fooled) return fooled;
     const react = this.reaction(d);
     const seen = this.pastAt(target, react);
     const seenVel = this.velAt(target, react);
@@ -845,17 +879,23 @@ export class PlaySim {
     const home = vec(this.los + a.dx, a.y);
     if (this.t < d.readAt && !a.deep) return this.steer(d, d.start, 0.3); // read step before dropping
     const react = this.reaction(d);
-    let threat: SimPlayer | null = null;
-    let best = -Infinity;
+    const threats: { r: SimPlayer; score: number }[] = [];
     for (const r of this.offense_()) {
       if (!this.isRouteRunner(r) && !(this.offPlay.type === 'run' && r.slot === 'RB')) continue;
       const seen = this.pastAt(r, react);
       if (dist(seen, home) > a.radius * 1.25) continue;
-      const score = a.deep ? seen.x : -dist(seen, home);
-      if (score > best) {
-        best = score;
-        threat = r;
-      }
+      threats.push({ r, score: a.deep ? seen.x : -dist(seen, home) });
+    }
+    // Which receiver to cover is a decision: Defensive Insight sets how often it's the right one.
+    if (this.t >= d.zoneUntil || !threats.some((x) => x.r === d.zoneThreat)) {
+      threats.sort((x, y) => y.score - x.score);
+      d.zoneThreat = threats.length === 0 ? null : threats.length === 1 || this.rng.chance(optimalChance(d.s.defensiveInsight)) ? threats[0].r : this.rng.pick(threats.slice(1)).r;
+      d.zoneUntil = this.t + 0.4;
+    }
+    const threat = d.zoneThreat;
+    if (threat) {
+      const fooled = this.bitOnCut(d, threat);
+      if (fooled) return fooled;
     }
     if (!threat) return this.steer(d, home, 0.9);
     const seen = this.pastAt(threat, react);
