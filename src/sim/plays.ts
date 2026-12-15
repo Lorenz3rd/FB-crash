@@ -1,0 +1,172 @@
+import { DefSlot, OffSlot } from './types';
+
+/**
+ * Plays are plain data so new ones can be added without touching the engine.
+ * Offsets are in yards. `dx` is distance from the line of scrimmage
+ * (negative = offense's backfield, positive = downfield). `y` is the absolute
+ * spot across the 40-yard-wide field (20 = middle).
+ */
+export interface Spot {
+  dx: number;
+  y: number;
+}
+
+/**
+ * A route is a list of points relative to where the receiver lines up.
+ * `in` is measured toward the middle of the field, so the same route works
+ * for a receiver on either side.
+ */
+export interface RoutePoint {
+  dx: number;
+  in: number;
+}
+
+export interface OffensivePlay {
+  id: string;
+  name: string;
+  description: string;
+  type: 'run' | 'pass';
+  formation: Record<OffSlot, Spot>;
+  /** Pass plays: who runs which route. Slots without a route block. */
+  routes?: Partial<Record<OffSlot, RoutePoint[]>>;
+  /** Pass plays: order the QB reads targets. */
+  progression?: OffSlot[];
+  /** Pass plays: QB's drop spot (dx from line of scrimmage). */
+  dropDx?: number;
+  /** Pass plays: seconds after the snap the QB starts reading. */
+  readStart?: number;
+  /** Run plays: where across the field the back aims to hit the line. */
+  runLaneY?: number;
+}
+
+export type DefAssignment =
+  | { kind: 'rush' }
+  | { kind: 'man'; target: OffSlot }
+  | { kind: 'zone'; dx: number; y: number; radius: number; deep?: boolean };
+
+export interface DefAlignment {
+  dx: number;
+  /** Absolute spot across the field, or line up over an offensive player. */
+  y?: number;
+  over?: OffSlot;
+}
+
+export interface DefensivePlay {
+  id: string;
+  name: string;
+  description: string;
+  alignment: Record<DefSlot, DefAlignment>;
+  assignments: Record<DefSlot, DefAssignment>;
+}
+
+const LINE = { C: { dx: -0.6, y: 20 }, LG: { dx: -0.6, y: 18.6 }, RG: { dx: -0.6, y: 21.4 } };
+const WIDE = { X: { dx: -0.6, y: 6 }, Z: { dx: -0.6, y: 34 } };
+
+export const OFFENSIVE_PLAYS: OffensivePlay[] = [
+  {
+    id: 'inside-run',
+    name: 'Inside Run',
+    description: 'QB hands off to the running back, who hits the gap between the center and right guard. Linemen drive-block, receivers block the corners.',
+    type: 'run',
+    formation: { ...LINE, ...WIDE, QB: { dx: -1.3, y: 20 }, RB: { dx: -5.5, y: 20 } },
+    runLaneY: 20.8,
+  },
+  {
+    id: 'quick-slants',
+    name: 'Quick Slants',
+    description: 'Short, fast pass. Both receivers run slants and the back leaks to the flat. QB reads X, then Z, then the back.',
+    type: 'pass',
+    formation: { ...LINE, ...WIDE, QB: { dx: -4.5, y: 20 }, RB: { dx: -5, y: 21.8 } },
+    routes: {
+      X: [{ dx: 2.5, in: 0 }, { dx: 6, in: 5 }, { dx: 9, in: 10 }],
+      Z: [{ dx: 2.5, in: 0 }, { dx: 6, in: 5 }, { dx: 9, in: 10 }],
+      RB: [{ dx: -2, in: -6 }, { dx: 2, in: -14 }, { dx: 5, in: -16 }],
+    },
+    progression: ['X', 'Z', 'RB'],
+    dropDx: -5.5,
+    readStart: 0.5,
+  },
+  {
+    id: 'deep-shot',
+    name: 'Deep Shot',
+    description: 'Shot downfield. X runs a go route, Z runs a post, the back runs a short checkdown. QB looks post, then go, then checkdown.',
+    type: 'pass',
+    formation: { ...LINE, ...WIDE, QB: { dx: -4.5, y: 20 }, RB: { dx: -5, y: 21.8 } },
+    routes: {
+      X: [{ dx: 45, in: 1 }],
+      Z: [{ dx: 11, in: 0 }, { dx: 35, in: 11 }],
+      RB: [{ dx: -1, in: 2 }, { dx: 3, in: 3 }, { dx: 4, in: 3 }],
+    },
+    progression: ['Z', 'X', 'RB'],
+    dropDx: -7.5,
+    readStart: 1.9,
+  },
+];
+
+export const DEFENSIVE_PLAYS: DefensivePlay[] = [
+  {
+    id: 'cover-1',
+    name: 'Cover 1 Man',
+    description: 'Corners lock onto the receivers, one linebacker covers the back, the other sits in the middle, and the safety guards deep.',
+    alignment: {
+      DL1: { dx: 0.8, y: 17.8 }, DL2: { dx: 0.8, y: 22.2 },
+      LB1: { dx: 4.5, y: 15 }, LB2: { dx: 4.5, y: 25 },
+      CB1: { dx: 2.5, over: 'X' }, CB2: { dx: 2.5, over: 'Z' },
+      S: { dx: 12, y: 20 },
+    },
+    assignments: {
+      DL1: { kind: 'rush' }, DL2: { kind: 'rush' },
+      LB1: { kind: 'zone', dx: 6, y: 20, radius: 7 },
+      LB2: { kind: 'man', target: 'RB' },
+      CB1: { kind: 'man', target: 'X' }, CB2: { kind: 'man', target: 'Z' },
+      S: { kind: 'zone', dx: 15, y: 20, radius: 16, deep: true },
+    },
+  },
+  {
+    id: 'cover-3',
+    name: 'Cover 3 Zone',
+    description: 'Corners and safety each guard a deep third of the field. Linebackers cover the short middle and flats. Gives up short throws, takes away the deep ball.',
+    alignment: {
+      DL1: { dx: 0.8, y: 17.8 }, DL2: { dx: 0.8, y: 22.2 },
+      LB1: { dx: 4.5, y: 15 }, LB2: { dx: 4.5, y: 25 },
+      CB1: { dx: 7, over: 'X' }, CB2: { dx: 7, over: 'Z' },
+      S: { dx: 12, y: 20 },
+    },
+    assignments: {
+      DL1: { kind: 'rush' }, DL2: { kind: 'rush' },
+      LB1: { kind: 'zone', dx: 6, y: 13, radius: 7 },
+      LB2: { kind: 'zone', dx: 6, y: 27, radius: 7 },
+      CB1: { kind: 'zone', dx: 15, y: 7, radius: 9, deep: true },
+      CB2: { kind: 'zone', dx: 15, y: 33, radius: 9, deep: true },
+      S: { kind: 'zone', dx: 17, y: 20, radius: 8, deep: true },
+    },
+  },
+  {
+    id: 'blitz',
+    name: 'Linebacker Blitz',
+    description: 'Both linebackers rush with the linemen (4 rushers vs 3 blockers). Corners press the receivers man-to-man and the safety covers the back. No deep help.',
+    alignment: {
+      DL1: { dx: 0.8, y: 17.8 }, DL2: { dx: 0.8, y: 22.2 },
+      LB1: { dx: 3, y: 16.5 }, LB2: { dx: 3, y: 23.5 },
+      CB1: { dx: 1.5, over: 'X' }, CB2: { dx: 1.5, over: 'Z' },
+      S: { dx: 8, y: 21 },
+    },
+    assignments: {
+      DL1: { kind: 'rush' }, DL2: { kind: 'rush' },
+      LB1: { kind: 'rush' }, LB2: { kind: 'rush' },
+      CB1: { kind: 'man', target: 'X' }, CB2: { kind: 'man', target: 'Z' },
+      S: { kind: 'man', target: 'RB' },
+    },
+  },
+];
+
+export const findOffense = (id: string) => {
+  const p = OFFENSIVE_PLAYS.find((x) => x.id === id);
+  if (!p) throw new Error(`Unknown offensive play "${id}". Options: ${OFFENSIVE_PLAYS.map((x) => x.id).join(', ')}`);
+  return p;
+};
+export const findDefense = (id: string) => {
+  const p = DEFENSIVE_PLAYS.find((x) => x.id === id);
+  if (!p) throw new Error(`Unknown defensive play "${id}". Options: ${DEFENSIVE_PLAYS.map((x) => x.id).join(', ')}`);
+  return p;
+};

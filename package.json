@@ -1,0 +1,24 @@
+{
+  "name": "fb-crash",
+  "version": "1.0.0",
+  "description": "7v7 football party game: stats-driven play simulation",
+  "directories": {
+    "test": "tests"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p .",
+    "matchups": "tsx scripts/matchups.ts",
+    "play": "tsx scripts/play.ts",
+    "stat-impact": "tsx scripts/stat-impact.ts"
+  },
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "private": true,
+  "type": "module"
+}

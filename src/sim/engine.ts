@@ -1,0 +1,1074 @@
+import { DefAssignment, DefensivePlay, OffensivePlay } from './plays';
+import { Rng } from './rng';
+import { DEF_SLOTS, DefenseLineup, DefSlot, FIELD, OFF_SLOTS, OffenseLineup, OffSlot, PlayerDef, Stats } from './types';
+import { add, clamp, clampLen, dist, distToSegment, fromAngle, len, lerp, norm, scale, sub, Vec, vec } from './vec';
+
+/*
+ * Tick-based simulation of a single snap.
+ *
+ * Every tick (default 1/20 s) each player picks where they want to go based on
+ * their role, then moves with limits set by their stats. Blocks, throws,
+ * catches and tackles are resolved with dice rolls whose odds come from the
+ * players involved. Nothing is scripted: the result falls out of the stats.
+ */
+
+export interface SimOptions {
+  seed: number;
+  /** Yard line the ball is snapped from (offense moves toward 100). */
+  lineOfScrimmage?: number;
+  /** Store every tick's positions so the play can be replayed. */
+  record?: boolean;
+  dt?: number;
+  maxTime?: number;
+}
+
+export type ResultKind = 'run' | 'complete' | 'incomplete' | 'interception' | 'sack' | 'fumble';
+
+export interface PlayEvent {
+  t: number;
+  text: string;
+}
+
+export interface FramePlayer {
+  id: string;
+  slot: string;
+  side: 'off' | 'def';
+  x: number;
+  y: number;
+  engaged: boolean;
+}
+
+export interface Frame {
+  t: number;
+  players: FramePlayer[];
+  ball: { x: number; y: number; z: number };
+}
+
+export interface PlayResult {
+  offensePlay: string;
+  defensePlay: string;
+  seed: number;
+  kind: ResultKind;
+  yards: number;
+  touchdown: boolean;
+  turnover: boolean;
+  passAttempted: boolean;
+  target?: OffSlot;
+  airYards?: number;
+  brokenTackles: number;
+  duration: number;
+  events: PlayEvent[];
+  frames?: Frame[];
+}
+
+type Side = 'off' | 'def';
+
+interface SimPlayer {
+  id: string;
+  slot: OffSlot | DefSlot;
+  side: Side;
+  def: PlayerDef;
+  s: Stats;
+  pos: Vec;
+  vel: Vec;
+  maxSpeed: number;
+  accel: number;
+  /** Absolute route waypoints for route runners. */
+  route: Vec[];
+  routeIdx: number;
+  routeDir: Vec;
+  assignment?: DefAssignment;
+  engagedWith: SimPlayer | null;
+  engagedAt: number;
+  /** Run plays: the defender this blocker is assigned at the snap. */
+  blockTarget: SimPlayer | null;
+  stunnedUntil: number;
+  shedImmuneUntil: number;
+  slowUntil: number;
+  /** When a defender notices a throw / catch and reacts to it. */
+  reactAt: number;
+  /** When a defender has diagnosed run vs pass (aware players read it sooner). */
+  readAt: number;
+  start: Vec;
+  tipChecked: boolean;
+  armTackleTried: boolean;
+  /** Seconds after the snap before this player moves (aware players get off faster). */
+  getOff: number;
+  history: Vec[];
+}
+
+interface Ball {
+  state: 'held' | 'air' | 'dead';
+  carrier: SimPlayer | null;
+  from: Vec;
+  to: Vec;
+  launchT: number;
+  arriveT: number;
+  peak: number;
+  target: SimPlayer | null;
+}
+
+interface ThrowOption {
+  receiver: SimPlayer;
+  aim: Vec;
+  flightTime: number;
+  airDist: number;
+  separation: number;
+}
+
+// ---- Stat → physical value conversions (all in yards and seconds) ----
+const topSpeed = (s: Stats) => 5.5 + (s.speed / 100) * 4.5; // ~7.5 yd/s lineman, ~9.5 yd/s burner
+const accelRate = (s: Stats) => 5 + (s.acceleration / 100) * 7;
+const ballSpeed = (s: Stats) => 15 + (s.throwPower / 100) * 11;
+const maxThrow = (s: Stats) => 35 + (s.throwPower / 100) * 30;
+const p01 = (n: number) => n / 100;
+const TACKLE_RANGE = 1.7;
+
+export class PlaySim {
+  readonly dt: number;
+  readonly maxTime: number;
+  readonly los: number;
+  t = 0;
+  private rng: Rng;
+  private players: SimPlayer[] = [];
+  private bySlot = new Map<string, SimPlayer>();
+  private ball: Ball;
+  private events: PlayEvent[] = [];
+  private frames: Frame[] = [];
+  private result: PlayResult | null = null;
+  private passAttempted = false;
+  private passCompleted = false;
+  private brokenTackles = 0;
+  private handoffT = -1;
+  private qbMisread = new Map<SimPlayer, number>();
+  private throwTarget?: OffSlot;
+  private airYards?: number;
+  private historyTicks = 0;
+  private pressureSince = -1;
+  private pressureNoticed = false;
+
+  constructor(
+    readonly offense: OffenseLineup,
+    readonly defense: DefenseLineup,
+    readonly offPlay: OffensivePlay,
+    readonly defPlay: DefensivePlay,
+    readonly opts: SimOptions,
+  ) {
+    this.dt = opts.dt ?? 0.05;
+    this.maxTime = opts.maxTime ?? 12;
+    this.los = opts.lineOfScrimmage ?? 25;
+    this.rng = new Rng(opts.seed);
+    this.setup();
+    const qb = this.p('QB');
+    this.ball = { state: 'held', carrier: qb, from: qb.pos, to: qb.pos, launchT: 0, arriveT: 0, peak: 0, target: null };
+  }
+
+  // ------------------------------------------------------------------ setup
+
+  private p(slot: OffSlot | DefSlot): SimPlayer {
+    return this.bySlot.get(slot)!;
+  }
+
+  private makePlayer(slot: OffSlot | DefSlot, side: Side, def: PlayerDef, pos: Vec): SimPlayer {
+    const sp: SimPlayer = {
+      id: def.id,
+      slot,
+      side,
+      def,
+      s: def.stats,
+      pos,
+      vel: vec(0, 0),
+      maxSpeed: topSpeed(def.stats),
+      accel: accelRate(def.stats),
+      route: [],
+      routeIdx: 0,
+      routeDir: vec(1, 0),
+      engagedWith: null,
+      engagedAt: 0,
+      blockTarget: null,
+      stunnedUntil: 0,
+      shedImmuneUntil: 0,
+      slowUntil: 0,
+      reactAt: Infinity,
+      readAt: 0,
+      start: { ...pos },
+      tipChecked: false,
+      armTackleTried: false,
+      getOff: clamp(this.rng.normal(0.2 - p01(def.stats.awareness) * 0.15, 0.07), 0, 0.4),
+      history: [],
+    };
+    this.players.push(sp);
+    this.bySlot.set(slot, sp);
+    return sp;
+  }
+
+  private setup() {
+    const { los } = this;
+    for (const slot of OFF_SLOTS) {
+      const spot = this.offPlay.formation[slot];
+      const sp = this.makePlayer(slot, 'off', this.offense[slot], vec(los + spot.dx, spot.y));
+      const route = this.offPlay.type === 'pass' ? this.offPlay.routes?.[slot] : undefined;
+      if (route) {
+        const inward = sp.pos.y <= FIELD.center ? 1 : -1;
+        sp.route = route.map((r) => vec(los + r.dx, clamp(sp.pos.y + inward * r.in, 1, FIELD.width - 1)));
+      }
+    }
+    for (const slot of DEF_SLOTS) {
+      const a = this.defPlay.alignment[slot];
+      const y = a.over ? this.p(a.over).pos.y + (this.p(a.over).pos.y < FIELD.center ? 1 : -1) : a.y ?? FIELD.center;
+      // Defenders never line up in exactly the same spot twice.
+      const jitter = vec(this.rng.normal(0, 0.4), this.rng.normal(0, 0.4));
+      const sp = this.makePlayer(slot, 'def', this.defense[slot], vec(los + Math.max(0.6, a.dx + jitter.x), y + jitter.y));
+      sp.assignment = this.defPlay.assignments[slot];
+      const deep = sp.assignment.kind === 'zone' && sp.assignment.deep;
+      sp.readAt = 0.2 + (1 - p01(sp.s.awareness)) * 0.6 + (deep ? 0.35 : 0);
+    }
+    if (this.offPlay.type === 'run') this.assignRunBlocks();
+  }
+
+  /**
+   * Run blocking scheme: guards take the defenders closest to them, the center
+   * climbs to the box defender nearest the hole, receivers take the nearest
+   * remaining defenders (usually the corners).
+   */
+  private assignRunBlocks() {
+    const lane = vec(this.los, this.offPlay.runLaneY ?? FIELD.center);
+    const taken = new Set<SimPlayer>();
+    const pick = (b: SimPlayer, score: (d: SimPlayer) => number) => {
+      let best: SimPlayer | null = null;
+      let bs = Infinity;
+      for (const d of this.defenders()) {
+        if (taken.has(d)) continue;
+        const v = score(d);
+        if (v < bs) {
+          bs = v;
+          best = d;
+        }
+      }
+      if (best) {
+        taken.add(best);
+        b.blockTarget = best;
+      }
+    };
+    for (const slot of ['LG', 'RG'] as const) pick(this.p(slot), (d) => dist(d.pos, this.p(slot).pos));
+    pick(this.p('C'), (d) => (d.pos.x - this.los < 8 ? dist(d.pos, lane) : Infinity));
+    for (const slot of ['X', 'Z'] as const) pick(this.p(slot), (d) => dist(d.pos, this.p(slot).pos));
+  }
+
+  // ------------------------------------------------------------- main loop
+
+  run(): PlayResult {
+    this.log('Snap');
+    this.record();
+    while (!this.result) this.step();
+    return this.result;
+  }
+
+  private step() {
+    const { dt } = this;
+    this.think();
+    if (this.result) return;
+
+    const desired = new Map<SimPlayer, Vec>();
+    for (const p of this.players) if (!p.engagedWith) desired.set(p, this.behavior(p));
+    for (const [p, d] of desired) this.move(p, d);
+
+    this.resolveEngagements();
+    this.startEngagements();
+    this.updateBall();
+    if (!this.result) this.checkTackles();
+    if (!this.result) this.checkBoundaries();
+
+    for (const p of this.players) p.history.push({ ...p.pos });
+    this.historyTicks++;
+    this.t += dt;
+    this.record();
+    if (!this.result && this.t >= this.maxTime) this.endTimeout();
+  }
+
+  // ------------------------------------------------------------- helpers
+
+  private log(text: string) {
+    this.events.push({ t: Math.round(this.t * 100) / 100, text });
+  }
+
+  private label(p: SimPlayer) {
+    return p.slot;
+  }
+
+  private record() {
+    if (!this.opts.record) return;
+    const b = this.ballPos();
+    this.frames.push({
+      t: Math.round(this.t * 1000) / 1000,
+      players: this.players.map((p) => ({
+        id: p.id,
+        slot: p.slot,
+        side: p.side,
+        x: round2(p.pos.x),
+        y: round2(p.pos.y),
+        engaged: !!p.engagedWith,
+      })),
+      ball: { x: round2(b.x), y: round2(b.y), z: round2(b.z) },
+    });
+  }
+
+  private ballPos(): { x: number; y: number; z: number } {
+    const b = this.ball;
+    if (b.state === 'air') {
+      const f = clamp((this.t - b.launchT) / (b.arriveT - b.launchT), 0, 1);
+      const g = lerp(b.from, b.to, f);
+      return { x: g.x, y: g.y, z: this.ballHeight(f) };
+    }
+    if (b.carrier) return { x: b.carrier.pos.x, y: b.carrier.pos.y, z: 1 };
+    return { x: b.to.x, y: b.to.y, z: 0 };
+  }
+
+  private ballHeight(f: number) {
+    return 2 * (1 - f) + 1.3 * f + 4 * this.ball.peak * f * (1 - f);
+  }
+
+  private offense_(): SimPlayer[] {
+    return this.players.filter((p) => p.side === 'off');
+  }
+
+  private defenders(): SimPlayer[] {
+    return this.players.filter((p) => p.side === 'def');
+  }
+
+  private carrier(): SimPlayer | null {
+    return this.ball.state === 'held' ? this.ball.carrier : null;
+  }
+
+  private isRouteRunner(p: SimPlayer) {
+    return p.route.length > 0;
+  }
+
+  /** QB still holding the ball in the pocket on a pass play. */
+  private qbInPocket() {
+    const c = this.carrier();
+    return !!c && c.slot === 'QB' && this.offPlay.type === 'pass';
+  }
+
+  /** A ball carrier the whole defense should chase. */
+  private liveRunner(): SimPlayer | null {
+    const c = this.carrier();
+    if (!c) return null;
+    if (c.slot === 'QB') return null;
+    return c;
+  }
+
+  private isBlocker(p: SimPlayer) {
+    if (p.side !== 'off' || p === this.carrier()) return false;
+    if (p.slot === 'C' || p.slot === 'LG' || p.slot === 'RG') return true;
+    return this.offPlay.type === 'run' && (p.slot === 'X' || p.slot === 'Z');
+  }
+
+  private isRusher(p: SimPlayer) {
+    return p.side === 'def' && p.assignment?.kind === 'rush';
+  }
+
+  private pastAt(p: SimPlayer, seconds: number): Vec {
+    const ticks = Math.round(seconds / this.dt);
+    const h = p.history;
+    if (h.length === 0) return p.pos;
+    return h[Math.max(0, h.length - 1 - ticks)];
+  }
+
+  private velAt(p: SimPlayer, seconds: number): Vec {
+    const a = this.pastAt(p, seconds);
+    const b = this.pastAt(p, seconds + 0.2);
+    return scale(sub(a, b), 1 / 0.2);
+  }
+
+  /** Defender reaction delay: aware, cover-skilled players react faster. */
+  private reaction(d: SimPlayer) {
+    return 0.42 - (p01(d.s.awareness) * 0.15 + p01(d.s.coverage) * 0.17);
+  }
+
+  // ------------------------------------------------------------- movement
+
+  /** Desired velocity toward a point. `arrive` slows down near the point (for settling into spots). */
+  private steer(p: SimPlayer, target: Vec, speedFrac = 1, arrive = true): Vec {
+    const d = sub(target, p.pos);
+    const dl = len(d);
+    if (dl < 0.05) return vec(0, 0);
+    const sp = arrive ? Math.min(p.maxSpeed * speedFrac, dl * 4) : p.maxSpeed * speedFrac;
+    return scale(d, sp / dl);
+  }
+
+  /** Desired velocity to shadow a moving spot: match its velocity and close the gap. */
+  private track(p: SimPlayer, spot: Vec, spotVel: Vec): Vec {
+    return clampLen(add(spotVel, scale(sub(spot, p.pos), 3)), p.maxSpeed);
+  }
+
+  private move(p: SimPlayer, desired: Vec) {
+    if (this.t < p.getOff) desired = vec(0, 0);
+    if (this.t < p.stunnedUntil) desired = scale(desired, 0.15);
+    let a = p.accel;
+    const curSpeed = len(p.vel);
+    if (curSpeed > 2 && len(desired) > 0.5) {
+      const cos = (p.vel.x * desired.x + p.vel.y * desired.y) / (curSpeed * len(desired));
+      // Sharp cuts cost more for less agile players.
+      if (cos < 0.5) a *= 0.45 + 0.55 * p01(p.s.agility);
+    }
+    p.vel = add(p.vel, clampLen(sub(desired, p.vel), a * this.dt));
+    // Carrying the ball costs a little top speed, so pursuers can run runners down.
+    const ballFactor = p === this.carrier() ? 0.93 : 1;
+    const cap = (this.t < p.slowUntil ? p.maxSpeed * 0.55 : p.maxSpeed) * ballFactor;
+    p.vel = clampLen(p.vel, cap);
+    p.pos = add(p.pos, scale(p.vel, this.dt));
+  }
+
+  // ------------------------------------------------------------- decisions
+
+  private think() {
+    if (this.offPlay.type === 'run') this.thinkRun();
+    else this.thinkPass();
+  }
+
+  private thinkRun() {
+    if (this.handoffT >= 0) return;
+    const qb = this.p('QB');
+    const rb = this.p('RB');
+    if (dist(qb.pos, rb.pos) < 1.3 || this.t > 1.1) {
+      this.ball.carrier = rb;
+      this.handoffT = this.t;
+      this.log('Handoff to RB');
+    }
+  }
+
+  private thinkPass() {
+    const qb = this.p('QB');
+    if (this.ball.state !== 'held' || this.ball.carrier !== qb) return;
+    const readStart = this.offPlay.readStart ?? 1;
+    const pressure = this.pressureOn(qb);
+    if (pressure >= 0.55) this.pressureSince = -1;
+    else if (this.pressureSince < 0) {
+      this.pressureSince = this.t;
+      // Pocket presence: aware QBs feel the rush coming; others only notice when it hits them.
+      this.pressureNoticed = this.rng.chance(0.35 + 0.5 * p01(qb.s.awareness));
+    }
+    const reactTime = 0.35 - p01(qb.s.awareness) * 0.25;
+    const pressured =
+      this.pressureSince >= 0 && this.pressureNoticed && this.t - this.pressureSince >= reactTime;
+    // Before the reads start, only a free rusher in the QB's face forces an early (hot) throw.
+    if (this.t < readStart && !(pressured && this.t > 0.5)) return;
+
+    const reads = (this.offPlay.progression ?? []).map((s) => this.p(s));
+    const readTime = 0.75 - p01(qb.s.awareness) * 0.35;
+    const readIdx = this.t < readStart ? -1 : Math.floor((this.t - readStart) / readTime);
+
+    const options = reads.map((r) => this.evaluateThrow(qb, r));
+    const perceived = (o: ThrowOption) => o.separation + this.misread(o.receiver);
+    // Deeper throws need more room before the QB trusts them.
+    const wanted = (o: ThrowOption) => 0.6 + Math.max(0, o.airDist - 12) * 0.02;
+
+    if (readIdx >= 0 && readIdx < reads.length) {
+      const current = options[readIdx];
+      if (perceived(current) >= wanted(current)) return this.throwBall(qb, current, pressured);
+    }
+
+    const best = options.reduce((a, b) => (perceived(b) > perceived(a) ? b : a));
+    if (pressured) {
+      if (perceived(best) > -0.6) return this.throwBall(qb, best, true);
+      // Smart QBs throw it away instead of taking the sack.
+      if (pressure < 0.15 && this.rng.chance(p01(qb.s.awareness) * 0.15)) return this.throwAway(qb);
+      return;
+    }
+    if (readIdx >= reads.length) {
+      if (perceived(best) > -0.4) return this.throwBall(qb, best, false);
+      if (this.t > readStart + reads.length * readTime + 0.8) return this.throwAway(qb);
+    }
+  }
+
+  /** Seconds until the closest free defender could get a hand on the QB. */
+  private pressureOn(qb: SimPlayer) {
+    let m = Infinity;
+    for (const d of this.defenders()) {
+      if (d.engagedWith) continue;
+      m = Math.min(m, Math.max(0, dist(d.pos, qb.pos) - TACKLE_RANGE) / d.maxSpeed);
+    }
+    return m;
+  }
+
+  /** Per-play perception error: less aware QBs misjudge how open receivers are. */
+  private misread(r: SimPlayer) {
+    let m = this.qbMisread.get(r);
+    if (m === undefined) {
+      m = this.rng.normal(0, 0.15 + 1.6 * (1 - p01(this.p('QB').s.awareness)));
+      this.qbMisread.set(r, m);
+    }
+    return m;
+  }
+
+  private evaluateThrow(qb: SimPlayer, r: SimPlayer): ThrowOption {
+    const v = ballSpeed(qb.s);
+    const rVel = this.isRouteRunner(r) ? scale(norm(r.vel), Math.max(len(r.vel), 0.1)) : r.vel;
+    let aim = r.pos;
+    let T = 0;
+    for (let i = 0; i < 3; i++) {
+      T = dist(qb.pos, aim) / v + 0.15;
+      aim = add(r.pos, scale(rVel, T));
+      aim = vec(Math.min(aim.x, FIELD.length + 9), clamp(aim.y, 1, FIELD.width - 1));
+    }
+    const airDist = dist(qb.pos, aim);
+    if (airDist > maxThrow(qb.s)) return { receiver: r, aim, flightTime: T, airDist, separation: -99 };
+
+    let sep = Infinity;
+    for (const d of this.defenders()) {
+      if (d.engagedWith || this.isRusher(d)) continue;
+      const reach = Math.max(0, dist(d.pos, aim) - 0.8) / d.maxSpeed + this.reaction(d);
+      sep = Math.min(sep, (reach - T) * d.maxSpeed * 0.6);
+      // Defenders sitting in the throwing lane.
+      const seg = distToSegment(d.pos, qb.pos, aim);
+      if (seg.t > 0.1 && seg.t < 0.9 && seg.d < 1.4) sep = Math.min(sep, seg.d - 1.6);
+    }
+    return { receiver: r, aim, flightTime: T, airDist, separation: sep };
+  }
+
+  private throwBall(qb: SimPlayer, o: ThrowOption, pressured: boolean) {
+    const sigma = (0.3 + o.airDist * 0.035) * (2.1 - 1.6 * p01(qb.s.throwAccuracy)) * (pressured ? 1.5 : 1);
+    const landing = vec(o.aim.x + this.rng.normal(0, sigma), clamp(o.aim.y + this.rng.normal(0, sigma), -2, FIELD.width + 2));
+    this.ball = {
+      state: 'air',
+      carrier: null,
+      from: { ...qb.pos },
+      to: landing,
+      launchT: this.t,
+      arriveT: this.t + o.flightTime,
+      peak: 0.3 + o.airDist * 0.045,
+      target: o.receiver,
+    };
+    this.passAttempted = true;
+    this.throwTarget = o.receiver.slot as OffSlot;
+    this.airYards = Math.round((landing.x - this.los) * 10) / 10;
+    this.log(`QB throws to ${this.label(o.receiver)}${pressured ? ' under pressure' : ''} (${this.airYards} air yards)`);
+    for (const d of this.defenders()) d.reactAt = this.t + this.reaction(d) + 0.1;
+  }
+
+  private throwAway(qb: SimPlayer) {
+    const side = qb.pos.y < FIELD.center ? -4 : FIELD.width + 4;
+    this.passAttempted = true;
+    this.log('QB throws it away');
+    this.ball = { state: 'dead', carrier: null, from: qb.pos, to: vec(qb.pos.x + 5, side), launchT: this.t, arriveT: this.t, peak: 0, target: null };
+    this.finish('incomplete', 0);
+  }
+
+  // ------------------------------------------------------------- behaviors
+
+  private behavior(p: SimPlayer): Vec {
+    const c = this.carrier();
+    if (p === c) return this.carrierBehavior(p);
+    return p.side === 'off' ? this.offBehavior(p) : this.defBehavior(p);
+  }
+
+  private offBehavior(p: SimPlayer): Vec {
+    const runner = this.liveRunner();
+    if (this.ball.state === 'air' && this.ball.target === p) {
+      // Receivers keep running their route until they pick up the flight of the ball,
+      // then adjust to it (so wild throws are hard to bring in).
+      const pickUp = this.ball.launchT + 0.45 - p01(p.s.awareness) * 0.25;
+      if (this.t >= pickUp) return this.steer(p, this.ball.to, 0.85);
+    }
+    if (this.isBlocker(p)) return this.blockerBehavior(p);
+    if (p.slot === 'QB') {
+      if (this.offPlay.type === 'run') {
+        if (this.handoffT < 0) return this.steer(p, vec(this.los - 2.1, this.offPlay.runLaneY ?? FIELD.center), 0.6);
+        return this.steer(p, vec(this.los - 6, FIELD.center - 3), 0.4); // carry out the fake
+      }
+      return vec(0, 0);
+    }
+    if (p.slot === 'RB' && this.offPlay.type === 'run') {
+      return this.steer(p, vec(this.los - 1, this.offPlay.runLaneY ?? FIELD.center));
+    }
+    if (runner && runner !== p && this.passCompleted) {
+      // After a catch, other receivers drift toward the play.
+      return this.steer(p, add(runner.pos, vec(3, 0)), 0.6);
+    }
+    if (this.isRouteRunner(p)) return this.routeBehavior(p);
+    return vec(0, 0);
+  }
+
+  private routeBehavior(p: SimPlayer): Vec {
+    while (p.routeIdx < p.route.length && dist(p.pos, p.route[p.routeIdx]) < 0.7) {
+      const prev = p.route[p.routeIdx];
+      p.routeIdx++;
+      if (p.routeIdx < p.route.length) {
+        p.routeDir = norm(sub(p.route[p.routeIdx], prev));
+        // Crisp route runners keep more speed through the cut.
+        p.vel = scale(p.vel, 0.3 + 0.6 * p01(p.s.routeRunning));
+      }
+    }
+    if (p.routeIdx < p.route.length) {
+      const wp = p.route[p.routeIdx];
+      const d = sub(wp, p.pos);
+      return scale(norm(d), p.maxSpeed);
+    }
+    // Short routes (checkdowns, flats) settle and wait; longer routes keep running.
+    const last = p.route[p.route.length - 1];
+    if (last.x - this.los < 6) return this.steer(p, vec(last.x, last.y), 0.4);
+    // Route finished: keep running the last direction, but stay in bounds.
+    const ahead = add(p.pos, scale(p.routeDir, 5));
+    return this.steer(p, vec(ahead.x, clamp(ahead.y, 2, FIELD.width - 2)));
+  }
+
+  private blockerBehavior(p: SimPlayer): Vec {
+    if (this.t < p.stunnedUntil) return vec(0, 0);
+    const run = this.offPlay.type === 'run';
+    const qb = this.p('QB');
+    const free = this.defenders().filter((d) => !d.engagedWith);
+    let target: SimPlayer | null = null;
+    let best = Infinity;
+    const assigned = p.blockTarget;
+    if (run && assigned && !assigned.engagedWith && this.t >= assigned.shedImmuneUntil && dist(assigned.pos, p.pos) < 12) target = assigned;
+    for (const d of target ? [] : free) {
+      const dd = dist(d.pos, p.pos);
+      if (run) {
+        const maxRange = p.slot === 'X' || p.slot === 'Z' ? 12 : 6;
+        if (d.pos.x < p.pos.x - 1.5 || dd > maxRange) continue;
+      } else if (!this.isRusher(d) || dd > 7 || d.pos.x < qb.pos.x) continue;
+      if (dd < best) {
+        best = dd;
+        target = d;
+      }
+    }
+    if (target) {
+      const protect = run ? this.liveRunner()?.pos ?? qb.pos : qb.pos;
+      const meet = add(target.pos, scale(norm(sub(protect, target.pos)), 0.8));
+      return this.steer(p, meet);
+    }
+    if (run) {
+      const r = this.liveRunner();
+      return r ? this.steer(p, add(r.pos, vec(4, 0)), 0.7) : this.steer(p, add(p.pos, vec(1, 0)), 0.5);
+    }
+    return this.steer(p, vec(this.los - 1.5, p.pos.y), 0.4);
+  }
+
+  private carrierBehavior(p: SimPlayer): Vec {
+    if (p.slot === 'QB' && this.offPlay.type === 'pass') return this.pocketBehavior(p);
+    if (p.slot === 'QB' && this.offPlay.type === 'run' && this.handoffT < 0) {
+      return this.steer(p, vec(this.los - 2.1, this.offPlay.runLaneY ?? FIELD.center), 0.6); // to the mesh point
+    }
+    const runningLane = this.offPlay.type === 'run' && p.slot === 'RB' && p.pos.x < this.los - 0.5 && this.t < this.handoffT + 0.35;
+    if (runningLane) return this.steer(p, vec(this.los + 3, this.offPlay.runLaneY ?? FIELD.center));
+
+    // Open field: score a fan of headings by forward gain vs nearby danger.
+    const threats = this.defenders().filter((d) => this.t >= d.stunnedUntil);
+    let bestDir = vec(1, 0);
+    let bestScore = -Infinity;
+    const vision = 0.5 * (1 - p01(p.s.awareness));
+    for (let deg = -80; deg <= 80; deg += 10) {
+      const dir = fromAngle((deg * Math.PI) / 180);
+      let score = dir.x * 1.2;
+      if (this.offPlay.type === 'run' && p.slot === 'RB' && p.pos.x < this.los + 2) {
+        // Near the line, prefer the designed hole but cut back if it's clogged.
+        const laneY = this.offPlay.runLaneY ?? FIELD.center;
+        score -= Math.abs(p.pos.y + dir.y * 2 - laneY) * 0.08;
+      }
+      for (const [k, w] of [
+        [1.5, 0.55],
+        [3, 0.35],
+        [5.5, 0.2],
+      ] as const) {
+        const pt = add(p.pos, scale(dir, k));
+        if (pt.y < 0.8 || pt.y > FIELD.width - 0.8) score -= 2 * w;
+        const tc = k / p.maxSpeed;
+        for (const d of threats) {
+          const reach = d.maxSpeed * tc + 1.2;
+          const danger = Math.max(0, reach - dist(d.pos, pt));
+          score -= danger * w * (d.engagedWith ? 0.25 : 1) * 0.55;
+        }
+      }
+      score += this.rng.normal(0, vision);
+      if (score > bestScore) {
+        bestScore = score;
+        bestDir = dir;
+      }
+    }
+    return scale(bestDir, p.maxSpeed);
+  }
+
+  /** QB slides away from free rushers but stays behind the line. */
+  private pocketBehavior(qb: SimPlayer): Vec {
+    const drop = vec(this.los + (this.offPlay.dropDx ?? -5), qb.pos.y);
+    if (this.t < (this.offPlay.readStart ?? 1) * 0.9 && qb.pos.x > drop.x + 0.3) return this.steer(qb, drop, 0.85);
+    let nearest: SimPlayer | null = null;
+    let nd = Infinity;
+    for (const d of this.defenders()) {
+      if (d.engagedWith) continue;
+      const dd = dist(d.pos, qb.pos);
+      if (dd < nd) {
+        nd = dd;
+        nearest = d;
+      }
+    }
+    if (nearest && nd < 4) {
+      const away = norm(sub(qb.pos, nearest.pos));
+      const spot = add(qb.pos, scale(away, 3));
+      spot.x = clamp(spot.x, this.los - 11, this.los - 1.5);
+      spot.y = clamp(spot.y, 8, FIELD.width - 8);
+      return this.steer(qb, spot, 0.5 + 0.4 * p01(qb.s.agility));
+    }
+    return vec(0, 0);
+  }
+
+  private defBehavior(d: SimPlayer): Vec {
+    if (this.t < d.stunnedUntil) return vec(0, 0);
+    const runner = this.liveRunner();
+    if (this.offPlay.type === 'run') {
+      // Once a defender reads run, everyone attacks the back (blockers permitting).
+      if (this.t >= d.readAt || d.assignment?.kind === 'rush') {
+        const back = runner ?? this.p('RB');
+        // Back still behind the line: attack downhill and fill the hole instead of waiting.
+        if (back.pos.x < this.los + 1 && d.pos.x > this.los + 1.5) {
+          return this.steer(d, vec(this.los + 1, back.pos.y + back.vel.y * 0.3), 1, false);
+        }
+        return this.pursue(d, back);
+      }
+      if (d.assignment?.kind === 'zone') return this.steer(d, d.start, 0.3);
+    }
+    if (runner && this.t >= d.reactAt) return this.pursue(d, runner);
+    if (this.ball.state === 'air' && this.t >= d.reactAt) {
+      const timeLeft = this.ball.arriveT - this.t;
+      if (dist(d.pos, this.ball.to) - 1 < d.maxSpeed * (timeLeft + 0.6)) return this.steer(d, this.ball.to);
+      const target = this.ball.target;
+      if (target) return this.pursue(d, target);
+    }
+
+    const a = d.assignment!;
+    if (a.kind === 'rush' || (this.qbInPocket() && this.t > 3.5 && a.kind === 'zone' && !a.deep && dist(d.pos, this.p('QB').pos) < 6)) {
+      const qb = this.p('QB');
+      const ballHolder = this.carrier() ?? qb;
+      return this.pursue(d, ballHolder);
+    }
+    if (a.kind === 'man') return this.manCoverage(d, this.p(a.target));
+    return this.zoneCoverage(d, a);
+  }
+
+  /**
+   * Chase a player by taking an angle: find the earliest moment we could meet
+   * them if they keep running the same way. Less aware defenders take worse
+   * angles (they aim closer to where the runner is now).
+   */
+  private pursue(d: SimPlayer, target: SimPlayer): Vec {
+    const gap = dist(d.pos, target.pos);
+    if (gap < 3.5) {
+      // Close: break down and attack the runner's near-future spot.
+      return this.steer(d, add(target.pos, scale(target.vel, 0.15 + gap * 0.05)), 1, false);
+    }
+    let meetT = 2.5;
+    for (let t = 0; t <= 2.5; t += 0.1) {
+      const future = add(target.pos, scale(target.vel, t));
+      if (dist(d.pos, future) <= d.maxSpeed * t + 0.8) {
+        meetT = t;
+        break;
+      }
+    }
+    const lead = meetT * (0.35 + 0.65 * p01(d.s.awareness));
+    return this.steer(d, add(target.pos, scale(target.vel, lead)), 1, false);
+  }
+
+  private manCoverage(d: SimPlayer, target: SimPlayer): Vec {
+    const react = this.reaction(d);
+    const seen = this.pastAt(target, react);
+    const seenVel = this.velAt(target, react);
+    // Stay slightly over the top and inside the receiver.
+    const inside = target.pos.y < FIELD.center ? 0.2 : -0.2;
+    const spot = add(add(seen, scale(seenVel, react + 0.25)), vec(0.6, inside));
+    // Keep a cushion: never backpedal toward the line to meet the receiver.
+    spot.x = Math.max(spot.x, Math.min(d.pos.x, seen.x + 1.5));
+    return this.track(d, spot, seenVel);
+  }
+
+  private zoneCoverage(d: SimPlayer, a: Extract<DefAssignment, { kind: 'zone' }>): Vec {
+    const home = vec(this.los + a.dx, a.y);
+    if (this.t < d.readAt && !a.deep) return this.steer(d, d.start, 0.3); // read step before dropping
+    const react = this.reaction(d);
+    let threat: SimPlayer | null = null;
+    let best = -Infinity;
+    for (const r of this.offense_()) {
+      if (!this.isRouteRunner(r) && !(this.offPlay.type === 'run' && r.slot === 'RB')) continue;
+      const seen = this.pastAt(r, react);
+      if (dist(seen, home) > a.radius * 1.25) continue;
+      const score = a.deep ? seen.x : -dist(seen, home);
+      if (score > best) {
+        best = score;
+        threat = r;
+      }
+    }
+    if (!threat) return this.steer(d, home, 0.9);
+    const seen = this.pastAt(threat, react);
+    const seenVel = this.velAt(threat, react);
+    let spot = add(seen, scale(seenVel, react + 0.3));
+    if (a.deep) {
+      // Deep defenders stay deeper than the deepest threat, however far they go.
+      spot = vec(Math.max(spot.x + 2.5, home.x - 4), clamp(spot.y, home.y - a.radius, home.y + a.radius));
+    } else {
+      spot = add(home, clampLen(sub(spot, home), a.radius));
+    }
+    return this.track(d, spot, seenVel);
+  }
+
+  // ------------------------------------------------------------- blocking
+
+  private startEngagements() {
+    const run = this.offPlay.type === 'run';
+    for (const b of this.players) {
+      if (!this.isBlocker(b) || b.engagedWith || this.t < b.stunnedUntil) continue;
+      for (const d of this.defenders()) {
+        if (d.engagedWith || this.t < d.shedImmuneUntil) continue;
+        if (!run && !this.isRusher(d)) continue;
+        if (dist(b.pos, d.pos) < 1.1) {
+          b.engagedWith = d;
+          d.engagedWith = b;
+          d.engagedAt = this.t;
+          b.vel = vec(0, 0);
+          d.vel = scale(d.vel, 0.2);
+          break;
+        }
+      }
+    }
+  }
+
+  private resolveEngagements() {
+    const run = this.offPlay.type === 'run';
+    const c = this.carrier();
+    for (const d of this.defenders()) {
+      const b = d.engagedWith;
+      if (!b) continue;
+      const attack = d.s.blockShedding * 0.6 + d.s.strength * 0.4;
+      const hold = b.s.blocking * 0.6 + b.s.strength * 0.4;
+      const lev = attack - hold;
+      // Linemen in the trenches hold blocks far longer than receivers blocking in space.
+      const inTrenches = b.slot === 'C' || b.slot === 'LG' || b.slot === 'RG';
+      let rate = (inTrenches ? (run ? 0.45 : 0.12) : 0.45) * Math.exp(lev / 22);
+      const runnerNear = c && !(run && c.slot === 'QB') && dist(c.pos, d.pos) < 2;
+      if (runnerNear) rate *= 2.2; // defender fights off the block to make the tackle
+      if (c && c !== this.p('QB') && c.pos.x > d.pos.x + 1) rate *= 6; // play has gone past: disengage and chase
+      rate *= 1 + (this.t - d.engagedAt) * 0.25; // blocks don't last forever
+      const roll = this.rng.next();
+      if (roll < 1 - Math.exp(-rate * this.dt)) {
+        d.engagedWith = null;
+        b.engagedWith = null;
+        b.stunnedUntil = this.t + 0.35;
+        d.shedImmuneUntil = this.t + 0.4;
+        if (this.qbInPocket() || (c && dist(c.pos, d.pos) < 4)) this.log(`${this.label(d)} beats ${this.label(b)}'s block`);
+        continue;
+      }
+      const goal = run ? this.p('RB') : c ?? this.p('QB');
+      const dir = norm(sub(goal.pos, d.pos));
+      const edge = Math.tanh(lev / 35);
+      if (run) {
+        // Run blocking: the blocker drives the defender away from the hole,
+        // the defender only gains ground toward the back if they win the rep.
+        const hole = vec(this.los, this.offPlay.runLaneY ?? FIELD.center);
+        const away = norm(sub(d.pos, hole));
+        const drive = Math.max(0.2, 0.9 - 0.7 * edge);
+        const gain = 1.4 * Math.max(0, edge);
+        d.vel = add(scale(away, drive), scale(dir, gain));
+      } else {
+        d.vel = scale(dir, 1.4 * edge);
+      }
+      d.pos = add(d.pos, scale(d.vel, this.dt));
+      b.vel = d.vel;
+      b.pos = add(d.pos, scale(dir, 0.9));
+    }
+  }
+
+  // ------------------------------------------------------------- ball
+
+  private updateBall() {
+    const b = this.ball;
+    if (b.state !== 'air') return;
+    const f = (this.t - b.launchT) / (b.arriveT - b.launchT);
+    if (f >= 1) return this.resolveCatch();
+    if (f < 0.12 || f > 0.92) return;
+    const ground = lerp(b.from, b.to, f);
+    if (this.ballHeight(f) > 2.9) return;
+    for (const d of this.defenders()) {
+      if (d.tipChecked || d.engagedWith || dist(d.pos, ground) > 0.9) continue;
+      d.tipChecked = true;
+      const roll = this.rng.next();
+      const pInt = 0.06 + p01(d.s.catching) * 0.14;
+      const pBat = 0.3 + p01(d.s.coverage) * 0.25;
+      if (roll < pInt) {
+        this.log(`${this.label(d)} jumps the lane: INTERCEPTION`);
+        return this.finish('interception', 0, d.pos);
+      }
+      if (roll < pInt + pBat) {
+        this.log(`${this.label(d)} bats the pass down`);
+        return this.finish('incomplete', 0);
+      }
+    }
+  }
+
+  private resolveCatch() {
+    const spot = this.ball.to;
+    const closest = (list: SimPlayer[]) => {
+      let best: SimPlayer | null = null;
+      let bd = Infinity;
+      for (const p of list) {
+        const dd = dist(p.pos, spot);
+        if (dd < bd) {
+          bd = dd;
+          best = p;
+        }
+      }
+      return { p: best, d: bd };
+    };
+    const receivers = this.offense_().filter((p) => p.slot !== 'QB' && !this.isBlocker(p));
+    const { p: r, d: rd } = closest(receivers);
+    const { p: d, d: dd } = closest(this.defenders().filter((x) => !x.engagedWith));
+
+    if (spot.y < 0 || spot.y > FIELD.width || spot.x > FIELD.length + 10) {
+      this.log('Pass sails out of bounds');
+      return this.finish('incomplete', 0);
+    }
+
+    if (d && dd < 1.4) {
+      const position = (1.4 - dd) / 1.4;
+      const pInt = position * (0.06 + 0.3 * p01(d.s.catching)) * (dd < rd ? 1 : 0.35);
+      if (this.rng.chance(pInt)) {
+        this.log(`${this.label(d)} INTERCEPTS the pass`);
+        return this.finish('interception', 0, spot);
+      }
+    }
+    if (r && rd < 1.6) {
+      let pCatch = 0.6 + 0.38 * p01(r.s.catching) - Math.max(0, rd - 0.5) * 0.35;
+      if (d && dd < 1.6) pCatch -= ((1.6 - dd) / 1.6) * (0.18 + 0.4 * p01(d.s.coverage)) * (dd < rd ? 1.2 : 0.8);
+      pCatch = clamp(pCatch, 0.03, 0.97);
+      if (this.rng.chance(pCatch)) {
+        r.pos = vec((r.pos.x + spot.x) / 2, (r.pos.y + spot.y) / 2);
+        // Securing the catch costs speed, more so in traffic.
+        const contested = !!d && dd < 2.5;
+        r.vel = scale(r.vel, contested ? 0.4 : 0.65);
+        r.slowUntil = this.t + (contested ? 0.35 : 0.2);
+        this.ball = { ...this.ball, state: 'held', carrier: r };
+        this.passCompleted = true;
+        this.log(`${this.label(r)} makes the catch${d && dd < 1.6 ? ' in traffic' : ''}`);
+        if (r.pos.x >= FIELD.length) return this.finish('complete', FIELD.length - this.los);
+        for (const x of this.defenders()) x.reactAt = Math.min(x.reactAt, this.t + 0.15);
+        return;
+      }
+      this.log(d && dd < 1.6 ? `Pass broken up by ${this.label(d)}` : `${this.label(r)} drops it`);
+      return this.finish('incomplete', 0);
+    }
+    this.log('Pass falls incomplete, nobody there');
+    this.finish('incomplete', 0);
+  }
+
+  // ------------------------------------------------------------- tackling
+
+  private checkTackles() {
+    const c = this.carrier();
+    if (!c) return;
+    const evade = c.s.agility * 0.45 + c.s.strength * 0.35 + c.s.carrying * 0.2;
+    for (const d of this.defenders()) {
+      if (this.t < d.stunnedUntil) continue;
+      const gap = dist(d.pos, c.pos);
+      const tackle = d.s.tackling * 0.65 + d.s.strength * 0.2 + d.s.speed * 0.15;
+      if (d.engagedWith) {
+        // A blocked defender can still reach out for an arm tackle as the runner squeezes by.
+        if (gap > 1.0 || d.armTackleTried) continue;
+        d.armTackleTried = true;
+        c.slowUntil = this.t + 0.2; // traffic slows the runner
+        if (this.rng.chance(clamp(0.12 + (tackle - evade) / 200, 0.03, 0.4))) return this.tackled(c, d);
+        continue;
+      }
+      if (gap > TACKLE_RANGE) continue;
+      // Contact gets a little worse the further the defender has to dive.
+      const reachPenalty = Math.max(0, gap - 1.3) * 0.2;
+      let help = 0;
+      for (const o of this.defenders()) if (o !== d && !o.engagedWith && dist(o.pos, c.pos) < 2.5) help += 0.08;
+      // QBs in the pocket are slippery to bring down cleanly (they can twist away and still throw).
+      const base = c.slot === 'QB' && this.offPlay.type === 'pass' ? 0.7 : 0.9;
+      const pTackle = clamp(base + (tackle - evade) / 100 + help - reachPenalty, 0.15, 0.97);
+      if (this.rng.chance(pTackle)) return this.tackled(c, d);
+      this.brokenTackles++;
+      if (c.slot === 'QB') this.pressureNoticed = true; // he definitely feels it now
+      d.stunnedUntil = this.t + 0.45;
+      c.slowUntil = this.t + 0.3;
+      this.log(`${this.label(c)} breaks a tackle by ${this.label(d)}`);
+    }
+  }
+
+  private tackled(c: SimPlayer, d: SimPlayer) {
+    const sack = c.slot === 'QB' && this.offPlay.type === 'pass' && !this.passAttempted;
+    if (!sack) {
+      const pFumble = 0.012 * (1.8 - p01(c.s.carrying)) * (0.5 + p01(d.s.strength));
+      if (this.rng.chance(pFumble)) {
+        const lost = this.rng.chance(0.5);
+        this.log(`${this.label(c)} FUMBLES, ${lost ? 'defense recovers' : 'offense falls on it'}`);
+        if (lost) return this.finish('fumble', c.pos.x - this.los);
+      }
+    }
+    // Runners moving downhill fall forward; stronger runners carry tacklers further.
+    const fall = c.vel.x > 2 ? clamp(0.8 + (c.s.strength - d.s.strength) / 60, 0.2, 2) : 0;
+    const endX = c.pos.x + fall;
+    if (sack) {
+      this.log(`SACK by ${this.label(d)}`);
+      return this.finish('sack', endX - this.los);
+    }
+    this.log(`${this.label(c)} tackled by ${this.label(d)}`);
+    this.finish(this.passCompleted ? 'complete' : 'run', Math.min(endX, FIELD.length) - this.los);
+  }
+
+  private checkBoundaries() {
+    const c = this.carrier();
+    if (!c) return;
+    if (c.pos.x >= FIELD.length) {
+      this.log(`TOUCHDOWN ${this.label(c)}!`);
+      return this.finish(this.passCompleted ? 'complete' : 'run', FIELD.length - this.los);
+    }
+    if (c.pos.y < 0 || c.pos.y > FIELD.width) {
+      this.log(`${this.label(c)} pushed out of bounds`);
+      const kind: ResultKind = c.slot === 'QB' && !this.passAttempted && this.offPlay.type === 'pass' ? 'sack' : this.passCompleted ? 'complete' : 'run';
+      return this.finish(kind, c.pos.x - this.los);
+    }
+  }
+
+  private endTimeout() {
+    const c = this.carrier();
+    this.log('Whistle (play ran too long)');
+    if (c && c.slot === 'QB' && !this.passAttempted && this.offPlay.type === 'pass') return this.finish('sack', c.pos.x - this.los);
+    if (c) return this.finish(this.passCompleted ? 'complete' : 'run', c.pos.x - this.los);
+    this.finish('incomplete', 0);
+  }
+
+  private finish(kind: ResultKind, yards: number, _spot?: Vec) {
+    if (this.result) return;
+    if (this.ball.state === 'air') this.ball = { ...this.ball, state: 'dead' };
+    const y = Math.round(yards * 10) / 10;
+    this.record();
+    this.result = {
+      offensePlay: this.offPlay.id,
+      defensePlay: this.defPlay.id,
+      seed: this.opts.seed,
+      kind,
+      yards: kind === 'incomplete' || kind === 'interception' ? 0 : y,
+      touchdown: (kind === 'run' || kind === 'complete') && this.los + y >= FIELD.length,
+      turnover: kind === 'interception' || kind === 'fumble',
+      passAttempted: this.passAttempted,
+      target: this.throwTarget,
+      airYards: this.airYards,
+      brokenTackles: this.brokenTackles,
+      duration: Math.round(this.t * 100) / 100,
+      events: this.events,
+      frames: this.opts.record ? this.frames : undefined,
+    };
+  }
+}
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/** Simulate one snap. */
+export function simulatePlay(
+  offense: OffenseLineup,
+  defense: DefenseLineup,
+  offPlay: OffensivePlay,
+  defPlay: DefensivePlay,
+  opts: SimOptions,
+): PlayResult {
+  return new PlaySim(offense, defense, offPlay, defPlay, opts).run();
+}

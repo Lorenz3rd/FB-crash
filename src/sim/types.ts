@@ -1,0 +1,50 @@
+/**
+ * Every stat is 0-100. The simulation reads these directly, so changing a
+ * player's numbers changes how their plays turn out.
+ */
+export const STAT_KEYS = [
+  'speed', // top speed
+  'acceleration', // how fast they reach top speed
+  'agility', // cutting, changing direction, making tacklers miss
+  'strength', // blocking/shedding power, breaking tackles, falling forward
+  'awareness', // reaction time, QB reads, pursuit angles, run vision
+  'throwPower', // ball speed and max throw distance
+  'throwAccuracy', // how close throws land to the aim point
+  'catching', // catch chance, interceptions for defenders
+  'routeRunning', // how much speed is kept through route cuts
+  'carrying', // ball security (fumbles), helps break tackles
+  'blocking', // holding/driving defenders
+  'blockShedding', // getting off blocks
+  'tackling', // tackle success
+  'coverage', // reacting to receivers and contesting catches
+] as const;
+
+export type StatKey = (typeof STAT_KEYS)[number];
+export type Stats = Record<StatKey, number>;
+
+export type Position = 'QB' | 'RB' | 'WR' | 'OL' | 'DL' | 'LB' | 'CB' | 'S';
+
+export interface PlayerDef {
+  id: string;
+  name: string;
+  position: Position;
+  stats: Stats;
+}
+
+/** 7 offensive spots: quarterback, running back, 3 linemen, 2 wide receivers. */
+export const OFF_SLOTS = ['QB', 'RB', 'C', 'LG', 'RG', 'X', 'Z'] as const;
+export type OffSlot = (typeof OFF_SLOTS)[number];
+
+/** 7 defensive spots: 2 linemen, 2 linebackers, 2 cornerbacks, 1 safety. */
+export const DEF_SLOTS = ['DL1', 'DL2', 'LB1', 'LB2', 'CB1', 'CB2', 'S'] as const;
+export type DefSlot = (typeof DEF_SLOTS)[number];
+
+export type OffenseLineup = Record<OffSlot, PlayerDef>;
+export type DefenseLineup = Record<DefSlot, PlayerDef>;
+
+/** Field constants (yards). 7v7 uses a narrower field than 11v11. */
+export const FIELD = {
+  length: 100,
+  width: 40,
+  center: 20,
+} as const;
