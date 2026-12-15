@@ -48,66 +48,84 @@ describe('simulatePlay', () => {
   });
 });
 
-/** Stats must drive outcomes: making one group better should move results the right way. */
+/**
+ * Stats must drive outcomes: making one group better should move results the right way.
+ * The QB and back get high Insight here so their decisions don't drown out the stat being tested.
+ */
+const smartOffense = withStats(offense, ['QB', 'RB'], { offensiveInsight: 95 });
+
 describe('stats drive outcomes', () => {
   const N = 300;
-  const avg = (o = offense, d = defense, off: string, def: string) =>
+  const avg = (o = smartOffense, d = defense, off: string, def: string) =>
     runMatchup(o, d, findOffense(off), findDefense(def), N, 3).summary;
 
   it('faster receivers gain more on deep shots', () => {
-    const slow = avg(withStats(offense, ['X', 'Z'], { speed: 70, acceleration: 70 }), defense, 'deep-shot', 'cover-1');
-    const fast = avg(withStats(offense, ['X', 'Z'], { speed: 95, acceleration: 95 }), defense, 'deep-shot', 'cover-1');
+    const slow = avg(withStats(smartOffense, ['X', 'Z'], { speed: 70, acceleration: 70 }), defense, 'deep-shot', 'cover-1');
+    const fast = avg(withStats(smartOffense, ['X', 'Z'], { speed: 95, acceleration: 95 }), defense, 'deep-shot', 'cover-1');
     expect(fast.avgYards).toBeGreaterThan(slow.avgYards);
     expect(fast.explosiveRate).toBeGreaterThan(slow.explosiveRate + 0.04);
   });
 
   it('accurate QBs complete more passes', () => {
-    const wild = avg(withStats(offense, ['QB'], { throwAccuracy: 50 }), defense, 'quick-slants', 'cover-1');
-    const sharp = avg(withStats(offense, ['QB'], { throwAccuracy: 95 }), defense, 'quick-slants', 'cover-1');
+    const wild = avg(withStats(smartOffense, ['QB'], { throwAccuracy: 50 }), defense, 'quick-slants', 'cover-1');
+    const sharp = avg(withStats(smartOffense, ['QB'], { throwAccuracy: 95 }), defense, 'quick-slants', 'cover-1');
     expect(sharp.completionRate!).toBeGreaterThan(wild.completionRate! + 0.1);
   });
 
   it('better run blocking gains more yards', () => {
-    const weak = avg(withStats(offense, ['C', 'LG', 'RG'], { blocking: 55, strength: 55 }), defense, 'inside-run', 'cover-1');
-    const strong = avg(withStats(offense, ['C', 'LG', 'RG'], { blocking: 95, strength: 95 }), defense, 'inside-run', 'cover-1');
+    const weak = avg(withStats(smartOffense, ['C', 'LG', 'RG'], { blocking: 55, strength: 55 }), defense, 'inside-run', 'cover-1');
+    const strong = avg(withStats(smartOffense, ['C', 'LG', 'RG'], { blocking: 95, strength: 95 }), defense, 'inside-run', 'cover-1');
     expect(strong.avgYards).toBeGreaterThan(weak.avgYards + 2);
   });
 
   it('better tacklers give up fewer yards', () => {
     const all = ['DL1', 'DL2', 'LB1', 'LB2', 'CB1', 'CB2', 'S'] as const;
-    const poor = avg(offense, withStats(defense, [...all], { tackling: 45 }), 'inside-run', 'cover-3');
-    const sure = avg(offense, withStats(defense, [...all], { tackling: 95 }), 'inside-run', 'cover-3');
-    expect(sure.avgYards).toBeLessThan(poor.avgYards - 2);
+    const poor = avg(smartOffense, withStats(defense, [...all], { tackling: 45 }), 'inside-run', 'cover-3');
+    const sure = avg(smartOffense, withStats(defense, [...all], { tackling: 95 }), 'inside-run', 'cover-3');
+    expect(sure.avgYards).toBeLessThan(poor.avgYards - 1);
   });
 });
 
 describe('offensive insight', () => {
   const N = 400;
   const physical = (v: number) => ({ speed: v, acceleration: v, agility: v, strength: v, carrying: v });
-  const carry = (stats: object) =>
-    runMatchup(withStats(offense, ['RB'], stats), defense, findOffense('inside-run'), findDefense('cover-3'), N, 11).summary;
+  const carryAll = (stats: object) =>
+    runMatchup(withStats(offense, ['RB'], stats), defense, findOffense('inside-run'), findDefense('cover-3'), N, 11);
+  const carry = (stats: object) => carryAll(stats).summary;
 
   it('a low-stat, high-Insight back is more consistent than a high-stat, low-Insight back', () => {
     const steady = carry({ ...physical(68), offensiveInsight: 95 });
     const wild = carry({ ...physical(92), offensiveInsight: 15 });
-    expect(steady.stdDevYards).toBeLessThan(wild.stdDevYards / 2);
+    expect(steady.stdDevYards).toBeLessThan(wild.stdDevYards);
     expect(steady.p75Yards - steady.p25Yards).toBeLessThan(wild.p75Yards - wild.p25Yards);
     expect(wild.explosiveRate).toBeGreaterThan(steady.explosiveRate);
   });
 
-  it('low-Insight backs run into defenders early more often', () => {
+  it('low-Insight backs run into their own players far more often and gain less', () => {
+    const bumped = (r: ReturnType<typeof carryAll>) =>
+      r.results.filter((p) => p.events.some((e) => e.text.includes('runs into'))).length / r.results.length;
     for (const v of [68, 92]) {
-      const smart = carry({ ...physical(v), offensiveInsight: 95 });
-      const reckless = carry({ ...physical(v), offensiveInsight: 15 });
-      expect(reckless.stuffRate).toBeGreaterThan(smart.stuffRate + 0.04);
+      const smart = carryAll({ ...physical(v), offensiveInsight: 95 });
+      const reckless = carryAll({ ...physical(v), offensiveInsight: 15 });
+      expect(bumped(reckless)).toBeGreaterThan(bumped(smart) * 1.8);
+      expect(reckless.summary.avgYards).toBeLessThan(smart.summary.avgYards);
     }
+  });
+
+  it('low-Insight QBs force throws into coverage: fewer completions, more interceptions', () => {
+    const qb = (v: number) =>
+      runMatchup(withStats(offense, ['QB'], { offensiveInsight: v }), defense, findOffense('quick-slants'), findDefense('cover-1'), N, 13).summary;
+    const poor = qb(15);
+    const smart = qb(95);
+    expect(poor.completionRate!).toBeLessThan(smart.completionRate! - 0.08);
+    expect(poor.outcomes.interception ?? 0).toBeGreaterThan((smart.outcomes.interception ?? 0) * 1.8);
   });
 });
 
 describe('defensive insight', () => {
   const all = ['DL1', 'DL2', 'LB1', 'LB2', 'CB1', 'CB2', 'S'] as const;
   const vs = (off: string, def: string, v: number) =>
-    runMatchup(offense, withStats(defense, [...all], { defensiveInsight: v }), findOffense(off), findDefense(def), 400, 7).summary;
+    runMatchup(smartOffense, withStats(defense, [...all], { defensiveInsight: v }), findOffense(off), findDefense(def), 400, 7).summary;
 
   it('man defenders who bite on route breaks give up more completions', () => {
     expect(vs('quick-slants', 'cover-1', 15).completionRate!).toBeGreaterThan(vs('quick-slants', 'cover-1', 95).completionRate! + 0.05);

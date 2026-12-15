@@ -60,7 +60,7 @@ export interface DefensivePlay {
 }
 
 // Line splits leave about a yard of space between linemen (bodies are one yard wide).
-const LINE = { C: { dx: -0.6, y: 20 }, LG: { dx: -0.6, y: 18 }, RG: { dx: -0.6, y: 22 } };
+const LINE = { C: { dx: -0.6, y: 20 }, LG: { dx: -0.6, y: 17.6 }, RG: { dx: -0.6, y: 22.4 } };
 const WIDE = { X: { dx: -0.6, y: 6 }, Z: { dx: -0.6, y: 34 } };
 
 export const OFFENSIVE_PLAYS: OffensivePlay[] = [

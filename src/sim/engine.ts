@@ -166,6 +166,8 @@ export class PlaySim {
   private airYards?: number;
   private historyTicks = 0;
   private pressureSince = -1;
+  /** When a poor-decision QB will force a throw (null = he reads the play properly). */
+  private forceThrowAt: number | null | undefined = undefined;
   private holeY: number | null = null;
   private pressureNoticed = false;
 
@@ -430,6 +432,15 @@ export class PlaySim {
     return scale(d, sp / dl);
   }
 
+  /** Head for a spot so as to get there right as the ball does, instead of overrunning it. */
+  private timedArrival(p: SimPlayer, spot: Vec, timeLeft: number, speedFrac = 1): Vec {
+    const d = sub(spot, p.pos);
+    const l = len(d);
+    if (l < 0.05) return vec(0, 0);
+    const speed = Math.min(p.maxSpeed * speedFrac, l / Math.max(timeLeft, 0.1) + 0.5);
+    return scale(d, speed / l);
+  }
+
   /** Desired velocity to shadow a moving spot: match its velocity and close the gap. */
   private track(p: SimPlayer, spot: Vec, spotVel: Vec): Vec {
     return clampLen(add(spotVel, scale(sub(spot, p.pos), 3)), p.maxSpeed);
@@ -496,6 +507,20 @@ export class PlaySim {
     const perceived = (o: ThrowOption) => o.separation + this.misread(o.receiver);
     // Deeper throws need more room before the QB trusts them.
     const wanted = (o: ThrowOption) => 0.6 + Math.max(0, o.airDist - 12) * 0.02;
+
+    // Once per play the QB decides how to work the play. A poor decision means he
+    // stares down the wrong receiver and forces the ball to whoever is most covered.
+    if (readIdx >= 0 && this.forceThrowAt === undefined) {
+      this.forceThrowAt = this.rng.chance(optimalChance(qb.s.offensiveInsight)) ? null : this.t + this.rng.range(0, readTime);
+    }
+    if (this.forceThrowAt !== null && this.forceThrowAt !== undefined && this.t >= this.forceThrowAt) {
+      const inRange = options.filter((o) => o.separation > -90);
+      if (inRange.length) {
+        const worst = inRange.reduce((a, b) => (b.separation < a.separation ? b : a));
+        this.log(`QB stares down ${this.label(worst.receiver)} and forces it into coverage`);
+        return this.throwBall(qb, worst, pressured);
+      }
+    }
 
     if (readIdx >= 0 && readIdx < reads.length) {
       const current = options[readIdx];
@@ -604,7 +629,7 @@ export class PlaySim {
       // Receivers keep running their route until they pick up the flight of the ball,
       // then adjust to it (so wild throws are hard to bring in).
       const pickUp = this.ball.launchT + 0.45 - p01(p.s.awareness) * 0.25;
-      if (this.t >= pickUp) return this.steer(p, this.ball.to, 0.85);
+      if (this.t >= pickUp) return this.timedArrival(p, this.ball.to, this.ball.arriveT - this.t, 0.85);
     }
     if (this.isBlocker(p)) return this.blockerBehavior(p);
     if (p.slot === 'QB') {
@@ -700,10 +725,11 @@ export class PlaySim {
     for (const o of options) if (o.score > best.score) best = o;
     let choice = best;
     if (!this.rng.chance(optimalChance(p.s.offensiveInsight))) {
-      // A poor read: pick some other forward lane without really seeing what's there.
-      // In space that costs little; in traffic it can run straight into a defender.
-      const forwardish = options.filter((o) => o !== best && o.dir.x > 0.3);
-      choice = this.rng.pick(forwardish.length ? forwardish : options);
+      // A poor read: the runner doesn't see the traffic. Usually he heads into one of the
+      // most crowded lanes, straight at a defender or into the back of his own blocker.
+      const forwardish = options.filter((o) => o !== best && o.dir.x > 0.3).sort((a, b) => a.score - b.score);
+      const crowded = forwardish.slice(0, Math.max(1, Math.ceil(forwardish.length / 3)));
+      choice = this.rng.pick(this.rng.chance(0.85) ? crowded : forwardish.length ? forwardish : options);
     }
     p.pathDir = choice.dir;
     // High-Insight runners re-read the field more often; bad reads take a moment to correct.
@@ -728,7 +754,10 @@ export class PlaySim {
       return -danger;
     };
     const ranked = [...gaps].sort((a, b) => score(b) - score(a));
-    return this.rng.chance(optimalChance(p.s.offensiveInsight)) ? ranked[0] : this.rng.pick(ranked.slice(1));
+    if (this.rng.chance(optimalChance(p.s.offensiveInsight))) return ranked[0];
+    // A bad read: a worse gap, or straight into the back of one of his own linemen.
+    const linemen = (['LG', 'C', 'RG'] as const).map((s) => this.p(s).pos.y);
+    return this.rng.pick([...ranked.slice(1), ...linemen]);
   }
 
   /** Score a fan of headings by forward gain vs nearby danger (the "true" value of each path). */
@@ -739,8 +768,8 @@ export class PlaySim {
       const dir = fromAngle((deg * Math.PI) / 180);
       let score = dir.x * 1.2;
       if (this.offPlay.type === 'run' && p.slot === 'RB' && p.pos.x < this.los + 2) {
-        // Near the line, prefer the designed hole but cut back if it's clogged.
-        const laneY = this.offPlay.runLaneY ?? FIELD.center;
+        // Near the line, prefer the chosen gap but cut back if it's clogged.
+        const laneY = this.holeY ?? this.offPlay.runLaneY ?? FIELD.center;
         score -= Math.abs(p.pos.y + dir.y * 2 - laneY) * 0.08;
       }
       for (const [k, w] of [
@@ -755,6 +784,11 @@ export class PlaySim {
           const reach = d.maxSpeed * tc + 1.2;
           const danger = Math.max(0, reach - dist(d.pos, pt));
           score -= danger * w * (d.engagedWith ? 0.25 : 1) * 0.55;
+        }
+        // Teammates' bodies are in the way too (blockers locked up with a defender especially).
+        for (const m of this.offense_()) {
+          if (m === p) continue;
+          score -= Math.max(0, 1.5 - dist(m.pos, pt)) * w * 2;
         }
       }
       out.push({ dir, score });
@@ -804,7 +838,7 @@ export class PlaySim {
     if (runner && this.t >= d.reactAt) return this.pursue(d, runner);
     if (this.ball.state === 'air' && this.t >= d.reactAt) {
       const timeLeft = this.ball.arriveT - this.t;
-      if (dist(d.pos, this.ball.to) - 1 < d.maxSpeed * (timeLeft + 0.6)) return this.steer(d, this.ball.to);
+      if (dist(d.pos, this.ball.to) - 1 < d.maxSpeed * (timeLeft + 0.6)) return this.timedArrival(d, this.ball.to, timeLeft);
       const target = this.ball.target;
       if (target) return this.pursue(d, target);
     }
@@ -922,13 +956,23 @@ export class PlaySim {
         const a = ps[i];
         const b = ps[j];
         if (a.engagedWith === b) continue;
-        // The ball carrier can squeeze past his own teammates.
         const c = this.carrier();
-        if ((a === c || b === c) && a.side === b.side) continue;
+        // QB and back are allowed to overlap for the handoff exchange.
+        const exchanging = this.offPlay.type === 'run' && (this.handoffT < 0 || this.t < this.handoffT + 0.6);
+        if (exchanging && a.side === 'off' && b.side === 'off' && (a.slot === 'QB' || b.slot === 'QB')) continue;
         const d = sub(b.pos, a.pos);
         const l = len(d);
         if (l >= minGap) continue;
         const n = l > 1e-6 ? scale(d, 1 / l) : vec(0, 1);
+        // Running into a teammate knocks the ball carrier off stride.
+        if ((a === c || b === c) && a.side === b.side) {
+          const runner = a === c ? a : b;
+          if (this.t >= runner.slowUntil + 0.5) {
+            this.log(`${this.label(runner)} runs into ${this.label(a === c ? b : a)}`);
+            runner.slowUntil = this.t + 0.5;
+            runner.vel = scale(runner.vel, 0.35); // loses his momentum
+          }
+        }
         const push = (minGap - l) / 2;
         // Engaged players are anchored in their block, so the free player gives way.
         const wa = a.engagedWith ? 0 : b.engagedWith ? 2 : 1;
@@ -999,7 +1043,9 @@ export class PlaySim {
       }
       d.pos = add(d.pos, scale(d.vel, this.dt));
       b.vel = d.vel;
-      b.pos = add(d.pos, scale(dir, 0.9));
+      // Pass pro: blocker sits between rusher and QB. Run blocking: blocker is square in
+      // front of the defender (offense side), so the hole beside them stays open.
+      b.pos = run ? add(d.pos, vec(-0.9, 0)) : add(d.pos, scale(dir, 0.9));
     }
   }
 

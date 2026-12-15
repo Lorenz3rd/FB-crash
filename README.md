@@ -61,23 +61,27 @@ For now every player is a generic humanoid built from a position template (`src/
 Insight makes players feel human: they don't always make the optimal decision. Every player has two Insight stats, **Offensive Insight** for decisions made on offense and **Defensive Insight** for decisions made on defense. Every time a player makes a choice, the matching Insight sets the chance it's the best one (95 ≈ 93%, 65 ≈ 66%, 20 ≈ 34%). The generic humanoids have their side's Insight at the position's normal level and the other side's at 35.
 
 **Offensive Insight**
-- **Ball carriers** pick which gap to hit at the line, then keep re-reading the field and choosing a path. A bad read sends them down a different lane, which in traffic can run them straight into a defender. Low-Insight runners also take longer to correct.
-- **QBs** judge how open each receiver is. A bad read misjudges it, usually overconfidently, so they force throws into coverage or pass up open receivers.
+- **Ball carriers** pick which gap to hit at the line, then keep re-reading the field and choosing a path. A bad read picks a worse gap or runs straight into the back of one of his own linemen (which kills his momentum), and in the open field usually sends him down one of the most crowded lanes, into defenders. Low-Insight runners also take longer to correct.
+- **QBs** make one big decision per play: read it properly, or stare down a receiver. A bad decision means he forces the ball to whichever receiver is most covered, which leads to incompletions and interceptions. Every individual read is also judged better or worse by Insight.
 
 **Defensive Insight**
 - **Pursuing defenders** choose a chase angle. A bad read under- or over-runs the ball carrier.
 - **Coverage defenders** decide whether to trust a receiver's route break. A bad read bites and keeps running the wrong way for a moment.
 - **Zone defenders** decide which receiver in their area to cover.
 
-Running back test of Offensive Insight (`npm run insight-test`, 1,000 carries vs Cover 3):
+Offensive Insight tests (`npm run insight-test`, 1,000 plays per row, full tables in [docs/sim-results.md](docs/sim-results.md)):
 
-| Running back | Avg | Middle 50% | Stuffed (≤1 yd) | 15+ yds |
+| Running back (Inside Run vs Cover 3) | Avg | Middle 50% | Stuffed (≤1 yd) | Runs into a teammate |
 | --- | --- | --- | --- | --- |
-| Low stats, high Insight | 2.4 | 1.6 to 2.8 | 9% | 1% |
-| High stats, low Insight | 5.6 | 2.2 to 4.7 | 7% | 7% |
-| High stats, high Insight | 8.8 | 2.6 to 6.4 | 3% | 10% |
+| Low stats, high Insight | 2.2 | 1.5 to 2.5 | 13% | 10% |
+| Low stats, low Insight | 1.7 | 1.2 to 2.2 | 21% | 21% |
+| High stats, high Insight | 6.9 | 2.6 to 5.8 | 5% | 12% |
+| High stats, low Insight | 3.5 | 2 to 3.9 | 8% | 24% |
 
-The low-stat, high-Insight back gains almost the same every carry. The high-stat, low-Insight back is boom or bust, with some long runs and more carries stuffed than a smart back with the same stats.
+| QB Insight (Quick Slants vs Cover 1) | Forced into coverage | Completion % | Interception % |
+| --- | --- | --- | --- |
+| 15 | 50% | 45% | 9% |
+| 95 | 6% | 56% | 4% |
 
 Defensive Insight: with every defender at 15, Quick Slants vs Cover 1 completes 56% of passes; at 95 it drops to 51%.
 
@@ -111,7 +115,7 @@ Every play uses a seeded random generator, so the same seed always gives the sam
 
 See [docs/sim-results.md](docs/sim-results.md). In short:
 
-- Inside Run gains about 3 yards a carry against both coverages and gets stuffed by the blitz.
+- Inside Run gains about 2.5 yards a carry against both coverages and gets stuffed by the blitz.
 - Quick Slants are best against Cover 3 (71% completions).
 - Deep Shot hits big plays against Cover 1, is forced into checkdowns by Cover 3, and is boom or bust against the blitz (26% sacks, 23% explosive plays).
 - Changing player stats moves results the way you'd expect (faster receivers, better blockers, better tacklers and so on).
@@ -119,8 +123,8 @@ See [docs/sim-results.md](docs/sim-results.md). In short:
 ## Known tuning issues
 
 - The blitz is too strong overall. Quick Slants should punish it but currently don't.
-- Runs are weak (average backs about 3 yards a carry, only about 15% gain 4+).
-- QB Offensive Insight and Defensive Insight on runs currently have only a small effect.
+- Runs are weak (average backs about 2.5 yards a carry, only about 12% gain 4+).
+- Defensive Insight has only a small effect on runs.
 - Two-man rushes almost never produce sacks; the third lineman always picks up the free rusher.
 
 ## Project layout
