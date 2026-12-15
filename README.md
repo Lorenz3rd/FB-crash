@@ -11,6 +11,12 @@ This repo currently holds **step 1: the play simulation**. Each snap is simulate
 3. Phone play calling
 4. Game setup and character creation
 
+## Test page
+
+Try plays in the browser at **https://lorenz3rd.github.io/FB-crash/**. Pick an offense, a defensive formation and coverage, edit any player's nine stats, then run one play (with a replay) or 100 plays (with a summary). Every push to main rebuilds the page through GitHub Actions (`.github/workflows/pages.yml`).
+
+To build it locally: `npm run build:web`, then open `site/index.html`.
+
 ## Quick start
 
 Needs Node.js 20 or newer.
@@ -157,12 +163,14 @@ See [docs/sim-results.md](docs/sim-results.md). In short:
 
 ```
 src/sim/
-  types.ts    stats, positions, field size
-  roster.ts   generic humanoid generator
-  plays.ts    offensive and defensive play calls (data)
-  engine.ts   the tick-by-tick simulation
-  stats.ts    run a matchup many times and summarize it
+  types.ts       stats, positions, field size
+  attributes.ts  how the nine stats mix into sim attributes
+  roster.ts      generic humanoid generator
+  plays.ts       offensive and defensive play calls (data)
+  engine.ts      the tick-by-tick simulation
+  stats.ts       run a matchup many times and summarize it
 scripts/      command-line tools (matchups, single play + replay, stat impact)
+web/          browser test page (built into site/)
 tests/        vitest tests
 docs/         generated results
 ```

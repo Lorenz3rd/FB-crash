@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FB Crash: play simulator</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>FB Crash <span>play simulator</span></h1>
+  <p>Pick a play for each side, adjust any player's stats, and run it. Same seed, same play.</p>
+</header>
+
+<section class="panel controls">
+  <label>Offense <select id="offense"></select></label>
+  <label>Formation <select id="formation"></select></label>
+  <label>Coverage <select id="coverage"></select></label>
+  <label>Seed <input id="seed" type="number" value="1" min="1"></label>
+  <button id="dice" title="Random seed">🎲</button>
+  <button id="run" class="primary">Run play</button>
+  <button id="batch">Run 100 plays</button>
+</section>
+
+<section class="panel">
+  <div class="replay-bar">
+    <button id="play">▶ Play</button>
+    <button id="restart">⟲ Restart</button>
+    <label>Speed <select id="speed"><option>0.25</option><option>0.5</option><option selected>1</option><option>2</option></select></label>
+    <span id="clock"></span>
+    <span id="result"></span>
+  </div>
+  <div class="field-wrap"><canvas id="field"></canvas></div>
+  <pre id="log"></pre>
+</section>
+
+<section class="panel" id="batch-panel" hidden>
+  <h2>100-play summary</h2>
+  <div id="summary"></div>
+  <p class="hint">Click a play to watch it.</p>
+  <div id="plays"></div>
+</section>
+
+<section class="panel">
+  <h2>Players <button id="reset-stats" class="small">Reset to defaults</button></h2>
+  <p class="hint">Every stat is 0 to 100. Changes apply to the next run.</p>
+  <h3>Offense</h3>
+  <div class="table-wrap"><table id="off-stats"></table></div>
+  <h3>Defense</h3>
+  <div class="table-wrap"><table id="def-stats"></table></div>
+</section>
+
+<script src="main.js"></script>
+</body>
+</html>

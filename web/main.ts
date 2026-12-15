@@ -1,0 +1,279 @@
+/**
+ * Browser test page for the play simulator. Bundled by `npm run build:web` into site/.
+ */
+import {
+  DEF_SLOTS,
+  DEFENSIVE_FORMATIONS,
+  DEFENSIVE_PLAYS,
+  DefenseLineup,
+  findDefense,
+  findFormation,
+  findOffense,
+  inFormation,
+  makeDefense,
+  makeOffense,
+  OFF_SLOTS,
+  OFFENSIVE_PLAYS,
+  OffenseLineup,
+  PlayResult,
+  simulatePlay,
+  STAT_KEYS,
+  StatKey,
+} from '../src/sim';
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+const STAT_LABELS: Record<StatKey, string> = {
+  offensiveInsight: 'Off Insight',
+  defensiveInsight: 'Def Insight',
+  strength: 'Strength',
+  speed: 'Speed',
+  agility: 'Agility',
+  catch: 'Catch',
+  throw: 'Throw',
+  tackle: 'Tackle',
+  block: 'Block',
+};
+
+// ---------------------------------------------------------------- controls
+
+const offenseSel = $<HTMLSelectElement>('offense');
+const formationSel = $<HTMLSelectElement>('formation');
+const coverageSel = $<HTMLSelectElement>('coverage');
+const seedInput = $<HTMLInputElement>('seed');
+
+const option = (value: string, text: string) => Object.assign(document.createElement('option'), { value, textContent: text });
+for (const p of OFFENSIVE_PLAYS) offenseSel.append(option(p.id, p.name));
+formationSel.append(option('', 'Coverage default'));
+for (const f of DEFENSIVE_FORMATIONS) formationSel.append(option(f.id, f.name));
+for (const p of DEFENSIVE_PLAYS) coverageSel.append(option(p.id, p.name));
+offenseSel.value = 'deep-shot';
+formationSel.value = 'press';
+coverageSel.value = 'blitz';
+
+// ---------------------------------------------------------------- player stats
+
+let offense: OffenseLineup = makeOffense('HOME');
+let defense: DefenseLineup = makeDefense('AWAY');
+const defaults = { off: makeOffense('HOME'), def: makeDefense('AWAY') };
+
+function buildTable(table: HTMLTableElement, lineup: Record<string, { stats: Record<StatKey, number>; position: string }>, base: typeof lineup, slots: readonly string[]) {
+  table.innerHTML = '';
+  const head = table.insertRow();
+  head.append(Object.assign(document.createElement('th'), { textContent: '' }));
+  for (const k of STAT_KEYS) head.append(Object.assign(document.createElement('th'), { textContent: STAT_LABELS[k] }));
+  for (const slot of slots) {
+    const row = table.insertRow();
+    row.insertCell().textContent = slot;
+    for (const k of STAT_KEYS) {
+      const input = Object.assign(document.createElement('input'), { type: 'number', min: '0', max: '100', value: String(lineup[slot].stats[k]) });
+      const mark = () => input.classList.toggle('changed', Number(input.value) !== base[slot].stats[k]);
+      mark();
+      input.oninput = () => {
+        const v = Math.max(0, Math.min(100, Number(input.value) || 0));
+        lineup[slot].stats[k] = v;
+        mark();
+      };
+      row.insertCell().append(input);
+    }
+  }
+}
+
+function renderTables() {
+  buildTable($('off-stats'), offense, defaults.off, OFF_SLOTS);
+  buildTable($('def-stats'), defense, defaults.def, DEF_SLOTS);
+}
+renderTables();
+$('reset-stats').onclick = () => {
+  offense = makeOffense('HOME');
+  defense = makeDefense('AWAY');
+  renderTables();
+};
+
+// ---------------------------------------------------------------- simulation
+
+function defensiveCall() {
+  const coverage = findDefense(coverageSel.value);
+  return formationSel.value ? inFormation(coverage, findFormation(formationSel.value)) : coverage;
+}
+
+function simulate(seed: number, record: boolean): PlayResult {
+  return simulatePlay(offense, defense, findOffense(offenseSel.value), defensiveCall(), { seed, record });
+}
+
+const describe = (r: PlayResult) => {
+  const kind = r.kind === 'run' || r.kind === 'complete' ? `${r.kind === 'run' ? 'Run' : 'Complete'}, ${r.yards} yds` : r.kind === 'sack' ? `Sack, ${r.yards} yds` : r.kind[0].toUpperCase() + r.kind.slice(1);
+  return kind + (r.touchdown ? ', TOUCHDOWN' : '');
+};
+
+// ---------------------------------------------------------------- replay
+
+const canvas = $<HTMLCanvasElement>('field');
+const g = canvas.getContext('2d')!;
+let current: PlayResult | null = null;
+let frame = 0;
+let playing = false;
+let acc = 0;
+let last = 0;
+let view = { minX: 0, minY: 0, s: 10 };
+
+function load(result: PlayResult) {
+  current = result;
+  frame = 0;
+  acc = 0;
+  const xs = result.frames!.flatMap((f) => f.players.map((p) => p.x));
+  const ys = result.frames!.flatMap((f) => f.players.map((p) => p.y));
+  const minX = Math.floor(Math.min(...xs)) - 3;
+  const maxX = Math.ceil(Math.max(...xs)) + 3;
+  const minY = Math.max(0, Math.floor(Math.min(...ys)) - 3);
+  const maxY = Math.min(40, Math.ceil(Math.max(...ys)) + 3);
+  const room = Math.min(1100, document.querySelector('.field-wrap')!.clientWidth || 1100);
+  const s = Math.max(12, Math.min(room / (maxX - minX), 560 / (maxY - minY)));
+  view = { minX, minY, s };
+  canvas.width = Math.ceil((maxX - minX) * s);
+  canvas.height = Math.ceil((maxY - minY) * s);
+  $('result').textContent = '';
+  draw();
+}
+
+function draw() {
+  if (!current) return;
+  const F = current.frames!;
+  const f = F[Math.min(frame, F.length - 1)];
+  const { minX, minY, s } = view;
+  const X = (x: number) => (x - minX) * s;
+  const Y = (y: number) => (y - minY) * s;
+  g.clearRect(0, 0, canvas.width, canvas.height);
+  // Yard lines every 5 yards.
+  g.strokeStyle = 'rgba(255,255,255,.3)';
+  g.lineWidth = 1;
+  g.font = '11px sans-serif';
+  for (let yl = Math.ceil(minX / 5) * 5; yl <= minX + canvas.width / s; yl += 5) {
+    g.beginPath();
+    g.moveTo(X(yl), 0);
+    g.lineTo(X(yl), canvas.height);
+    g.stroke();
+    g.fillStyle = 'rgba(255,255,255,.6)';
+    g.fillText(String(yl), X(yl) + 2, 12);
+  }
+  // Line of scrimmage.
+  const los = F[0].players.find((p) => p.slot === 'C')!.x + 0.6;
+  g.strokeStyle = '#4af';
+  g.lineWidth = 2;
+  g.beginPath();
+  g.moveTo(X(los), 0);
+  g.lineTo(X(los), canvas.height);
+  g.stroke();
+  // Players (1 yard wide bodies).
+  for (const p of f.players) {
+    g.fillStyle = p.side === 'off' ? '#f4d03f' : '#e74c3c';
+    g.beginPath();
+    g.arc(X(p.x), Y(p.y), 0.5 * s, 0, Math.PI * 2);
+    g.fill();
+    if (p.engaged) {
+      g.strokeStyle = '#fff';
+      g.lineWidth = 2;
+      g.stroke();
+    }
+    g.fillStyle = '#000';
+    g.font = `bold ${Math.max(7, Math.round(s * 0.38))}px sans-serif`;
+    g.textAlign = 'center';
+    g.fillText(p.slot, X(p.x), Y(p.y) + Math.round(s * 0.14));
+  }
+  g.textAlign = 'left';
+  // Ball, with its shadow on the ground.
+  const b = f.ball;
+  g.fillStyle = 'rgba(0,0,0,.3)';
+  g.beginPath();
+  g.ellipse(X(b.x), Y(b.y), 5, 3, 0, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = '#8b4513';
+  g.beginPath();
+  g.ellipse(X(b.x), Y(b.y) - b.z * 5, 6, 4, 0, 0, Math.PI * 2);
+  g.fill();
+
+  const done = frame >= F.length - 1;
+  $('clock').textContent = `t = ${f.t.toFixed(2)}s`;
+  $('log').textContent = current.events.filter((e) => e.t <= f.t + 1e-6).map((e) => `${e.t.toFixed(2)}s  ${e.text}`).join('\n');
+  $('result').textContent = done ? describe(current) : '';
+}
+
+function tick(ts: number) {
+  if (!playing || !current) return;
+  acc += ((ts - last) / 1000) * Number($<HTMLSelectElement>('speed').value);
+  last = ts;
+  while (acc >= 0.05 && frame < current.frames!.length - 1) {
+    acc -= 0.05;
+    frame++;
+  }
+  draw();
+  if (frame < current.frames!.length - 1) requestAnimationFrame(tick);
+  else playing = false;
+}
+
+function play() {
+  if (!current) return;
+  if (frame >= current.frames!.length - 1) frame = 0;
+  playing = true;
+  last = performance.now();
+  requestAnimationFrame(tick);
+}
+
+$('play').onclick = play;
+$('restart').onclick = () => {
+  frame = 0;
+  acc = 0;
+  draw();
+};
+
+function runSeed(seed: number) {
+  seedInput.value = String(seed);
+  playing = false;
+  load(simulate(seed, true));
+  play();
+}
+
+$('run').onclick = () => runSeed(Math.max(1, Math.floor(Number(seedInput.value) || 1)));
+$('dice').onclick = () => runSeed(1 + Math.floor(Math.random() * 999999));
+
+// ---------------------------------------------------------------- 100-play batch
+
+$('batch').onclick = () => {
+  const start = 1 + Math.floor(Math.random() * 900000);
+  const plays = Array.from({ length: 100 }, (_, i) => ({ seed: start + i, r: simulate(start + i, false) }));
+  const n = plays.length;
+  const pct = (k: number) => `${Math.round((k / n) * 100)}%`;
+  const count = (f: (r: PlayResult) => boolean) => plays.filter((p) => f(p.r)).length;
+  const fail = (r: PlayResult) => r.kind === 'incomplete' || r.kind === 'interception' || r.yards < 2;
+  const boom = (r: PlayResult) => r.yards > 10;
+  const avg = plays.reduce((a, p) => a + p.r.yards, 0) / n;
+  const passes = count((r) => r.passAttempted);
+  const stats: [string, string][] = [
+    ['Avg yards', avg.toFixed(1)],
+    ['Fail %', pct(count(fail))],
+    ['Boom %', pct(count(boom))],
+    ['Completion %', passes ? `${Math.round((count((r) => r.kind === 'complete') / passes) * 100)}%` : '-'],
+    ['Sacks', pct(count((r) => r.kind === 'sack'))],
+    ['Interceptions', pct(count((r) => r.kind === 'interception'))],
+    ['Touchdowns', pct(count((r) => r.touchdown))],
+  ];
+  $('summary').innerHTML = stats.map(([k, v]) => `<div class="stat"><b>${v}</b><span>${k}</span></div>`).join('');
+  const list = $('plays');
+  list.innerHTML = '';
+  for (const p of plays) {
+    const btn = document.createElement('button');
+    btn.textContent = p.r.kind === 'sack' ? 'Sack' : p.r.kind === 'interception' ? 'INT' : p.r.kind === 'incomplete' ? 'Inc' : `${p.r.yards}`;
+    btn.title = `Seed ${p.seed}: ${describe(p.r)}`;
+    btn.className = p.r.kind === 'sack' ? 'sack' : boom(p.r) ? 'boom' : fail(p.r) ? 'fail' : '';
+    btn.onclick = () => {
+      list.querySelectorAll('button').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      runSeed(p.seed);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+    list.append(btn);
+  }
+  $('batch-panel').hidden = false;
+};
+
+runSeed(1);

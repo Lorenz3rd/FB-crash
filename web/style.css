@@ -1,0 +1,41 @@
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, sans-serif; background: #142014; color: #e8efe8; }
+header { padding: 16px 20px 4px; }
+h1 { margin: 0; font-size: 24px; }
+h1 span { font-weight: 400; color: #9fc49f; }
+h2 { font-size: 17px; margin: 0 0 8px; display: flex; align-items: center; gap: 12px; }
+h3 { font-size: 14px; margin: 12px 0 6px; color: #9fc49f; }
+header p, .hint { color: #9fb39f; font-size: 13px; margin: 4px 0 8px; }
+.panel { background: #1c2b1c; border: 1px solid #2c412c; border-radius: 8px; margin: 12px 20px; padding: 12px 14px; }
+.controls { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: end; }
+label { display: flex; flex-direction: column; font-size: 12px; color: #9fb39f; gap: 3px; }
+.replay-bar label { flex-direction: row; align-items: center; gap: 6px; }
+select, input, button { font: inherit; font-size: 14px; background: #0f180f; color: #e8efe8; border: 1px solid #3b553b; border-radius: 5px; padding: 5px 8px; }
+input[type=number] { width: 70px; }
+button { cursor: pointer; }
+button:hover { border-color: #6c9a6c; }
+button.primary { background: #2f7a3a; border-color: #3f9a4c; font-weight: 600; }
+button.small { font-size: 12px; padding: 2px 8px; }
+.replay-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+#clock { font-variant-numeric: tabular-nums; color: #9fb39f; }
+#result { font-weight: 600; }
+.field-wrap { overflow-x: auto; }
+canvas { display: block; border-radius: 6px; background: #3f8f3f; }
+#log { font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; margin: 8px 0 0; min-height: 3em; }
+.table-wrap { overflow-x: auto; }
+table { border-collapse: collapse; font-size: 13px; }
+th, td { padding: 3px 4px; text-align: center; }
+th { color: #9fb39f; font-weight: 500; font-size: 12px; }
+td:first-child { text-align: left; font-weight: 600; padding-right: 10px; }
+table input { width: 54px; padding: 3px 4px; text-align: right; }
+table input.changed { border-color: #e0b040; }
+#summary { display: flex; flex-wrap: wrap; gap: 8px; }
+.stat { background: #0f180f; border-radius: 6px; padding: 8px 12px; min-width: 96px; }
+.stat b { display: block; font-size: 20px; }
+.stat span { font-size: 12px; color: #9fb39f; }
+#plays { display: flex; flex-wrap: wrap; gap: 4px; }
+#plays button { font-size: 12px; padding: 3px 6px; min-width: 52px; }
+#plays button.fail { border-color: #8a3a3a; }
+#plays button.boom { border-color: #3f9a4c; background: #1d3a22; }
+#plays button.sack { border-color: #b05030; background: #3a1d14; }
+#plays button.active { outline: 2px solid #f4d03f; }
