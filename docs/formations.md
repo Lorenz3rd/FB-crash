@@ -8,23 +8,23 @@ Corners right on the receivers. Both linemen and one linebacker on the line. The
 
 | Offense | Coverage | Avg yds | Fail % | Boom % |
 | --- | --- | --- | --- | --- |
-| Inside Run | Cover 1 Man | 2.0 | 55% | 1% |
+| Inside Run | Cover 1 Man | 1.9 | 56% | 1% |
 | Inside Run | Cover 3 Zone | 1.9 | 50% | 0% |
 | Inside Run | Linebacker Blitz | 0.8 | 98% | 0% |
-| Quick Slants | Cover 1 Man | 5.3 | 43% | 21% |
-| Quick Slants | Cover 3 Zone | 4.6 | 38% | 17% |
-| Quick Slants | Linebacker Blitz | 2.4 | 54% | 6% |
-| Deep Shot | Cover 1 Man | 7.4 | 54% | 28% |
-| Deep Shot | Cover 3 Zone | 6.8 | 35% | 18% |
-| Deep Shot | Linebacker Blitz | 2.4 | 54% | 18% |
+| Quick Slants | Cover 1 Man | 4.7 | 48% | 18% |
+| Quick Slants | Cover 3 Zone | 5.2 | 35% | 23% |
+| Quick Slants | Linebacker Blitz | 7.4 | 33% | 33% |
+| Deep Shot | Cover 1 Man | 7.3 | 58% | 23% |
+| Deep Shot | Cover 3 Zone | 6.6 | 37% | 13% |
+| Deep Shot | Linebacker Blitz | 6.1 | 45% | 29% |
 
 **Press, all three coverages combined**
 
 | Offense | Avg yds | Fail % | Boom % |
 | --- | --- | --- | --- |
-| Inside Run | 1.5 | 67% | 0% |
-| Quick Slants | 4.1 | 45% | 15% |
-| Deep Shot | 5.5 | 48% | 21% |
+| Inside Run | 1.5 | 68% | 0% |
+| Quick Slants | 5.8 | 39% | 24% |
+| Deep Shot | 6.6 | 47% | 22% |
 
 ## Base
 
@@ -32,23 +32,23 @@ Corners 3 yards off the receivers, linemen on the line, linebackers 7 yards back
 
 | Offense | Coverage | Avg yds | Fail % | Boom % |
 | --- | --- | --- | --- | --- |
-| Inside Run | Cover 1 Man | 3.0 | 25% | 1% |
-| Inside Run | Cover 3 Zone | 3.1 | 24% | 1% |
-| Inside Run | Linebacker Blitz | 1.9 | 66% | 1% |
-| Quick Slants | Cover 1 Man | 5.3 | 39% | 15% |
-| Quick Slants | Cover 3 Zone | 6.0 | 36% | 37% |
-| Quick Slants | Linebacker Blitz | 5.7 | 47% | 24% |
-| Deep Shot | Cover 1 Man | 10.6 | 49% | 39% |
-| Deep Shot | Cover 3 Zone | 6.3 | 34% | 11% |
-| Deep Shot | Linebacker Blitz | 4.1 | 60% | 35% |
+| Inside Run | Cover 1 Man | 3.1 | 24% | 1% |
+| Inside Run | Cover 3 Zone | 3.2 | 23% | 1% |
+| Inside Run | Linebacker Blitz | 1.8 | 65% | 0% |
+| Quick Slants | Cover 1 Man | 4.8 | 41% | 13% |
+| Quick Slants | Cover 3 Zone | 6.4 | 34% | 42% |
+| Quick Slants | Linebacker Blitz | 7.9 | 29% | 30% |
+| Deep Shot | Cover 1 Man | 10.9 | 55% | 40% |
+| Deep Shot | Cover 3 Zone | 6.2 | 36% | 12% |
+| Deep Shot | Linebacker Blitz | 5.8 | 42% | 42% |
 
 **Base, all three coverages combined**
 
 | Offense | Avg yds | Fail % | Boom % |
 | --- | --- | --- | --- |
-| Inside Run | 2.7 | 38% | 1% |
-| Quick Slants | 5.7 | 40% | 26% |
-| Deep Shot | 7.0 | 48% | 28% |
+| Inside Run | 2.7 | 37% | 1% |
+| Quick Slants | 6.3 | 35% | 28% |
+| Deep Shot | 7.6 | 44% | 31% |
 
 ## Prevent
 
@@ -56,20 +56,20 @@ Corners 10 yards off, linemen on the line, one linebacker 7 yards back, the othe
 
 | Offense | Coverage | Avg yds | Fail % | Boom % |
 | --- | --- | --- | --- | --- |
-| Inside Run | Cover 1 Man | 4.4 | 24% | 0% |
-| Inside Run | Cover 3 Zone | 4.7 | 24% | 1% |
-| Inside Run | Linebacker Blitz | 3.3 | 28% | 0% |
-| Quick Slants | Cover 1 Man | 5.9 | 33% | 12% |
-| Quick Slants | Cover 3 Zone | 5.2 | 34% | 9% |
-| Quick Slants | Linebacker Blitz | 6.0 | 31% | 15% |
-| Deep Shot | Cover 1 Man | 1.8 | 68% | 2% |
-| Deep Shot | Cover 3 Zone | 6.2 | 34% | 12% |
-| Deep Shot | Linebacker Blitz | 6.1 | 52% | 35% |
+| Inside Run | Cover 1 Man | 4.5 | 23% | 0% |
+| Inside Run | Cover 3 Zone | 4.8 | 23% | 1% |
+| Inside Run | Linebacker Blitz | 3.4 | 27% | 0% |
+| Quick Slants | Cover 1 Man | 5.8 | 34% | 10% |
+| Quick Slants | Cover 3 Zone | 4.9 | 34% | 4% |
+| Quick Slants | Linebacker Blitz | 6.1 | 33% | 18% |
+| Deep Shot | Cover 1 Man | 1.5 | 76% | 2% |
+| Deep Shot | Cover 3 Zone | 6.5 | 35% | 14% |
+| Deep Shot | Linebacker Blitz | 4.6 | 40% | 18% |
 
 **Prevent, all three coverages combined**
 
 | Offense | Avg yds | Fail % | Boom % |
 | --- | --- | --- | --- |
-| Inside Run | 4.1 | 25% | 0% |
-| Quick Slants | 5.7 | 33% | 12% |
-| Deep Shot | 4.7 | 52% | 16% |
+| Inside Run | 4.2 | 24% | 0% |
+| Quick Slants | 5.6 | 33% | 11% |
+| Deep Shot | 4.2 | 50% | 11% |

@@ -22,8 +22,12 @@ const D=${data};
 const c=document.getElementById('c'),g=c.getContext('2d');
 const F=D.frames, xs=F.flatMap(f=>f.players.map(p=>p.x));
 const minX=Math.floor(Math.min(...xs))-3, maxX=Math.ceil(Math.max(...xs))+3;
-const sx=c.width/(maxX-minX), sy=c.height/40;
-const X=x=>(x-minX)*sx, Y=y=>y*sy;
+// Same scale in both directions so bodies keep their true size and spacing.
+const ys=F.flatMap(f=>f.players.map(p=>p.y));
+const minY=Math.max(0,Math.floor(Math.min(...ys))-3), maxY=Math.min(40,Math.ceil(Math.max(...ys))+3);
+const sx=Math.min(1100/(maxX-minX), 620/(maxY-minY)), sy=sx;
+c.width=Math.ceil((maxX-minX)*sx); c.height=Math.ceil((maxY-minY)*sy);
+const X=x=>(x-minX)*sx, Y=y=>(y-minY)*sy;
 let i=0,playing=false,acc=0,last=0;
 function draw(){
   const f=F[Math.min(i,F.length-1)];
@@ -35,9 +39,9 @@ function draw(){
   g.strokeStyle='#4af';g.lineWidth=2;g.beginPath();g.moveTo(X(los),0);g.lineTo(X(los),c.height);g.stroke();
   for(const p of f.players){
     g.fillStyle=p.side==='off'?'#f4d03f':'#e74c3c';
-    g.beginPath();g.arc(X(p.x),Y(p.y),Math.max(4,0.5*sx),0,7);g.fill();
+    g.beginPath();g.arc(X(p.x),Y(p.y),0.5*sx,0,7);g.fill();
     if(p.engaged){g.strokeStyle='#fff';g.lineWidth=2;g.stroke();}
-    g.fillStyle='#000';g.font='bold 9px sans-serif';g.textAlign='center';g.fillText(p.slot,X(p.x),Y(p.y)+3);
+    g.fillStyle='#000';g.font='bold '+Math.max(7,Math.round(sx*0.38))+'px sans-serif';g.textAlign='center';g.fillText(p.slot,X(p.x),Y(p.y)+Math.round(sx*0.14));
   }
   const b=f.ball;g.fillStyle='rgba(0,0,0,.3)';g.beginPath();g.ellipse(X(b.x),Y(b.y),5,3,0,0,7);g.fill();
   g.fillStyle='#8b4513';g.beginPath();g.ellipse(X(b.x),Y(b.y)-b.z*5,6,4,0,0,7);g.fill();

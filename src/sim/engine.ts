@@ -264,6 +264,41 @@ export class PlaySim {
       sp.readAt = 0.2 + (1 - p01(sp.s.awareness)) * 0.6 + (deep ? 0.35 : 0);
     }
     if (this.offPlay.type === 'run') this.assignRunBlocks();
+    else this.assignPassPro();
+  }
+
+  /**
+   * Pass protection: the line counts the rushers and each blocker takes one man,
+   * sliding to the rushers with the shortest path to the QB. With more rushers than
+   * blockers, the one coming from farthest away is left for the QB's hot read. With fewer, the center doubles the rusher with the shortest path
+   * to the QB.
+   */
+  private assignPassPro() {
+    const blockers = (['LG', 'C', 'RG'] as const).map((s) => this.p(s));
+    const qb = this.p('QB');
+    const rushers = this.defenders().filter((d) => this.isRusher(d));
+    if (!rushers.length) return;
+    // The rushers with the shortest path to the QB get blocked first.
+    const inside = [...rushers].sort((a, b) => dist(a.pos, qb.pos) - dist(b.pos, qb.pos));
+    const picked = inside.slice(0, blockers.length).sort((a, b) => a.pos.y - b.pos.y);
+    if (picked.length === blockers.length) {
+      blockers.forEach((b, i) => (b.blockTarget = picked[i]));
+      return;
+    }
+    // Fewer rushers than blockers: each guard takes the man on his side, the center helps.
+    const left = blockers[0];
+    const right = blockers[2];
+    const center = blockers[1];
+    if (picked.length === 2) {
+      left.blockTarget = picked[0];
+      right.blockTarget = picked[1];
+    } else {
+      const solo = picked[0];
+      (solo.pos.y < qb.pos.y ? left : right).blockTarget = solo;
+    }
+    const threat = [...picked].sort((a, b) => dist(a.pos, qb.pos) - dist(b.pos, qb.pos))[0];
+    center.blockTarget = threat;
+    for (const b of [left, right]) if (!b.blockTarget) b.blockTarget = threat;
   }
 
   /**
@@ -583,14 +618,14 @@ export class PlaySim {
     }
   }
 
-  /** A rusher coming at the QB with no blocker on him or about to pick him up. */
+  /** A rusher the protection hasn't accounted for: nobody is blocking him or assigned to him. */
   private freeRusher(qb: SimPlayer): boolean {
     return this.defenders().some(
       (d) =>
         this.isRusher(d) &&
         !d.engagedWith &&
-        dist(d.pos, qb.pos) < 9 &&
-        !this.players.some((b) => this.isBlocker(b) && !b.engagedWith && dist(b.pos, d.pos) < 1.8),
+        d.pos.x > qb.pos.x &&
+        !this.players.some((b) => this.isBlocker(b) && b.blockTarget === d),
     );
   }
 
@@ -599,6 +634,8 @@ export class PlaySim {
     let m = Infinity;
     for (const d of this.defenders()) {
       if (d.engagedWith) continue;
+      // A rusher his blocker is just about to pick up isn't pressure yet.
+      if (this.players.some((b) => b.blockTarget === d && !b.engagedWith && this.isBlocker(b) && dist(b.pos, d.pos) < 1.8)) continue;
       m = Math.min(m, Math.max(0, dist(d.pos, qb.pos) - TACKLE_RANGE) / d.maxSpeed);
     }
     return m;
@@ -769,7 +806,19 @@ export class PlaySim {
     let best = Infinity;
     const assigned = p.blockTarget;
     if (run && assigned && !assigned.engagedWith && this.t >= assigned.shedImmuneUntil && dist(assigned.pos, p.pos) < 12) target = assigned;
-    for (const d of target ? [] : free) {
+    if (!run && assigned && this.isRusher(assigned) && assigned.pos.x >= qb.pos.x) {
+      if (!assigned.engagedWith) target = assigned;
+      else {
+        // Double team: someone already has him, so sit on his inside hip ready to take over,
+        // unless a rusher nobody has picked up is coming through.
+        const loose = free.find(
+          (d) => this.isRusher(d) && dist(d.pos, p.pos) < 4 && d.pos.x >= qb.pos.x && !this.players.some((o) => o !== p && o.blockTarget === d),
+        );
+        if (loose) target = loose;
+        else return this.steer(p, add(assigned.pos, scale(norm(sub(qb.pos, assigned.pos)), 1.4)), 0.5);
+      }
+    }
+    for (const d of target || (!run && assigned) ? [] : free) {
       const dd = dist(d.pos, p.pos);
       if (run) {
         const maxRange = p.slot === 'X' || p.slot === 'Z' ? 12 : 6;
@@ -1038,6 +1087,11 @@ export class PlaySim {
 
   /** Players are solid: push apart any two bodies that overlap (except a blocker and his man). */
   private separateBodies() {
+    // A few passes so a player squeezed between two others can't end up inside either.
+    for (let pass = 0; pass < 4; pass++) this.separateOnce(pass === 0);
+  }
+
+  private separateOnce(first: boolean) {
     const minGap = BODY.width;
     const ps = this.players;
     for (let i = 0; i < ps.length; i++) {
@@ -1048,13 +1102,13 @@ export class PlaySim {
         const c = this.carrier();
         // QB and back are allowed to overlap for the handoff exchange.
         const exchanging = this.offPlay.type === 'run' && (this.handoffT < 0 || this.t < this.handoffT + 0.6);
-        if (exchanging && a.side === 'off' && b.side === 'off' && (a.slot === 'QB' || b.slot === 'QB')) continue;
+        if (exchanging && ((a.slot === 'QB' && b.slot === 'RB') || (a.slot === 'RB' && b.slot === 'QB'))) continue;
         const d = sub(b.pos, a.pos);
         const l = len(d);
         if (l >= minGap) continue;
         const n = l > 1e-6 ? scale(d, 1 / l) : vec(0, 1);
         // Running into a teammate knocks the ball carrier off stride.
-        if ((a === c || b === c) && a.side === b.side) {
+        if (first && (a === c || b === c) && a.side === b.side) {
           const runner = a === c ? a : b;
           if (this.t >= runner.slowUntil + 0.5) {
             this.log(`${this.label(runner)} runs into ${this.label(a === c ? b : a)}`);
@@ -1079,6 +1133,9 @@ export class PlaySim {
       for (const d of this.defenders()) {
         if (d.engagedWith || this.t < d.shedImmuneUntil) continue;
         if (!run && !this.isRusher(d)) continue;
+        // In pass pro a blocker stays on his man rather than grabbing whoever is closest.
+        const mine = b.blockTarget;
+        if (!run && mine && d !== mine && !mine.engagedWith && this.isRusher(mine)) continue;
         if (dist(b.pos, d.pos) < 1.1) {
           b.engagedWith = d;
           d.engagedWith = b;
