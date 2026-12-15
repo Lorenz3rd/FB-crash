@@ -21,7 +21,7 @@ interface Experiment {
   label: string;
   offense: string;
   defense: string;
-  metric: 'avgYards' | 'completionRate' | 'sackRate' | 'successRate' | 'explosiveRate';
+  metric: 'avgYards' | 'completionRate' | 'sackRate' | 'successRate' | 'explosiveRate' | 'stuffRate' | 'turnoverRate';
   apply: (o: OffenseLineup, d: DefenseLineup, level: 'low' | 'high') => [OffenseLineup, DefenseLineup];
 }
 
@@ -49,6 +49,16 @@ const experiments: Experiment[] = [
     label: 'Running back elusiveness (agility, strength: 60 vs 95)',
     offense: 'inside-run', defense: 'cover-3', metric: 'avgYards',
     apply: (o, d, l) => [withStats(o, ['RB'], set(l, ['agility', 'strength', 'speed'], 60, 95)), d],
+  },
+  {
+    label: 'Running back Insight (15 vs 95)',
+    offense: 'inside-run', defense: 'cover-3', metric: 'stuffRate',
+    apply: (o, d, l) => [withStats(o, ['RB'], set(l, ['insight'], 15, 95)), d],
+  },
+  {
+    label: 'QB Insight (15 vs 95)',
+    offense: 'quick-slants', defense: 'cover-1', metric: 'completionRate',
+    apply: (o, d, l) => [withStats(o, ['QB'], set(l, ['insight'], 15, 95)), d],
   },
   {
     label: 'O-line run blocking (blocking, strength: 55 vs 95)',

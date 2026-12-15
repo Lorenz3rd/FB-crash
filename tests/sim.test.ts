@@ -79,6 +79,29 @@ describe('stats drive outcomes', () => {
   });
 });
 
+describe('insight', () => {
+  const N = 400;
+  const physical = (v: number) => ({ speed: v, acceleration: v, agility: v, strength: v, carrying: v });
+  const carry = (stats: object) =>
+    runMatchup(withStats(offense, ['RB'], stats), defense, findOffense('inside-run'), findDefense('cover-3'), N, 11).summary;
+
+  it('a low-stat, high-Insight back is more consistent than a high-stat, low-Insight back', () => {
+    const steady = carry({ ...physical(68), insight: 95 });
+    const wild = carry({ ...physical(92), insight: 15 });
+    expect(steady.stdDevYards).toBeLessThan(wild.stdDevYards / 2);
+    expect(steady.p75Yards - steady.p25Yards).toBeLessThan(wild.p75Yards - wild.p25Yards);
+    expect(wild.explosiveRate).toBeGreaterThan(steady.explosiveRate);
+  });
+
+  it('low-Insight backs run into defenders early more often', () => {
+    for (const v of [68, 92]) {
+      const smart = carry({ ...physical(v), insight: 95 });
+      const reckless = carry({ ...physical(v), insight: 15 });
+      expect(reckless.stuffRate).toBeGreaterThan(smart.stuffRate + 0.04);
+    }
+  });
+});
+
 /** Play calls should matter: each defense should be good against something and bad against something. */
 describe('play calls matter', () => {
   const N = 300;

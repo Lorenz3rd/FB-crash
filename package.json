@@ -10,7 +10,8 @@
     "typecheck": "tsc -p .",
     "matchups": "tsx scripts/matchups.ts",
     "play": "tsx scripts/play.ts",
-    "stat-impact": "tsx scripts/stat-impact.ts"
+    "stat-impact": "tsx scripts/stat-impact.ts",
+    "insight-test": "tsx scripts/insight-test.ts"
   },
   "license": "UNLICENSED",
   "devDependencies": {

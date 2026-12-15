@@ -8,6 +8,13 @@ export interface MatchupSummary {
   plays: number;
   avgYards: number;
   medianYards: number;
+  /** How spread out the results are (yards). Lower = more consistent. */
+  stdDevYards: number;
+  /** The middle 50% of plays gained between these two numbers. */
+  p25Yards: number;
+  p75Yards: number;
+  /** Stopped for 1 yard or less. */
+  stuffRate: number;
   /** Gained 4+ yards (a "successful" play). */
   successRate: number;
   /** 15+ yard gains. */
@@ -40,6 +47,7 @@ export function summarize(offense: string, defense: string, results: PlayResult[
   const n = results.length;
   const yards = results.map((r) => r.yards).sort((a, b) => a - b);
   const passes = results.filter((r) => r.passAttempted);
+  const mean = yards.reduce((a, b) => a + b, 0) / n;
   const count = (f: (r: PlayResult) => boolean) => results.filter(f).length;
   const outcomes: Record<string, number> = {};
   const targets: Record<string, number> = {};
@@ -51,8 +59,12 @@ export function summarize(offense: string, defense: string, results: PlayResult[
     offense,
     defense,
     plays: n,
-    avgYards: round(yards.reduce((a, b) => a + b, 0) / n),
+    avgYards: round(mean),
     medianYards: yards[Math.floor(n / 2)],
+    stdDevYards: round(Math.sqrt(yards.reduce((a, y) => a + (y - mean) ** 2, 0) / n)),
+    p25Yards: yards[Math.floor(n * 0.25)],
+    p75Yards: yards[Math.floor(n * 0.75)],
+    stuffRate: round(count((r) => r.yards <= 1) / n),
     successRate: round(count((r) => r.yards >= 4) / n),
     explosiveRate: round(count((r) => r.yards >= 15) / n),
     completionRate: passes.length ? round(passes.filter((r) => r.kind === 'complete').length / passes.length) : null,

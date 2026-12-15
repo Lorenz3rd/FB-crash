@@ -7,7 +7,8 @@ export const STAT_KEYS = [
   'acceleration', // how fast they reach top speed
   'agility', // cutting, changing direction, making tacklers miss
   'strength', // blocking/shedding power, breaking tackles, falling forward
-  'awareness', // reaction time, QB reads, pursuit angles, run vision
+  'awareness', // reaction speed: get-off, reading run vs pass, noticing pressure and the ball
+  'insight', // decision quality: how often the player makes the best choice (path, throw, chase angle)
   'throwPower', // ball speed and max throw distance
   'throwAccuracy', // how close throws land to the aim point
   'catching', // catch chance, interceptions for defenders

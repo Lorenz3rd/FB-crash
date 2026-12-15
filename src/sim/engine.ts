@@ -92,6 +92,12 @@ interface SimPlayer {
   start: Vec;
   tipChecked: boolean;
   armTackleTried: boolean;
+  /** Committed running direction and when the runner decides again. */
+  pathDir: Vec;
+  pathUntil: number;
+  /** Committed chase-angle error (1 = perfect angle) and when it's re-chosen. */
+  chaseLead: number;
+  chaseUntil: number;
   /** Seconds after the snap before this player moves (aware players get off faster). */
   getOff: number;
   history: Vec[];
@@ -122,6 +128,12 @@ const accelRate = (s: Stats) => 5 + (s.acceleration / 100) * 7;
 const ballSpeed = (s: Stats) => 15 + (s.throwPower / 100) * 11;
 const maxThrow = (s: Stats) => 35 + (s.throwPower / 100) * 30;
 const p01 = (n: number) => n / 100;
+
+/**
+ * Chance a player makes the best available decision, from their Insight.
+ * Insight 95 ≈ 93%, 65 ≈ 66%, 20 ≈ 34%.
+ */
+export const optimalChance = (insight: number) => 0.25 + 0.73 * Math.pow(p01(insight), 1.3);
 const TACKLE_RANGE = 1.7;
 
 export class PlaySim {
@@ -145,6 +157,7 @@ export class PlaySim {
   private airYards?: number;
   private historyTicks = 0;
   private pressureSince = -1;
+  private holeY: number | null = null;
   private pressureNoticed = false;
 
   constructor(
@@ -194,6 +207,10 @@ export class PlaySim {
       start: { ...pos },
       tipChecked: false,
       armTackleTried: false,
+      pathDir: vec(1, 0),
+      pathUntil: -1,
+      chaseLead: 1,
+      chaseUntil: -1,
       getOff: clamp(this.rng.normal(0.2 - p01(def.stats.awareness) * 0.15, 0.07), 0, 0.4),
       history: [],
     };
@@ -473,7 +490,7 @@ export class PlaySim {
     if (pressured) {
       if (perceived(best) > -0.6) return this.throwBall(qb, best, true);
       // Smart QBs throw it away instead of taking the sack.
-      if (pressure < 0.15 && this.rng.chance(p01(qb.s.awareness) * 0.15)) return this.throwAway(qb);
+      if (pressure < 0.15 && this.rng.chance(optimalChance(qb.s.insight) * 0.15)) return this.throwAway(qb);
       return;
     }
     if (readIdx >= reads.length) {
@@ -492,11 +509,13 @@ export class PlaySim {
     return m;
   }
 
-  /** Per-play perception error: less aware QBs misjudge how open receivers are. */
+  /** Per-play perception error: low-Insight QBs misjudge how open receivers are. */
   private misread(r: SimPlayer) {
     let m = this.qbMisread.get(r);
     if (m === undefined) {
-      m = this.rng.normal(0, 0.15 + 1.6 * (1 - p01(this.p('QB').s.awareness)));
+      const qb = this.p('QB');
+      // A good read sees the field as it is; a bad one can be badly wrong.
+      m = this.rng.chance(optimalChance(qb.s.insight)) ? this.rng.normal(0, 0.15) : this.rng.normal(0.8, 2.5); // bad reads lean overconfident
       this.qbMisread.set(r, m);
     }
     return m;
@@ -650,14 +669,55 @@ export class PlaySim {
     if (p.slot === 'QB' && this.offPlay.type === 'run' && this.handoffT < 0) {
       return this.steer(p, vec(this.los - 2.1, this.offPlay.runLaneY ?? FIELD.center), 0.6); // to the mesh point
     }
-    const runningLane = this.offPlay.type === 'run' && p.slot === 'RB' && p.pos.x < this.los - 0.5 && this.t < this.handoffT + 0.35;
-    if (runningLane) return this.steer(p, vec(this.los + 3, this.offPlay.runLaneY ?? FIELD.center));
 
-    // Open field: score a fan of headings by forward gain vs nearby danger.
+    // At the line: hit the hole picked at the handoff.
+    if (this.offPlay.type === 'run' && p.slot === 'RB' && p.pos.x < this.los - 0.5 && this.t < this.handoffT + 0.4) {
+      if (this.holeY === null) this.holeY = this.pickHole(p);
+      return this.steer(p, vec(this.los + 3, this.holeY));
+    }
+
+    // Open field: the runner commits to a path, then re-reads the field a few times a second.
+    if (this.t < p.pathUntil) return scale(p.pathDir, p.maxSpeed);
+    const options = this.runningLanes(p);
+    let best = options[0];
+    for (const o of options) if (o.score > best.score) best = o;
+    let choice = best;
+    if (!this.rng.chance(optimalChance(p.s.insight))) {
+      // A poor read: pick some other forward lane without really seeing what's there.
+      // In space that costs little; in traffic it can run straight into a defender.
+      const forwardish = options.filter((o) => o !== best && o.dir.x > 0.3);
+      choice = this.rng.pick(forwardish.length ? forwardish : options);
+    }
+    p.pathDir = choice.dir;
+    // High-Insight runners re-read the field more often; bad reads take a moment to correct.
+    p.pathUntil = this.t + 0.2 + (1 - p01(p.s.insight)) * 0.3 + (choice === best ? 0 : 0.15);
+    return scale(choice.dir, p.maxSpeed);
+  }
+
+  /**
+   * Choose a gap: the designed hole, or a cutback/bounce one gap either side.
+   * The best gap is the one with the least free traffic; Insight decides how often the back sees it.
+   */
+  private pickHole(p: SimPlayer): number {
+    const lane = this.offPlay.runLaneY ?? FIELD.center;
+    const gaps = [lane, lane - 2.6, lane + 2.6];
+    const score = (y: number) => {
+      const spot = vec(this.los + 1, y);
+      let danger = y === lane ? -0.6 : 0; // the designed hole is blocked for, so it gets a head start
+      for (const d of this.defenders()) {
+        const dd = dist(d.pos, spot);
+        danger += Math.max(0, 4 - dd) * (d.engagedWith ? 0.35 : 1);
+      }
+      return -danger;
+    };
+    const ranked = [...gaps].sort((a, b) => score(b) - score(a));
+    return this.rng.chance(optimalChance(p.s.insight)) ? ranked[0] : this.rng.pick(ranked.slice(1));
+  }
+
+  /** Score a fan of headings by forward gain vs nearby danger (the "true" value of each path). */
+  private runningLanes(p: SimPlayer): { dir: Vec; score: number }[] {
     const threats = this.defenders().filter((d) => this.t >= d.stunnedUntil);
-    let bestDir = vec(1, 0);
-    let bestScore = -Infinity;
-    const vision = 0.5 * (1 - p01(p.s.awareness));
+    const out: { dir: Vec; score: number }[] = [];
     for (let deg = -80; deg <= 80; deg += 10) {
       const dir = fromAngle((deg * Math.PI) / 180);
       let score = dir.x * 1.2;
@@ -680,13 +740,9 @@ export class PlaySim {
           score -= danger * w * (d.engagedWith ? 0.25 : 1) * 0.55;
         }
       }
-      score += this.rng.normal(0, vision);
-      if (score > bestScore) {
-        bestScore = score;
-        bestDir = dir;
-      }
+      out.push({ dir, score });
     }
-    return scale(bestDir, p.maxSpeed);
+    return out;
   }
 
   /** QB slides away from free rushers but stays behind the line. */
@@ -748,8 +804,8 @@ export class PlaySim {
 
   /**
    * Chase a player by taking an angle: find the earliest moment we could meet
-   * them if they keep running the same way. Less aware defenders take worse
-   * angles (they aim closer to where the runner is now).
+   * them if they keep running the same way. Low-Insight defenders often take
+   * a bad angle (under- or over-running the play) and stick with it briefly.
    */
   private pursue(d: SimPlayer, target: SimPlayer): Vec {
     const gap = dist(d.pos, target.pos);
@@ -765,7 +821,11 @@ export class PlaySim {
         break;
       }
     }
-    const lead = meetT * (0.35 + 0.65 * p01(d.s.awareness));
+    if (this.t >= d.chaseUntil) {
+      d.chaseLead = this.rng.chance(optimalChance(d.s.insight)) ? 1 : this.rng.range(0, 1.6);
+      d.chaseUntil = this.t + 0.4;
+    }
+    const lead = meetT * d.chaseLead;
     return this.steer(d, add(target.pos, scale(target.vel, lead)), 1, false);
   }
 
