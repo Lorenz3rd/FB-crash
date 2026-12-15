@@ -22,6 +22,7 @@ npm run play -- deep-shot cover-1 42   # one play with play-by-play, writes out/
 npm run stat-impact         # shows how changing stats changes results
 npm run insight-test        # compares running backs and QBs with different Insight
 npm run formations          # every play vs every defensive formation and coverage
+npm run hot-read-test       # high vs low Insight QBs against the Press Blitz
 npm test                    # determinism, sanity and "stats matter" tests
 ```
 
@@ -64,6 +65,7 @@ Insight makes players feel human: they don't always make the optimal decision. E
 **Offensive Insight**
 - **Ball carriers** pick which gap to hit at the line, then keep re-reading the field and choosing a path. A bad read picks a worse gap or runs straight into the back of one of his own linemen (which kills his momentum), and in the open field usually sends him down one of the most crowded lanes, into defenders. Low-Insight runners also take longer to correct.
 - **QBs** make one big decision per play: read it properly, or stare down a receiver. A bad decision means he forces the ball to whichever receiver is most tightly covered, throws it late and behind him, and the defense (having watched him stare it down) breaks on the ball instantly. That leads to incompletions and interceptions. Every individual read is also judged better or worse by Insight.
+- **Hot reads.** When a rusher comes free (unblocked and within 9 yards), the QB gets one Insight roll to recognize the blitz. If he does, he stops waiting on his normal read and throws to the most open receiver past the line once the routes have started (about half a second in). He only dumps it to the back behind the line if the rusher is about to hit him. If he misses it, he keeps reading as normal and usually gets sacked or hurried.
 
 **Defensive Insight**
 - **Pursuing defenders** choose a chase angle. A bad read under- or over-runs the ball carrier.
@@ -74,17 +76,24 @@ Offensive Insight tests (`npm run insight-test`, 1,000 plays per row, full table
 
 | Running back (Inside Run vs Cover 3) | Avg | Middle 50% | Stuffed (≤1 yd) | Runs into a teammate |
 | --- | --- | --- | --- | --- |
-| Low stats, high Insight | 2.2 | 1.5 to 2.5 | 13% | 10% |
-| Low stats, low Insight | 1.7 | 1.2 to 2.2 | 21% | 21% |
-| High stats, high Insight | 6.9 | 2.6 to 5.8 | 5% | 12% |
-| High stats, low Insight | 3.5 | 2 to 3.9 | 8% | 24% |
+| Low stats, high Insight | 2.1 | 1.5 to 2.5 | 12% | 11% |
+| Low stats, low Insight | 1.7 | 1.2 to 2.2 | 22% | 21% |
+| High stats, high Insight | 6.9 | 2.6 to 5.8 | 6% | 12% |
+| High stats, low Insight | 3.5 | 2 to 4.1 | 8% | 24% |
 
 | QB Insight (Quick Slants vs Cover 1) | Forced into coverage | Completion % | Interception % |
 | --- | --- | --- | --- |
-| 15 | 44% | 35% | 12% |
-| 95 | 6% | 61% | 4% |
+| 15 | 43% | 36% | 11% |
+| 95 | 6% | 63% | 4% |
 
-Defensive Insight: with every defender at 15, Quick Slants vs Cover 1 completes 56% of passes; at 95 it drops to 51%.
+| QB Insight (Press Blitz) | Play | Avg yds | Fail % | Boom % | Hot read thrown | Sacks |
+| --- | --- | --- | --- | --- | --- | --- |
+| 95 | Quick Slants | 3.0 | 55% | 5% | 53% | 1% |
+| 15 | Quick Slants | 1.9 | 67% | 3% | 9% | 2% |
+| 95 | Deep Shot | 3.9 | 61% | 19% | 72% | 2% |
+| 15 | Deep Shot | 2.5 | 69% | 18% | 24% | 14% |
+
+Defensive Insight: with every defender at 15, Quick Slants vs Cover 1 completes 60% of passes; at 95 it drops to 53%.
 
 ## Play calls
 
@@ -96,7 +105,7 @@ Plays are plain data in `src/sim/plays.ts`, so new ones can be added without tou
 - **Deep Shot:** X runs a go, Z runs a post, the back checks down. Long drop, long throw.
 
 **Defensive formations** (where the defense lines up; any coverage can be run from any formation)
-- **Press:** corners right on the receivers, both linemen and one linebacker on the line, the other linebacker and the safety 7 yards back.
+- **Press:** corners right on the receivers (head-up), both linemen and one linebacker on the line, the other linebacker and the safety 7 yards back.
 - **Base:** corners 3 yards off, linemen on the line, linebackers 7 yards back, safety 15 yards back.
 - **Prevent:** corners 10 yards off, linemen on the line, one linebacker 7 yards back, the other linebacker and the safety 15 yards back.
 
@@ -125,12 +134,13 @@ See [docs/sim-results.md](docs/sim-results.md). In short:
 
 - Inside Run gains about 2.5 yards a carry against both coverages and gets stuffed by the blitz.
 - Quick Slants are best against Cover 3 (about 72% completions).
-- Deep Shot hits big plays against Cover 1, is forced into checkdowns by Cover 3, and is boom or bust against the blitz (26% sacks, 23% explosive plays).
+- Deep Shot hits big plays against Cover 1 and is forced into checkdowns by Cover 3. Against the blitz, a QB who reads the hot route avoids most sacks; one who misses it gets sacked often.
 - Changing player stats moves results the way you'd expect (faster receivers, better blockers, better tacklers and so on).
 
 ## Known tuning issues
 
-- The blitz is too strong overall. Quick Slants should punish it but currently don't.
+- The Press Blitz is still too strong. Hot reads help (Quick Slants with a 95 Insight QB average 3.0 yards against it instead of 1.9), but quick passes should punish it more.
+- With hot reads in, faster blitzing linebackers no longer add sacks against a 75 Insight QB (he sees them coming sooner).
 - Runs are weak (average backs about 2.5 yards a carry, only about 12% gain 4+).
 - Defensive Insight has only a small effect on runs.
 - Two-man rushes almost never produce sacks; the third lineman always picks up the free rusher.

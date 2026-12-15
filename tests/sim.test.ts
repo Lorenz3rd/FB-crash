@@ -142,10 +142,20 @@ describe('play calls matter', () => {
   });
 
   it('the blitz gets more sacks on deep drops than a 2-man rush', () => {
-    expect(s('deep-shot', 'blitz').sackRate).toBeGreaterThan(s('deep-shot', 'cover-1').sackRate + 0.1);
+    expect(s('deep-shot', 'blitz').sackRate).toBeGreaterThan(s('deep-shot', 'cover-1').sackRate + 0.05);
   });
 
   it('the blitz stuffs the inside run', () => {
     expect(s('inside-run', 'blitz').avgYards).toBeLessThan(s('inside-run', 'cover-3').avgYards);
+  });
+});
+
+/** Hot reads: a QB who recognizes the blitz gets the ball out before the free rusher arrives. */
+describe('hot reads', () => {
+  const vs = (insight: number) =>
+    runMatchup(withStats(offense, ['QB'], { offensiveInsight: insight }), defense, findOffense('deep-shot'), findDefense('blitz'), 300, 11).summary;
+
+  it('a high insight QB takes fewer blitz sacks than a low insight QB', () => {
+    expect(vs(95).sackRate).toBeLessThan(vs(15).sackRate - 0.05);
   });
 });

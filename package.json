@@ -12,7 +12,8 @@
     "play": "tsx scripts/play.ts",
     "stat-impact": "tsx scripts/stat-impact.ts",
     "insight-test": "tsx scripts/insight-test.ts",
-    "formations": "tsx scripts/formations.ts"
+    "formations": "tsx scripts/formations.ts",
+    "hot-read-test": "tsx scripts/hot-read-test.ts"
   },
   "license": "UNLICENSED",
   "devDependencies": {

@@ -166,6 +166,8 @@ export class PlaySim {
   private airYards?: number;
   private historyTicks = 0;
   private pressureSince = -1;
+  /** undefined = no blitz recognized yet; true/false = whether the QB read it correctly. */
+  private hotRead: boolean | undefined = undefined;
   /** When a poor-decision QB will force a throw (null = he reads the play properly). */
   private forceThrowAt: number | null | undefined = undefined;
   private holeY: number | null = null;
@@ -249,7 +251,8 @@ export class PlaySim {
     }
     for (const slot of DEF_SLOTS) {
       const a = this.defPlay.alignment[slot];
-      const y = a.over ? this.p(a.over).pos.y + (this.p(a.over).pos.y < FIELD.center ? 1 : -1) : a.y ?? FIELD.center;
+      // Corners line up head-up on their receiver.
+      const y = a.over ? this.p(a.over).pos.y : a.y ?? FIELD.center;
       // Defenders never line up in exactly the same spot twice.
       const jitter = vec(this.rng.normal(0, 0.4), this.rng.normal(0, 0.4));
       const sp = this.makePlayer(slot, 'def', this.defense[slot], vec(los + Math.max(0.6, a.dx + jitter.x), y + jitter.y));
@@ -496,6 +499,28 @@ export class PlaySim {
     const reactTime = 0.35 - p01(qb.s.awareness) * 0.25;
     const pressured =
       this.pressureSince >= 0 && this.pressureNoticed && this.t - this.pressureSince >= reactTime;
+    // Hot read: right after the snap the QB checks for a rusher nobody is blocking.
+    // High Offensive Insight QBs recognize the blitz and get the ball out at once to
+    // whoever the blitz left open (often the running back).
+    if (this.hotRead === undefined && this.t >= 0.3 - p01(qb.s.awareness) * 0.15 && this.freeRusher(qb)) {
+      this.hotRead = this.rng.chance(optimalChance(qb.s.offensiveInsight));
+      this.log(this.hotRead ? 'QB recognizes the blitz' : 'QB misses the free rusher');
+    }
+    if (this.hotRead) {
+      // Hot mode: get it out on time to whoever the blitz left open, as soon as someone
+      // has broken open past the line. If the rusher is about to arrive, take the best available.
+      const reads = (this.offPlay.progression ?? []).map((s) => this.p(s));
+      const options = reads.map((r) => this.evaluateThrow(qb, r)).filter((o) => o.separation > -90);
+      // Prefer a receiver past the line (into the space the blitzers vacated) over a dump-off behind it.
+      const value = (o: ThrowOption) => Math.min(o.separation, 3) + 0.25 * Math.max(0, o.aim.x - this.los) - (o.aim.x < this.los + 1 ? 2 : 0);
+      const pick = (list: ThrowOption[]) => list.reduce((a, b) => (value(b) > value(a) ? b : a));
+      const downfield = options.filter((o) => o.aim.x >= this.los + 1 && o.separation > -0.3);
+      if (this.t >= 0.45 && (downfield.length || (pressure < 0.3 && options.length))) {
+        const best = downfield.length ? pick(downfield) : pick(options);
+        this.log(`Hot read to ${this.label(best.receiver)}`);
+        return this.throwBall(qb, best, pressure < 0.3);
+      }
+    }
     // Before the reads start, only a free rusher in the QB's face forces an early (hot) throw.
     if (this.t < readStart && !(pressured && this.t > 0.5)) return;
 
@@ -547,6 +572,17 @@ export class PlaySim {
       if (perceived(best) > -0.4) return this.throwBall(qb, best, false);
       if (this.t > readStart + reads.length * readTime + 0.8) return this.throwAway(qb);
     }
+  }
+
+  /** A rusher coming at the QB with no blocker on him or about to pick him up. */
+  private freeRusher(qb: SimPlayer): boolean {
+    return this.defenders().some(
+      (d) =>
+        this.isRusher(d) &&
+        !d.engagedWith &&
+        dist(d.pos, qb.pos) < 9 &&
+        !this.players.some((b) => this.isBlocker(b) && !b.engagedWith && dist(b.pos, d.pos) < 1.8),
+    );
   }
 
   /** Seconds until the closest free defender could get a hand on the QB. */
