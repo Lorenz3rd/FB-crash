@@ -60,35 +60,35 @@ describe('stats drive outcomes', () => {
     runMatchup(o, d, findOffense(off), findDefense(def), N, 3).summary;
 
   it('faster receivers gain more on deep shots', () => {
-    const slow = avg(withStats(smartOffense, ['X', 'Z'], { speed: 70, acceleration: 70 }), defense, 'deep-shot', 'cover-1');
-    const fast = avg(withStats(smartOffense, ['X', 'Z'], { speed: 95, acceleration: 95 }), defense, 'deep-shot', 'cover-1');
+    const slow = avg(withStats(smartOffense, ['X', 'Z'], { speed: 70 }), defense, 'deep-shot', 'cover-1');
+    const fast = avg(withStats(smartOffense, ['X', 'Z'], { speed: 95 }), defense, 'deep-shot', 'cover-1');
     expect(fast.avgYards).toBeGreaterThan(slow.avgYards);
     expect(fast.explosiveRate).toBeGreaterThan(slow.explosiveRate + 0.04);
   });
 
   it('accurate QBs complete more passes', () => {
-    const wild = avg(withStats(smartOffense, ['QB'], { throwAccuracy: 50 }), defense, 'quick-slants', 'cover-1');
-    const sharp = avg(withStats(smartOffense, ['QB'], { throwAccuracy: 95 }), defense, 'quick-slants', 'cover-1');
+    const wild = avg(withStats(smartOffense, ['QB'], { throw: 50 }), defense, 'quick-slants', 'cover-1');
+    const sharp = avg(withStats(smartOffense, ['QB'], { throw: 95 }), defense, 'quick-slants', 'cover-1');
     expect(sharp.completionRate!).toBeGreaterThan(wild.completionRate! + 0.1);
   });
 
   it('better run blocking gains more yards', () => {
-    const weak = avg(withStats(smartOffense, ['C', 'LG', 'RG'], { blocking: 55, strength: 55 }), defense, 'inside-run', 'cover-1');
-    const strong = avg(withStats(smartOffense, ['C', 'LG', 'RG'], { blocking: 95, strength: 95 }), defense, 'inside-run', 'cover-1');
+    const weak = avg(withStats(smartOffense, ['C', 'LG', 'RG'], { block: 55, strength: 55 }), defense, 'inside-run', 'cover-1');
+    const strong = avg(withStats(smartOffense, ['C', 'LG', 'RG'], { block: 95, strength: 95 }), defense, 'inside-run', 'cover-1');
     expect(strong.avgYards).toBeGreaterThan(weak.avgYards + 2);
   });
 
   it('better tacklers give up fewer yards', () => {
     const all = ['DL1', 'DL2', 'LB1', 'LB2', 'CB1', 'CB2', 'S'] as const;
-    const poor = avg(smartOffense, withStats(defense, [...all], { tackling: 45 }), 'inside-run', 'cover-3');
-    const sure = avg(smartOffense, withStats(defense, [...all], { tackling: 95 }), 'inside-run', 'cover-3');
+    const poor = avg(smartOffense, withStats(defense, [...all], { tackle: 45 }), 'inside-run', 'cover-3');
+    const sure = avg(smartOffense, withStats(defense, [...all], { tackle: 95 }), 'inside-run', 'cover-3');
     expect(sure.avgYards).toBeLessThan(poor.avgYards - 1);
   });
 });
 
 describe('offensive insight', () => {
   const N = 400;
-  const physical = (v: number) => ({ speed: v, acceleration: v, agility: v, strength: v, carrying: v });
+  const physical = (v: number) => ({ speed: v, agility: v, strength: v });
   const carryAll = (stats: object) =>
     runMatchup(withStats(offense, ['RB'], stats), defense, findOffense('inside-run'), findDefense('cover-3'), N, 11);
   const carry = (stats: object) => carryAll(stats).summary;
@@ -107,7 +107,7 @@ describe('offensive insight', () => {
     for (const v of [68, 92]) {
       const smart = carryAll({ ...physical(v), offensiveInsight: 95 });
       const reckless = carryAll({ ...physical(v), offensiveInsight: 15 });
-      expect(bumped(reckless)).toBeGreaterThan(bumped(smart) * 1.8);
+      expect(bumped(reckless)).toBeGreaterThan(bumped(smart) * 1.5);
       expect(reckless.summary.avgYards).toBeLessThan(smart.summary.avgYards);
     }
   });

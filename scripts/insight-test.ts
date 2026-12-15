@@ -6,7 +6,7 @@ import { findDefense, findOffense, makeDefense, makeOffense, runMatchup, Stats, 
 
 const N = Number(process.argv[2] ?? 1000);
 const pct = (x: number) => `${Math.round(x * 100)}%`;
-const physical = (v: number): Partial<Stats> => ({ speed: v, acceleration: v, agility: v, strength: v, carrying: v });
+const physical = (v: number): Partial<Stats> => ({ speed: v, agility: v, strength: v });
 
 const backs: { name: string; stats: Partial<Stats> }[] = [
   { name: 'Low stats (68), high Offensive Insight (95)', stats: { ...physical(68), offensiveInsight: 95 } },

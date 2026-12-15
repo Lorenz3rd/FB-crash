@@ -14,14 +14,14 @@ import {
 
 /** Average stats for a generic humanoid at each position. */
 export const POSITION_TEMPLATES: Record<Position, Stats> = {
-  QB: { speed: 62, acceleration: 65, agility: 62, strength: 55, awareness: 75, offensiveInsight: 75, defensiveInsight: 35, throwPower: 80, throwAccuracy: 78, catching: 40, routeRunning: 30, carrying: 60, blocking: 30, blockShedding: 25, tackling: 25, coverage: 20 },
-  RB: { speed: 82, acceleration: 84, agility: 82, strength: 65, awareness: 65, offensiveInsight: 65, defensiveInsight: 35, throwPower: 35, throwAccuracy: 30, catching: 62, routeRunning: 58, carrying: 78, blocking: 50, blockShedding: 35, tackling: 35, coverage: 30 },
-  WR: { speed: 86, acceleration: 84, agility: 80, strength: 50, awareness: 65, offensiveInsight: 65, defensiveInsight: 35, throwPower: 35, throwAccuracy: 30, catching: 78, routeRunning: 76, carrying: 65, blocking: 40, blockShedding: 30, tackling: 30, coverage: 35 },
-  OL: { speed: 45, acceleration: 55, agility: 45, strength: 82, awareness: 65, offensiveInsight: 60, defensiveInsight: 35, throwPower: 20, throwAccuracy: 20, catching: 25, routeRunning: 15, carrying: 40, blocking: 78, blockShedding: 45, tackling: 40, coverage: 15 },
-  DL: { speed: 62, acceleration: 70, agility: 58, strength: 82, awareness: 62, offensiveInsight: 35, defensiveInsight: 60, throwPower: 20, throwAccuracy: 20, catching: 30, routeRunning: 15, carrying: 40, blocking: 40, blockShedding: 76, tackling: 72, coverage: 25 },
-  LB: { speed: 74, acceleration: 76, agility: 70, strength: 70, awareness: 68, offensiveInsight: 35, defensiveInsight: 70, throwPower: 20, throwAccuracy: 20, catching: 50, routeRunning: 30, carrying: 50, blocking: 40, blockShedding: 64, tackling: 76, coverage: 60 },
-  CB: { speed: 86, acceleration: 86, agility: 84, strength: 52, awareness: 65, offensiveInsight: 35, defensiveInsight: 65, throwPower: 20, throwAccuracy: 20, catching: 62, routeRunning: 40, carrying: 55, blocking: 30, blockShedding: 45, tackling: 60, coverage: 78 },
-  S: { speed: 82, acceleration: 80, agility: 76, strength: 62, awareness: 72, offensiveInsight: 35, defensiveInsight: 72, throwPower: 20, throwAccuracy: 20, catching: 64, routeRunning: 35, carrying: 55, blocking: 35, blockShedding: 50, tackling: 70, coverage: 72 },
+  QB: { offensiveInsight: 75, defensiveInsight: 35, strength: 55, speed: 62, agility: 62, catch: 40, throw: 79, tackle: 25, block: 30 },
+  RB: { offensiveInsight: 65, defensiveInsight: 35, strength: 65, speed: 82, agility: 82, catch: 62, throw: 30, tackle: 35, block: 50 },
+  WR: { offensiveInsight: 65, defensiveInsight: 35, strength: 50, speed: 86, agility: 80, catch: 78, throw: 30, tackle: 30, block: 40 },
+  OL: { offensiveInsight: 60, defensiveInsight: 35, strength: 82, speed: 45, agility: 45, catch: 25, throw: 20, tackle: 40, block: 78 },
+  DL: { offensiveInsight: 35, defensiveInsight: 60, strength: 82, speed: 62, agility: 60, catch: 30, throw: 20, tackle: 72, block: 70 },
+  LB: { offensiveInsight: 35, defensiveInsight: 70, strength: 70, speed: 74, agility: 70, catch: 50, throw: 20, tackle: 76, block: 58 },
+  CB: { offensiveInsight: 35, defensiveInsight: 65, strength: 52, speed: 86, agility: 84, catch: 66, throw: 20, tackle: 60, block: 38 },
+  S: { offensiveInsight: 35, defensiveInsight: 72, strength: 62, speed: 82, agility: 76, catch: 66, throw: 20, tackle: 70, block: 40 },
 };
 
 const OFF_POSITIONS: Record<OffSlot, Position> = { QB: 'QB', RB: 'RB', C: 'OL', LG: 'OL', RG: 'OL', X: 'WR', Z: 'WR' };

@@ -1,6 +1,7 @@
 import { DefAssignment, DefensivePlay, OffensivePlay } from './plays';
 import { Rng } from './rng';
-import { BODY, DEF_SLOTS, DefenseLineup, DefSlot, FIELD, OFF_SLOTS, OffenseLineup, OffSlot, PlayerDef, Stats } from './types';
+import { BODY, DEF_SLOTS, DefenseLineup, DefSlot, FIELD, OFF_SLOTS, OffenseLineup, OffSlot, PlayerDef, Attributes } from './types';
+import { deriveAttributes } from './attributes';
 import { add, clamp, clampLen, dist, distToSegment, fromAngle, len, lerp, norm, scale, sub, Vec, vec } from './vec';
 
 /*
@@ -68,7 +69,7 @@ interface SimPlayer {
   slot: OffSlot | DefSlot;
   side: Side;
   def: PlayerDef;
-  s: Stats;
+  s: Attributes;
   pos: Vec;
   vel: Vec;
   maxSpeed: number;
@@ -132,10 +133,10 @@ interface ThrowOption {
 }
 
 // ---- Stat → physical value conversions (all in yards and seconds) ----
-const topSpeed = (s: Stats) => 5.5 + (s.speed / 100) * 4.5; // ~7.5 yd/s lineman, ~9.5 yd/s burner
-const accelRate = (s: Stats) => 5 + (s.acceleration / 100) * 7;
-const ballSpeed = (s: Stats) => 15 + (s.throwPower / 100) * 11;
-const maxThrow = (s: Stats) => 35 + (s.throwPower / 100) * 30;
+const topSpeed = (s: Attributes) => 5.5 + (s.speed / 100) * 4.5; // ~7.5 yd/s lineman, ~9.5 yd/s burner
+const accelRate = (s: Attributes) => 5 + (s.acceleration / 100) * 7;
+const ballSpeed = (s: Attributes) => 15 + (s.throwPower / 100) * 11;
+const maxThrow = (s: Attributes) => 35 + (s.throwPower / 100) * 30;
 const p01 = (n: number) => n / 100;
 
 /**
@@ -200,16 +201,17 @@ export class PlaySim {
   }
 
   private makePlayer(slot: OffSlot | DefSlot, side: Side, def: PlayerDef, pos: Vec): SimPlayer {
+    const attrs = deriveAttributes(def.stats);
     const sp: SimPlayer = {
       id: def.id,
       slot,
       side,
       def,
-      s: def.stats,
+      s: attrs,
       pos,
       vel: vec(0, 0),
-      maxSpeed: topSpeed(def.stats),
-      accel: accelRate(def.stats),
+      maxSpeed: topSpeed(attrs),
+      accel: accelRate(attrs),
       route: [],
       routeIdx: 0,
       routeDir: vec(1, 0),
@@ -234,7 +236,7 @@ export class PlaySim {
       cutHandled: -1,
       fooledUntil: -1,
       fooledVel: vec(0, 0),
-      getOff: clamp(this.rng.normal(0.2 - p01(def.stats.awareness) * 0.15, 0.07), 0, 0.4),
+      getOff: clamp(this.rng.normal(0.2 - p01(attrs.awareness) * 0.15, 0.07), 0, 0.4),
       history: [],
     };
     this.players.push(sp);
@@ -706,7 +708,7 @@ export class PlaySim {
     if (left <= 0) return pos;
     // Past the end of the route: settled on short routes, still running on long ones.
     const last = r.route[r.route.length - 1];
-    if (last.x - this.los < 6) return pos;
+    if (last.x - this.los < 6) return r.routeIdx >= r.route.length ? last : pos;
     const dir = r.routeIdx >= r.route.length ? r.routeDir : norm(sub(last, r.route[Math.max(0, r.route.length - 2)]));
     return add(pos, scale(dir, left));
   }

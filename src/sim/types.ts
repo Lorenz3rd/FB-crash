@@ -1,28 +1,45 @@
 /**
- * Every stat is 0-100. The simulation reads these directly, so changing a
- * player's numbers changes how their plays turn out.
+ * The nine character stats, each 0-100. These are what a player has and what
+ * character creation will set. The simulation turns them into the finer-grained
+ * attributes below (see attributes.ts).
  */
 export const STAT_KEYS = [
-  'speed', // top speed
-  'acceleration', // how fast they reach top speed
-  'agility', // cutting, changing direction, making tacklers miss
-  'strength', // blocking/shedding power, breaking tackles, falling forward
-  'awareness', // reaction speed: get-off, reading run vs pass, noticing pressure and the ball
-  'offensiveInsight', // offensive decision quality: running paths and gaps, QB reads
-  'defensiveInsight', // defensive decision quality: chase angles, which receiver to cover in a zone
-  'throwPower', // ball speed and max throw distance
-  'throwAccuracy', // how close throws land to the aim point
-  'catching', // catch chance, interceptions for defenders
-  'routeRunning', // how much speed is kept through route cuts
-  'carrying', // ball security (fumbles), helps break tackles
-  'blocking', // holding/driving defenders
-  'blockShedding', // getting off blocks
-  'tackling', // tackle success
-  'coverage', // reacting to receivers and contesting catches
+  'offensiveInsight', // decision quality on offense: running paths and gaps, QB reads, spotting the blitz
+  'defensiveInsight', // decision quality on defense: chase angles, biting on routes, which receiver to cover
+  'strength', // blocking and shedding power, breaking tackles, falling forward, arm strength
+  'speed', // top speed and getting up to it
+  'agility', // cutting, changing direction, route breaks, mirroring receivers
+  'catch', // hands: catching, interceptions, ball security
+  'throw', // throwing accuracy and arm
+  'tackle', // bringing ball carriers down
+  'block', // winning at the line: blocking, and getting off blocks
 ] as const;
 
 export type StatKey = (typeof STAT_KEYS)[number];
 export type Stats = Record<StatKey, number>;
+
+/** Attributes the simulation reads, each derived from a mix of the nine stats. */
+export const ATTRIBUTE_KEYS = [
+  'speed',
+  'acceleration',
+  'agility',
+  'strength',
+  'awareness',
+  'offensiveInsight',
+  'defensiveInsight',
+  'throwPower',
+  'throwAccuracy',
+  'catching',
+  'routeRunning',
+  'carrying',
+  'blocking',
+  'blockShedding',
+  'tackling',
+  'coverage',
+] as const;
+
+export type AttributeKey = (typeof ATTRIBUTE_KEYS)[number];
+export type Attributes = Record<AttributeKey, number>;
 
 export type Position = 'QB' | 'RB' | 'WR' | 'OL' | 'DL' | 'LB' | 'CB' | 'S';
 

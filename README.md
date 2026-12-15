@@ -39,24 +39,32 @@ For now every player is a generic humanoid built from a position template (`src/
 
 ## Stats (0 to 100)
 
-| Stat | What it does in the simulation |
+Every character has nine stats:
+
+| Stat | What it covers |
 | --- | --- |
-| speed | Top speed (about 7.5 yd/s for a lineman up to 9.5 yd/s for a burner) |
-| acceleration | How quickly they reach top speed |
-| agility | Keeps speed through sharp cuts, helps break tackles |
-| strength | Blocking and shedding power, breaking tackles, falling forward |
-| awareness | Reaction speed: get-off at the snap, how fast defenders read run vs pass, how fast the QB works through reads and feels pressure, how fast receivers pick up the ball |
-| offensiveInsight | Decision quality on offense: running paths and gaps, QB reads (see Insight below) |
+| offensiveInsight | Decision quality on offense: running paths and gaps, QB reads, spotting the blitz (see Insight below) |
 | defensiveInsight | Decision quality on defense: chase angles, biting on route breaks, which receiver to cover in a zone |
-| throwPower | Ball speed and max throw distance |
-| throwAccuracy | How close throws land to where the QB aimed |
-| catching | Catch chance, and interception chance for defenders |
-| routeRunning | How much speed a receiver keeps through route breaks |
-| carrying | Ball security (fumbles), helps break tackles |
-| blocking | Holding and driving defenders |
-| blockShedding | Getting off blocks |
-| tackling | Tackle success |
-| coverage | Reaction to receivers, contesting catches, batting passes |
+| strength | Blocking and shedding power, breaking tackles, falling forward |
+| speed | Top speed (about 7.5 yd/s for a lineman up to 9.5 yd/s for a burner) and getting up to it |
+| agility | Cutting, route breaks, mirroring receivers, reaction time |
+| catch | Hands: catching, interceptions, ball security |
+| throw | Arm: ball speed, max distance and accuracy |
+| tackle | Bringing ball carriers down |
+| block | Winning at the line: blocking on offense, getting off blocks on defense |
+
+The simulation works with finer-grained attributes, each a mix of the nine stats (`src/sim/attributes.ts`):
+
+| Attribute | Made from | Used for |
+| --- | --- | --- |
+| acceleration | 60% speed, 40% agility | How quickly they reach top speed |
+| awareness | 50% best Insight, 50% agility | Reaction time: get-off, reading run vs pass, working through reads, feeling pressure, picking up the ball |
+| throw power / accuracy | throw | Ball speed and distance / how close throws land to the aim point |
+| route running | 60% agility, 40% catch | Speed kept through route breaks |
+| coverage | 60% agility, 40% catch | Reacting to receivers, contesting catches, batting passes |
+| carrying | 40% strength, 30% catch, 30% agility | Ball security, breaking tackles |
+| block shedding | 50% strength, 50% block | Getting off blocks |
+| blocking, tackling, catching, speed, agility, strength, both Insights | the stat of the same name | |
 
 ## Insight
 
@@ -76,24 +84,24 @@ Offensive Insight tests (`npm run insight-test`, 1,000 plays per row, full table
 
 | Running back (Inside Run vs Cover 3) | Avg | Middle 50% | Stuffed (≤1 yd) | Runs into a teammate |
 | --- | --- | --- | --- | --- |
-| Low stats, high Insight | 2.1 | 1.5 to 2.5 | 12% | 11% |
-| Low stats, low Insight | 1.7 | 1.2 to 2.2 | 22% | 21% |
-| High stats, high Insight | 6.9 | 2.6 to 5.8 | 6% | 12% |
-| High stats, low Insight | 3.5 | 2 to 4.1 | 8% | 24% |
+| Low stats, high Insight | 2.3 | 1.6 to 2.8 | 12% | 12% |
+| Low stats, low Insight | 1.7 | 1.2 to 2.2 | 22% | 23% |
+| High stats, high Insight | 7.8 | 2.8 to 6.6 | 6% | 14% |
+| High stats, low Insight | 3.8 | 2.1 to 4.6 | 8% | 25% |
 
 | QB Insight (Quick Slants vs Cover 1) | Forced into coverage | Completion % | Interception % |
 | --- | --- | --- | --- |
-| 15 | 41% | 34% | 10% |
-| 95 | 4% | 62% | 4% |
+| 15 | 43% | 34% | 13% |
+| 95 | 5% | 60% | 4% |
 
 | QB Insight (Press Blitz) | Play | Avg yds | Fail % | Boom % | Hot read thrown | Sacks |
 | --- | --- | --- | --- | --- | --- | --- |
-| 95 | Quick Slants | 7.8 | 24% | 22% | 81% | 3% |
-| 15 | Quick Slants | 2.7 | 64% | 3% | 3% | 3% |
-| 95 | Deep Shot | 7.2 | 44% | 42% | 88% | 7% |
-| 15 | Deep Shot | -0.3 | 78% | 17% | 6% | 54% |
+| 95 | Quick Slants | 7.2 | 27% | 20% | 79% | 4% |
+| 15 | Quick Slants | 2.6 | 65% | 6% | 3% | 3% |
+| 95 | Deep Shot | 7.9 | 42% | 46% | 87% | 6% |
+| 15 | Deep Shot | -1.0 | 81% | 14% | 6% | 57% |
 
-Defensive Insight: with every defender at 15, Quick Slants vs Cover 1 completes 57% of passes; at 95 it drops to 49%.
+Defensive Insight: with every defender at 15, Quick Slants vs Cover 1 completes 56% of passes; at 95 it drops to 49%.
 
 ## Play calls
 
@@ -139,7 +147,7 @@ See [docs/sim-results.md](docs/sim-results.md). In short:
 
 ## Known tuning issues
 
-- Quick Slants beat the Press Blitz badly when the QB reads it (7.8 yards a play).
+- Quick Slants beat the Press Blitz badly when the QB reads it (7.2 yards a play).
 - With hot reads in, faster blitzing linebackers no longer add sacks against a 75 Insight QB (he sees them coming sooner).
 - Runs are weak (average backs about 2.5 yards a carry, only about 12% gain 4+).
 - Defensive Insight has only a small effect on runs.
