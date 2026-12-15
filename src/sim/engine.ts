@@ -571,14 +571,35 @@ export class PlaySim {
     return m;
   }
 
+  /** Where a receiver will be in `t` seconds if he keeps running his route. */
+  private predictOnRoute(r: SimPlayer, t: number): Vec {
+    if (!this.isRouteRunner(r) || (this.ball.state === 'held' && this.ball.carrier === r)) return add(r.pos, scale(r.vel, t));
+    const speed = Math.max(len(r.vel), r.maxSpeed * 0.7);
+    let pos = r.pos;
+    let left = speed * t;
+    for (let i = r.routeIdx; i < r.route.length && left > 0; i++) {
+      const leg = dist(pos, r.route[i]);
+      if (leg >= left) return add(pos, scale(norm(sub(r.route[i], pos)), left));
+      left -= leg;
+      pos = r.route[i];
+    }
+    if (left <= 0) return pos;
+    // Past the end of the route: settled on short routes, still running on long ones.
+    const last = r.route[r.route.length - 1];
+    if (last.x - this.los < 6) return pos;
+    const dir = r.routeIdx >= r.route.length ? r.routeDir : norm(sub(last, r.route[Math.max(0, r.route.length - 2)]));
+    return add(pos, scale(dir, left));
+  }
+
   private evaluateThrow(qb: SimPlayer, r: SimPlayer): ThrowOption {
     const v = ballSpeed(qb.s);
-    const rVel = this.isRouteRunner(r) ? scale(norm(r.vel), Math.max(len(r.vel), 0.1)) : r.vel;
     let aim = r.pos;
     let T = 0;
     for (let i = 0; i < 3; i++) {
       T = dist(qb.pos, aim) / v + 0.15;
-      aim = add(r.pos, scale(rVel, T));
+      // Timing throw: the QB knows the route, so he throws to where the receiver will be
+      // after his break, not just where he's heading right now.
+      aim = this.predictOnRoute(r, T);
       aim = vec(Math.min(aim.x, FIELD.length + FIELD.endZone - 1), clamp(aim.y, 1, FIELD.width - 1));
     }
     const airDist = dist(qb.pos, aim);
@@ -600,7 +621,7 @@ export class PlaySim {
   }
 
   private throwBall(qb: SimPlayer, o: ThrowOption, pressured: boolean) {
-    const sigma = (0.3 + o.airDist * 0.035) * (2.1 - 1.6 * p01(qb.s.throwAccuracy)) * (pressured ? 1.5 : 1);
+    const sigma = (0.3 + o.airDist * 0.035) * (2.1 - 1.6 * p01(qb.s.throwAccuracy)) * (pressured ? 1.3 : 1);
     const landing = vec(o.aim.x + this.rng.normal(0, sigma), clamp(o.aim.y + this.rng.normal(0, sigma), -2, FIELD.width + 2));
     this.ball = {
       state: 'air',
