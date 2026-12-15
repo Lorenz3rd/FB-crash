@@ -16,7 +16,7 @@ Corners right on the receivers. Both linemen and one linebacker on the line. The
 | Quick Slants | Linebacker Blitz | 7.4 | 33% | 33% |
 | Deep Shot | Cover 1 Man | 7.3 | 58% | 23% |
 | Deep Shot | Cover 3 Zone | 6.6 | 37% | 13% |
-| Deep Shot | Linebacker Blitz | 6.1 | 45% | 29% |
+| Deep Shot | Linebacker Blitz | 5.8 | 46% | 29% |
 
 **Press, all three coverages combined**
 
@@ -40,7 +40,7 @@ Corners 3 yards off the receivers, linemen on the line, linebackers 7 yards back
 | Quick Slants | Linebacker Blitz | 7.9 | 29% | 30% |
 | Deep Shot | Cover 1 Man | 10.9 | 55% | 40% |
 | Deep Shot | Cover 3 Zone | 6.2 | 36% | 12% |
-| Deep Shot | Linebacker Blitz | 5.8 | 42% | 42% |
+| Deep Shot | Linebacker Blitz | 5.1 | 44% | 39% |
 
 **Base, all three coverages combined**
 
@@ -48,7 +48,7 @@ Corners 3 yards off the receivers, linemen on the line, linebackers 7 yards back
 | --- | --- | --- | --- |
 | Inside Run | 2.7 | 37% | 1% |
 | Quick Slants | 6.3 | 35% | 28% |
-| Deep Shot | 7.6 | 44% | 31% |
+| Deep Shot | 7.4 | 45% | 30% |
 
 ## Prevent
 
@@ -64,7 +64,7 @@ Corners 10 yards off, linemen on the line, one linebacker 7 yards back, the othe
 | Quick Slants | Linebacker Blitz | 6.1 | 33% | 18% |
 | Deep Shot | Cover 1 Man | 1.5 | 76% | 2% |
 | Deep Shot | Cover 3 Zone | 6.5 | 35% | 14% |
-| Deep Shot | Linebacker Blitz | 4.6 | 40% | 18% |
+| Deep Shot | Linebacker Blitz | 4.7 | 38% | 19% |
 
 **Prevent, all three coverages combined**
 
@@ -72,4 +72,4 @@ Corners 10 yards off, linemen on the line, one linebacker 7 yards back, the othe
 | --- | --- | --- | --- |
 | Inside Run | 4.2 | 24% | 0% |
 | Quick Slants | 5.6 | 33% | 11% |
-| Deep Shot | 4.2 | 50% | 11% |
+| Deep Shot | 4.3 | 50% | 12% |

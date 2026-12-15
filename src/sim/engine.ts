@@ -526,7 +526,11 @@ export class PlaySim {
   private thinkPass() {
     const qb = this.p('QB');
     if (this.ball.state !== 'held' || this.ball.carrier !== qb) return;
-    const readStart = this.offPlay.readStart ?? 1;
+    // A QB who missed the blitz hesitates before starting his reads, the less Insight
+    // the longer.
+    const rattled = this.hotRead === false ? 1 - p01(qb.s.offensiveInsight) : 0;
+    // Deeper drops give him longer to freeze; on quick game the ball still comes out on rhythm.
+    const readStart = (this.offPlay.readStart ?? 1) * (1 + 0.2 * rattled);
     const pressure = this.pressureOn(qb);
     if (pressure >= 0.55) this.pressureSince = -1;
     else if (this.pressureSince < 0) {

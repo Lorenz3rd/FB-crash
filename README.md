@@ -65,7 +65,7 @@ Insight makes players feel human: they don't always make the optimal decision. E
 **Offensive Insight**
 - **Ball carriers** pick which gap to hit at the line, then keep re-reading the field and choosing a path. A bad read picks a worse gap or runs straight into the back of one of his own linemen (which kills his momentum), and in the open field usually sends him down one of the most crowded lanes, into defenders. Low-Insight runners also take longer to correct.
 - **QBs** make one big decision per play: read it properly, or stare down a receiver. A bad decision means he forces the ball to whichever receiver is most tightly covered, throws it late and behind him, and the defense (having watched him stare it down) breaks on the ball instantly. That leads to incompletions and interceptions. Every individual read is also judged better or worse by Insight.
-- **Hot reads.** When a rusher comes free (nobody in the protection is assigned to him), the QB gets one Insight roll to recognize the blitz. Reading a blitz is harder than a normal decision: about 90% at 95 Insight, 60% at 75, 30% at 50 and 6% at 15. If he does, he is committed to the hot read: from about half a second in, he throws to the first receiver who is clearly open past the line (usually whoever the blitzer was supposed to cover, often the back), with a clear throwing lane away from the rushers. If nobody gets open before the rusher arrives, he takes the best option he has. If he misses the blitz, he stays locked on his normal reads and usually doesn't feel the free rusher until he's hit, so long-developing plays like Deep Shot end in a lot of sacks.
+- **Hot reads.** When a rusher comes free (nobody in the protection is assigned to him), the QB gets one Insight roll to recognize the blitz. Reading a blitz is harder than a normal decision: about 90% at 95 Insight, 60% at 75, 30% at 50 and 6% at 15. If he does, he is committed to the hot read: from about half a second in, he throws to the first receiver who is clearly open past the line (usually whoever the blitzer was supposed to cover, often the back), with a clear throwing lane away from the rushers. If nobody gets open before the rusher arrives, he takes the best option he has. If he misses the blitz, he hesitates before starting his reads (longer on deep drops and with lower Insight), stays locked on them and usually doesn't feel the free rusher until he's hit, so long-developing plays like Deep Shot end in a lot of sacks.
 
 **Defensive Insight**
 - **Pursuing defenders** choose a chase angle. A bad read under- or over-runs the ball carrier.
@@ -89,9 +89,9 @@ Offensive Insight tests (`npm run insight-test`, 1,000 plays per row, full table
 | QB Insight (Press Blitz) | Play | Avg yds | Fail % | Boom % | Hot read thrown | Sacks |
 | --- | --- | --- | --- | --- | --- | --- |
 | 95 | Quick Slants | 9.1 | 23% | 39% | 88% | 3% |
-| 15 | Quick Slants | 2.7 | 67% | 9% | 6% | 5% |
+| 15 | Quick Slants | 3.2 | 64% | 11% | 6% | 4% |
 | 95 | Deep Shot | 6.9 | 31% | 31% | 89% | 4% |
-| 15 | Deep Shot | 5.1 | 69% | 27% | 6% | 16% |
+| 15 | Deep Shot | 0.0 | 79% | 16% | 6% | 51% |
 
 Defensive Insight: with every defender at 15, Quick Slants vs Cover 1 completes 54% of passes; at 95 it drops to 48%.
 
@@ -139,7 +139,6 @@ See [docs/sim-results.md](docs/sim-results.md). In short:
 
 ## Known tuning issues
 
-- With proper protection, the free blitzer against the Press Blitz is the linebacker 7 yards back. He arrives at about 2.2 seconds, so a low Insight QB on Deep Shot is sacked 16% of the time and often gets the deep ball off first.
 - Quick Slants now beat the Press Blitz badly when the QB reads it (9.1 yards a play).
 - Corner coverage has only a small effect on Quick Slants vs Cover 1 completions.
 - With hot reads in, faster blitzing linebackers no longer add sacks against a 75 Insight QB (he sees them coming sooner).

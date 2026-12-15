@@ -11,10 +11,10 @@ Generated with `npm run matchups -- 1000`, `npm run stat-impact`, `npm run insig
 | inside-run | blitz | 0.5 | 0.3 | 1% | 0% | - | 0% | 1% | 0% | 0.15 |
 | quick-slants | cover-1 | 4.3 | 4.4 | 51% | 2% | 52% | 0% | 6% | 0% | 0.07 |
 | quick-slants | cover-3 | 5.9 | 5.7 | 62% | 1% | 62% | 0% | 2% | 0% | 0.07 |
-| quick-slants | blitz | 5.5 | 6.5 | 56% | 9% | 65% | 10% | 4% | 0% | 0.17 |
+| quick-slants | blitz | 5.7 | 6.6 | 56% | 9% | 66% | 10% | 3% | 0% | 0.17 |
 | deep-shot | cover-1 | 9.8 | 0 | 40% | 35% | 40% | 0% | 5% | 0% | 0.07 |
 | deep-shot | cover-3 | 6.0 | 7.2 | 64% | 6% | 64% | 0% | 5% | 0% | 0.10 |
-| deep-shot | blitz | 4.4 | 6.4 | 53% | 11% | 73% | 23% | 1% | 0% | 0.20 |
+| deep-shot | blitz | 4.3 | 6.3 | 52% | 11% | 73% | 24% | 1% | 0% | 0.20 |
 
 ## Stat impact
 
@@ -30,7 +30,7 @@ Same matchup, one group of players made weak then strong.
 | QB Offensive Insight (15 vs 95) | quick-slants vs cover-1 | completionRate | 34% | 62% |
 | Defensive Insight, all defenders (15 vs 95) | quick-slants vs cover-1 | completionRate | 54% | 48% |
 | O-line run blocking (blocking, strength: 55 vs 95) | inside-run vs cover-1 | avgYards | 0.5 yds | 2.5 yds |
-| Blitzing linebackers (LB1, LB2 speed, acceleration: 60 vs 95) | deep-shot vs blitz | sackRate | 26% | 28% |
+| Blitzing linebackers (LB1, LB2 speed, acceleration: 60 vs 95) | deep-shot vs blitz | sackRate | 27% | 28% |
 | D-line vs the run (shedding, strength: 55 vs 95) | inside-run vs cover-3 | avgYards | 3.4 yds | 1.3 yds |
 | Defensive tackling (all defenders: 45 vs 95) | inside-run vs cover-3 | avgYards | 3.5 yds | 2.3 yds |
 
@@ -72,6 +72,6 @@ Fail = incomplete, interception, sack or under 2 yards. Boom = over 10 yards.
 | Play | QB Offensive Insight | Avg yds | Fail % | Boom % | Hot read thrown | Sacks | Interceptions |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Quick Slants | 95 | 9.1 | 23% | 39% | 88% | 3% | 1% |
-| Quick Slants | 15 | 2.7 | 67% | 9% | 6% | 5% | 10% |
+| Quick Slants | 15 | 3.2 | 64% | 11% | 6% | 4% | 9% |
 | Deep Shot | 95 | 6.9 | 31% | 31% | 89% | 4% | 0% |
-| Deep Shot | 15 | 5.1 | 69% | 27% | 6% | 16% | 7% |
+| Deep Shot | 15 | -0.0 | 79% | 16% | 6% | 51% | 2% |
