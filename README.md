@@ -65,7 +65,7 @@ Insight makes players feel human: they don't always make the optimal decision. E
 **Offensive Insight**
 - **Ball carriers** pick which gap to hit at the line, then keep re-reading the field and choosing a path. A bad read picks a worse gap or runs straight into the back of one of his own linemen (which kills his momentum), and in the open field usually sends him down one of the most crowded lanes, into defenders. Low-Insight runners also take longer to correct.
 - **QBs** make one big decision per play: read it properly, or stare down a receiver. A bad decision means he forces the ball to whichever receiver is most tightly covered, throws it late and behind him, and the defense (having watched him stare it down) breaks on the ball instantly. That leads to incompletions and interceptions. Every individual read is also judged better or worse by Insight.
-- **Hot reads.** When a rusher comes free (unblocked and within 9 yards), the QB gets one Insight roll to recognize the blitz. If he does, he is committed to the hot read: from about half a second in, he throws to the first receiver who is clearly open past the line (usually whoever the blitzer was supposed to cover, often the back), with a clear throwing lane away from the rushers. If nobody gets open before the rusher arrives, he takes the best option he has. If he misses the blitz, he keeps reading as normal and usually gets sacked or hurried.
+- **Hot reads.** When a rusher comes free (unblocked and within 9 yards), the QB gets one Insight roll to recognize the blitz. Reading a blitz is harder than a normal decision: about 90% at 95 Insight, 60% at 75, 30% at 50 and 6% at 15. If he does, he is committed to the hot read: from about half a second in, he throws to the first receiver who is clearly open past the line (usually whoever the blitzer was supposed to cover, often the back), with a clear throwing lane away from the rushers. If nobody gets open before the rusher arrives, he takes the best option he has. If he misses the blitz, he stays locked on his normal reads and usually doesn't feel the free rusher until he's hit, so long-developing plays like Deep Shot end in a lot of sacks.
 
 **Defensive Insight**
 - **Pursuing defenders** choose a chase angle. A bad read under- or over-runs the ball carrier.
@@ -83,17 +83,17 @@ Offensive Insight tests (`npm run insight-test`, 1,000 plays per row, full table
 
 | QB Insight (Quick Slants vs Cover 1) | Forced into coverage | Completion % | Interception % |
 | --- | --- | --- | --- |
-| 15 | 39% | 37% | 10% |
+| 15 | 41% | 34% | 11% |
 | 95 | 5% | 69% | 3% |
 
 | QB Insight (Press Blitz) | Play | Avg yds | Fail % | Boom % | Hot read thrown | Sacks |
 | --- | --- | --- | --- | --- | --- | --- |
-| 95 | Quick Slants | 3.5 | 46% | 6% | 92% | 1% |
-| 15 | Quick Slants | 2.3 | 61% | 3% | 30% | 2% |
-| 95 | Deep Shot | 6.2 | 32% | 24% | 93% | 2% |
-| 15 | Deep Shot | 3.5 | 56% | 21% | 30% | 14% |
+| 95 | Quick Slants | 3.2 | 48% | 6% | 89% | 4% |
+| 15 | Quick Slants | 1.6 | 71% | 3% | 6% | 7% |
+| 95 | Deep Shot | 5.6 | 36% | 23% | 89% | 5% |
+| 15 | Deep Shot | -2.6 | 83% | 9% | 6% | 53% |
 
-Defensive Insight: with every defender at 15, Quick Slants vs Cover 1 completes 66% of passes; at 95 it drops to 57%.
+Defensive Insight: with every defender at 15, Quick Slants vs Cover 1 completes 64% of passes; at 95 it drops to 56%.
 
 ## Play calls
 
@@ -139,7 +139,7 @@ See [docs/sim-results.md](docs/sim-results.md). In short:
 
 ## Known tuning issues
 
-- The Press Blitz is still strong against Quick Slants (3.5 yards even for a 95 Insight QB). Deep Shot beats it much more often, because the back leaking out is the uncovered man.
+- The Press Blitz is still strong against Quick Slants (3.2 yards even for a 95 Insight QB). Deep Shot beats it much more often, because the back leaking out is the uncovered man.
 - Corner coverage has only a small effect on Quick Slants vs Cover 1 completions.
 - With hot reads in, faster blitzing linebackers no longer add sacks against a 75 Insight QB (he sees them coming sooner).
 - Runs are weak (average backs about 2.5 yards a carry, only about 12% gain 4+).

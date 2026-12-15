@@ -145,6 +145,9 @@ const p01 = (n: number) => n / 100;
 export const optimalChance = (insight: number) => 0.25 + 0.73 * Math.pow(p01(insight), 1.3);
 const TACKLE_RANGE = 1.7;
 
+/** Reading a blitz is a harder read than most: great QBs almost always see it, poor ones rarely do. */
+const blitzRecognition = (insight: number) => 0.03 + 0.95 * Math.pow(insight / 100, 1.8);
+
 export class PlaySim {
   readonly dt: number;
   readonly maxTime: number;
@@ -494,7 +497,9 @@ export class PlaySim {
     else if (this.pressureSince < 0) {
       this.pressureSince = this.t;
       // Pocket presence: aware QBs feel the rush coming; others only notice when it hits them.
-      this.pressureNoticed = this.rng.chance(0.35 + 0.5 * p01(qb.s.awareness));
+      // A QB who missed the blitz is locked onto his reads and doesn't see the free rusher coming.
+      const feel = 0.35 + 0.5 * p01(qb.s.awareness);
+      this.pressureNoticed = this.rng.chance(this.hotRead === false ? feel * 0.25 : feel);
     }
     const reactTime = 0.35 - p01(qb.s.awareness) * 0.25;
     const pressured =
@@ -503,7 +508,7 @@ export class PlaySim {
     // High Offensive Insight QBs recognize the blitz and get the ball out at once to
     // whoever the blitz left open (often the running back).
     if (this.hotRead === undefined && this.t >= 0.3 - p01(qb.s.awareness) * 0.15 && this.freeRusher(qb)) {
-      this.hotRead = this.rng.chance(optimalChance(qb.s.offensiveInsight));
+      this.hotRead = this.rng.chance(blitzRecognition(qb.s.offensiveInsight));
       this.log(this.hotRead ? 'QB recognizes the blitz' : 'QB misses the free rusher');
     }
     if (this.hotRead) {
