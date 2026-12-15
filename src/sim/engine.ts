@@ -1,6 +1,6 @@
 import { DefAssignment, DefensivePlay, OffensivePlay } from './plays';
 import { Rng } from './rng';
-import { DEF_SLOTS, DefenseLineup, DefSlot, FIELD, OFF_SLOTS, OffenseLineup, OffSlot, PlayerDef, Stats } from './types';
+import { BODY, DEF_SLOTS, DefenseLineup, DefSlot, FIELD, OFF_SLOTS, OffenseLineup, OffSlot, PlayerDef, Stats } from './types';
 import { add, clamp, clampLen, dist, distToSegment, fromAngle, len, lerp, norm, scale, sub, Vec, vec } from './vec';
 
 /*
@@ -14,7 +14,7 @@ import { add, clamp, clampLen, dist, distToSegment, fromAngle, len, lerp, norm, 
 
 export interface SimOptions {
   seed: number;
-  /** Yard line the ball is snapped from (offense moves toward 100). */
+  /** Yard line the ball is snapped from (offense moves toward FIELD.length). */
   lineOfScrimmage?: number;
   /** Store every tick's positions so the play can be replayed. */
   record?: boolean;
@@ -306,6 +306,7 @@ export class PlaySim {
     for (const [p, d] of desired) this.move(p, d);
 
     this.resolveEngagements();
+    this.separateBodies();
     this.startEngagements();
     this.updateBall();
     if (!this.result) this.checkTackles();
@@ -544,7 +545,7 @@ export class PlaySim {
     for (let i = 0; i < 3; i++) {
       T = dist(qb.pos, aim) / v + 0.15;
       aim = add(r.pos, scale(rVel, T));
-      aim = vec(Math.min(aim.x, FIELD.length + 9), clamp(aim.y, 1, FIELD.width - 1));
+      aim = vec(Math.min(aim.x, FIELD.length + FIELD.endZone - 1), clamp(aim.y, 1, FIELD.width - 1));
     }
     const airDist = dist(qb.pos, aim);
     if (airDist > maxThrow(qb.s)) return { receiver: r, aim, flightTime: T, airDist, separation: -99 };
@@ -912,6 +913,32 @@ export class PlaySim {
 
   // ------------------------------------------------------------- blocking
 
+  /** Players are solid: push apart any two bodies that overlap (except a blocker and his man). */
+  private separateBodies() {
+    const minGap = BODY.width;
+    const ps = this.players;
+    for (let i = 0; i < ps.length; i++) {
+      for (let j = i + 1; j < ps.length; j++) {
+        const a = ps[i];
+        const b = ps[j];
+        if (a.engagedWith === b) continue;
+        // The ball carrier can squeeze past his own teammates.
+        const c = this.carrier();
+        if ((a === c || b === c) && a.side === b.side) continue;
+        const d = sub(b.pos, a.pos);
+        const l = len(d);
+        if (l >= minGap) continue;
+        const n = l > 1e-6 ? scale(d, 1 / l) : vec(0, 1);
+        const push = (minGap - l) / 2;
+        // Engaged players are anchored in their block, so the free player gives way.
+        const wa = a.engagedWith ? 0 : b.engagedWith ? 2 : 1;
+        const wb = 2 - wa;
+        a.pos = sub(a.pos, scale(n, push * wa));
+        b.pos = add(b.pos, scale(n, push * wb));
+      }
+    }
+  }
+
   private startEngagements() {
     const run = this.offPlay.type === 'run';
     for (const b of this.players) {
@@ -1021,7 +1048,7 @@ export class PlaySim {
     const { p: r, d: rd } = closest(receivers);
     const { p: d, d: dd } = closest(this.defenders().filter((x) => !x.engagedWith));
 
-    if (spot.y < 0 || spot.y > FIELD.width || spot.x > FIELD.length + 10) {
+    if (spot.y < 0 || spot.y > FIELD.width || spot.x > FIELD.length + FIELD.endZone) {
       this.log('Pass sails out of bounds');
       return this.finish('incomplete', 0);
     }

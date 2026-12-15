@@ -35,7 +35,7 @@ function draw(){
   g.strokeStyle='#4af';g.lineWidth=2;g.beginPath();g.moveTo(X(los),0);g.lineTo(X(los),c.height);g.stroke();
   for(const p of f.players){
     g.fillStyle=p.side==='off'?'#f4d03f':'#e74c3c';
-    g.beginPath();g.arc(X(p.x),Y(p.y),9,0,7);g.fill();
+    g.beginPath();g.arc(X(p.x),Y(p.y),Math.max(4,0.5*sx),0,7);g.fill();
     if(p.engaged){g.strokeStyle='#fff';g.lineWidth=2;g.stroke();}
     g.fillStyle='#000';g.font='bold 9px sans-serif';g.textAlign='center';g.fillText(p.slot,X(p.x),Y(p.y)+3);
   }

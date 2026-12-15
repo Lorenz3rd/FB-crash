@@ -44,9 +44,16 @@ export type DefSlot = (typeof DEF_SLOTS)[number];
 export type OffenseLineup = Record<OffSlot, PlayerDef>;
 export type DefenseLineup = Record<DefSlot, PlayerDef>;
 
-/** Field constants (yards). 7v7 uses a narrower field than 11v11. */
+/** Field size in yards: 80 yards goal line to goal line, 40 wide, 10-yard end zones. */
 export const FIELD = {
-  length: 100,
+  length: 80,
   width: 40,
   center: 20,
+  endZone: 10,
+} as const;
+
+/** Every character's body: about one yard wide and two yards tall. Bodies can't overlap. */
+export const BODY = {
+  width: 1,
+  height: 2,
 } as const;

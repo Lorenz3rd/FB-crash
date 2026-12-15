@@ -28,7 +28,7 @@ Open `out/replay.html` in a browser to watch the play from above (yellow = offen
 
 ## The teams
 
-7 players a side on a 40-yard-wide field.
+7 players a side on a field 80 yards long (goal line to goal line, plus 10-yard end zones) and 40 yards wide. Every character's body is about 1 yard wide and 2 yards tall, and bodies can't pass through each other (a ball carrier can squeeze past his own teammates).
 
 - **Offense:** QB, RB, three linemen (C, LG, RG), two receivers (X on the left, Z on the right)
 - **Defense:** two linemen (DL1, DL2), two linebackers (LB1, LB2), two cornerbacks (CB1, CB2), one safety (S)
@@ -73,13 +73,13 @@ Running back test of Offensive Insight (`npm run insight-test`, 1,000 carries vs
 
 | Running back | Avg | Middle 50% | Stuffed (≤1 yd) | 15+ yds |
 | --- | --- | --- | --- | --- |
-| Low stats, high Insight | 2.3 | 1.7 to 2.5 | 9% | 0% |
-| High stats, low Insight | 6.0 | 2.2 to 5.1 | 7% | 6% |
-| High stats, high Insight | 13.2 | 2.9 to 7 | 2% | 13% |
+| Low stats, high Insight | 2.4 | 1.6 to 2.8 | 9% | 1% |
+| High stats, low Insight | 5.6 | 2.2 to 4.7 | 7% | 7% |
+| High stats, high Insight | 8.8 | 2.6 to 6.4 | 3% | 10% |
 
 The low-stat, high-Insight back gains almost the same every carry. The high-stat, low-Insight back is boom or bust, with some long runs and more carries stuffed than a smart back with the same stats.
 
-Defensive Insight: with every defender at 15, Quick Slants vs Cover 1 completes 58% of passes; at 95 it drops to 47%.
+Defensive Insight: with every defender at 15, Quick Slants vs Cover 1 completes 56% of passes; at 95 it drops to 51%.
 
 ## Play calls
 
@@ -111,15 +111,16 @@ Every play uses a seeded random generator, so the same seed always gives the sam
 
 See [docs/sim-results.md](docs/sim-results.md). In short:
 
-- Inside Run gains about 3.3 yards a carry against both coverages and gets stuffed by the blitz.
-- Quick Slants are best against Cover 3 (68% completions).
+- Inside Run gains about 3 yards a carry against both coverages and gets stuffed by the blitz.
+- Quick Slants are best against Cover 3 (71% completions).
 - Deep Shot hits big plays against Cover 1, is forced into checkdowns by Cover 3, and is boom or bust against the blitz (26% sacks, 23% explosive plays).
 - Changing player stats moves results the way you'd expect (faster receivers, better blockers, better tacklers and so on).
 
 ## Known tuning issues
 
 - The blitz is too strong overall. Quick Slants should punish it but currently don't.
-- Runs are a bit weak since Insight was added (average backs about 3.3 yards a carry, only about 15% gain 4+).
+- Runs are weak (average backs about 3 yards a carry, only about 15% gain 4+).
+- QB Offensive Insight and Defensive Insight on runs currently have only a small effect.
 - Two-man rushes almost never produce sacks; the third lineman always picks up the free rusher.
 
 ## Project layout

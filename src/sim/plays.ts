@@ -59,7 +59,8 @@ export interface DefensivePlay {
   assignments: Record<DefSlot, DefAssignment>;
 }
 
-const LINE = { C: { dx: -0.6, y: 20 }, LG: { dx: -0.6, y: 18.6 }, RG: { dx: -0.6, y: 21.4 } };
+// Line splits leave about a yard of space between linemen (bodies are one yard wide).
+const LINE = { C: { dx: -0.6, y: 20 }, LG: { dx: -0.6, y: 18 }, RG: { dx: -0.6, y: 22 } };
 const WIDE = { X: { dx: -0.6, y: 6 }, Z: { dx: -0.6, y: 34 } };
 
 export const OFFENSIVE_PLAYS: OffensivePlay[] = [
@@ -69,7 +70,7 @@ export const OFFENSIVE_PLAYS: OffensivePlay[] = [
     description: 'QB hands off to the running back, who hits the gap between the center and right guard. Linemen drive-block, receivers block the corners.',
     type: 'run',
     formation: { ...LINE, ...WIDE, QB: { dx: -1.3, y: 20 }, RB: { dx: -5.5, y: 20 } },
-    runLaneY: 20.8,
+    runLaneY: 21
   },
   {
     id: 'quick-slants',
