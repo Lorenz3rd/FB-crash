@@ -104,7 +104,7 @@ Every play uses a seeded random generator, so the same seed always gives the sam
 See [docs/sim-results.md](docs/sim-results.md). In short:
 
 - Inside Run gains about 3.3 yards a carry against both coverages and gets stuffed by the blitz.
-- Quick Slants are best against Cover 3 (74% completions).
+- Quick Slants are best against Cover 3 (72% completions).
 - Deep Shot hits big plays against Cover 1, is forced into checkdowns by Cover 3, and is boom or bust against the blitz (26% sacks, 23% explosive plays).
 - Changing player stats moves results the way you'd expect (faster receivers, better blockers, better tacklers and so on).
 
