@@ -6,15 +6,15 @@ Generated with `npm run matchups -- 1000`, `npm run stat-impact`, `npm run insig
 
 | Offense | Defense | Avg yds | Median | Success (4+) | Explosive (15+) | Comp % | Sack % | Turnover % | TD % | Broken tkl/play |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| inside-run | cover-1 | 2.3 | 2.1 | 9% | 0% | - | 0% | 1% | 0% | 0.15 |
+| inside-run | cover-1 | 2.2 | 2.1 | 9% | 0% | - | 0% | 1% | 0% | 0.14 |
 | inside-run | cover-3 | 2.7 | 2.2 | 14% | 1% | - | 0% | 1% | 0% | 0.16 |
-| inside-run | blitz | 0.5 | 0.3 | 1% | 0% | - | 0% | 1% | 0% | 0.15 |
-| quick-slants | cover-1 | 4.3 | 4.4 | 51% | 2% | 52% | 0% | 6% | 0% | 0.07 |
-| quick-slants | cover-3 | 5.9 | 5.7 | 62% | 1% | 62% | 0% | 2% | 0% | 0.07 |
-| quick-slants | blitz | 5.7 | 6.6 | 56% | 9% | 66% | 10% | 3% | 0% | 0.17 |
-| deep-shot | cover-1 | 9.8 | 0 | 40% | 35% | 40% | 0% | 5% | 0% | 0.07 |
-| deep-shot | cover-3 | 6.0 | 7.2 | 64% | 6% | 64% | 0% | 5% | 0% | 0.10 |
-| deep-shot | blitz | 4.3 | 6.3 | 52% | 11% | 73% | 24% | 1% | 0% | 0.20 |
+| inside-run | blitz | 0.5 | 0.3 | 1% | 0% | - | 0% | 1% | 0% | 0.14 |
+| quick-slants | cover-1 | 3.8 | 4.2 | 50% | 2% | 52% | 0% | 6% | 0% | 0.07 |
+| quick-slants | cover-3 | 5.8 | 5.7 | 61% | 1% | 62% | 0% | 2% | 0% | 0.07 |
+| quick-slants | blitz | 4.3 | 5.6 | 56% | 3% | 65% | 10% | 4% | 0% | 0.17 |
+| deep-shot | cover-1 | 10.2 | 0 | 42% | 36% | 42% | 0% | 4% | 0% | 0.08 |
+| deep-shot | cover-3 | 5.9 | 7.1 | 64% | 6% | 64% | 0% | 5% | 0% | 0.09 |
+| deep-shot | blitz | 4.1 | 6.6 | 53% | 7% | 74% | 25% | 1% | 0% | 0.22 |
 
 ## Stat impact
 
@@ -22,14 +22,14 @@ Same matchup, one group of players made weak then strong.
 
 | Stat change | Matchup | Measure | Low | High |
 | --- | --- | --- | --- | --- |
-| Receiver speed (X, Z: 70 vs 95) | deep-shot vs cover-1 | avgYards | 5.9 yds | 11.4 yds |
+| Receiver speed (X, Z: 70 vs 95) | deep-shot vs cover-1 | avgYards | 4.9 yds | 13.0 yds |
 | QB accuracy (50 vs 95) | quick-slants vs cover-1 | completionRate | 44% | 57% |
-| Corner coverage (CB1, CB2: 55 vs 95) | quick-slants vs cover-1 | completionRate | 52% | 47% |
+| Corner coverage (CB1, CB2: 55 vs 95) | quick-slants vs cover-1 | completionRate | 57% | 45% |
 | Running back elusiveness (agility, strength: 60 vs 95) | inside-run vs cover-3 | avgYards | 1.8 yds | 4.5 yds |
 | Running back Offensive Insight (15 vs 95) | inside-run vs cover-3 | stuffRate | 13% | 10% |
-| QB Offensive Insight (15 vs 95) | quick-slants vs cover-1 | completionRate | 34% | 62% |
-| Defensive Insight, all defenders (15 vs 95) | quick-slants vs cover-1 | completionRate | 54% | 48% |
-| O-line run blocking (blocking, strength: 55 vs 95) | inside-run vs cover-1 | avgYards | 0.5 yds | 2.5 yds |
+| QB Offensive Insight (15 vs 95) | quick-slants vs cover-1 | completionRate | 36% | 60% |
+| Defensive Insight, all defenders (15 vs 95) | quick-slants vs cover-1 | completionRate | 57% | 49% |
+| O-line run blocking (blocking, strength: 55 vs 95) | inside-run vs cover-1 | avgYards | 0.4 yds | 2.6 yds |
 | Blitzing linebackers (LB1, LB2 speed, acceleration: 60 vs 95) | deep-shot vs blitz | sackRate | 27% | 28% |
 | D-line vs the run (shedding, strength: 55 vs 95) | inside-run vs cover-3 | avgYards | 3.4 yds | 1.3 yds |
 | Defensive tackling (all defenders: 45 vs 95) | inside-run vs cover-3 | avgYards | 3.5 yds | 2.3 yds |
@@ -52,18 +52,18 @@ Same matchup, one group of players made weak then strong.
 
 | QB Offensive Insight | Matchup | Forced into coverage | Completion % | Interception % | Avg yds |
 | --- | --- | --- | --- | --- | --- |
-| 15 | quick-slants vs cover-1 | 39% | 34% | 11% | 2.6 |
-| 50 | quick-slants vs cover-1 | 29% | 44% | 9% | 3.4 |
-| 95 | quick-slants vs cover-1 | 4% | 65% | 3% | 5.6 |
+| 15 | quick-slants vs cover-1 | 41% | 34% | 10% | 2.3 |
+| 50 | quick-slants vs cover-1 | 31% | 42% | 8% | 2.9 |
+| 95 | quick-slants vs cover-1 | 4% | 62% | 4% | 4.6 |
 | 15 | quick-slants vs cover-3 | 39% | 45% | 2% | 3.3 |
 | 50 | quick-slants vs cover-3 | 30% | 55% | 1% | 4.5 |
 | 95 | quick-slants vs cover-3 | 4% | 78% | 0% | 7.4 |
-| 15 | deep-shot vs cover-1 | 33% | 48% | 6% | 9.7 |
-| 50 | deep-shot vs cover-1 | 23% | 46% | 5% | 10.2 |
-| 95 | deep-shot vs cover-1 | 4% | 45% | 3% | 11.9 |
-| 15 | deep-shot vs cover-3 | 60% | 39% | 11% | 5.2 |
-| 50 | deep-shot vs cover-3 | 42% | 52% | 8% | 5.6 |
-| 95 | deep-shot vs cover-3 | 6% | 79% | 1% | 6.6 |
+| 15 | deep-shot vs cover-1 | 37% | 45% | 8% | 8.6 |
+| 50 | deep-shot vs cover-1 | 25% | 42% | 6% | 9.1 |
+| 95 | deep-shot vs cover-1 | 5% | 37% | 3% | 9.9 |
+| 15 | deep-shot vs cover-3 | 60% | 39% | 11% | 5.1 |
+| 50 | deep-shot vs cover-3 | 42% | 52% | 8% | 5.5 |
+| 95 | deep-shot vs cover-3 | 6% | 79% | 2% | 6.5 |
 
 ## Hot reads vs the Press Blitz, 1000 plays each (`npm run hot-read-test -- 1000`)
 
@@ -71,7 +71,7 @@ Fail = incomplete, interception, sack or under 2 yards. Boom = over 10 yards.
 
 | Play | QB Offensive Insight | Avg yds | Fail % | Boom % | Hot read thrown | Sacks | Interceptions |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Quick Slants | 95 | 9.1 | 23% | 39% | 88% | 3% | 1% |
-| Quick Slants | 15 | 3.2 | 64% | 11% | 6% | 4% | 9% |
-| Deep Shot | 95 | 6.9 | 31% | 31% | 89% | 4% | 0% |
-| Deep Shot | 15 | -0.0 | 79% | 16% | 6% | 51% | 2% |
+| Quick Slants | 95 | 7.8 | 24% | 22% | 81% | 3% | 2% |
+| Quick Slants | 15 | 2.7 | 64% | 5% | 3% | 3% | 10% |
+| Deep Shot | 95 | 7.2 | 44% | 42% | 88% | 7% | 2% |
+| Deep Shot | 15 | -0.3 | 78% | 17% | 6% | 54% | 2% |

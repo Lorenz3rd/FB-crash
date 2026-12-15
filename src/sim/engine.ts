@@ -146,6 +146,7 @@ export const optimalChance = (insight: number) => 0.25 + 0.73 * Math.pow(p01(ins
 const TACKLE_RANGE = 1.7;
 
 /** Reading a blitz is a harder read than most: great QBs almost always see it, poor ones rarely do. */
+const HOT_ETA = 1.0; // seconds: when the free rusher is this close, the hot read has to come out
 const blitzRecognition = (insight: number) => 0.03 + 0.95 * Math.pow(insight / 100, 1.8);
 
 export class PlaySim {
@@ -264,14 +265,34 @@ export class PlaySim {
       sp.readAt = 0.2 + (1 - p01(sp.s.awareness)) * 0.6 + (deep ? 0.35 : 0);
     }
     if (this.offPlay.type === 'run') this.assignRunBlocks();
-    else this.assignPassPro();
+    else {
+      this.assignPassPro();
+      this.pressJams();
+    }
+  }
+
+  /**
+   * A corner in press man gets his hands on the receiver at the snap and slows his
+   * release. Strength and coverage against strength and route running decide how long.
+   */
+  private pressJams() {
+    for (const d of this.defenders()) {
+      const a = d.assignment;
+      if (a?.kind !== 'man') continue;
+      const r = this.p(a.target);
+      if (!this.isRouteRunner(r) || dist(d.pos, r.pos) > 1.8) continue;
+      const edge = (d.s.strength * 0.4 + d.s.coverage * 0.6 - (r.s.strength * 0.4 + r.s.routeRunning * 0.6)) / 100;
+      const jam = clamp(this.rng.normal(0.22 + edge * 0.6, 0.08), 0.05, 0.5);
+      r.getOff = Math.max(r.getOff, jam);
+      d.getOff = 0;
+    }
   }
 
   /**
    * Pass protection: the line counts the rushers and each blocker takes one man,
    * sliding to the rushers with the shortest path to the QB. With more rushers than
-   * blockers, the one coming from farthest away is left for the QB's hot read. With fewer, the center doubles the rusher with the shortest path
-   * to the QB.
+   * blockers, the one coming from farthest away is left for the QB's hot read. With
+   * fewer, the center doubles the rusher with the shortest path to the QB.
    */
   private assignPassPro() {
     const blockers = (['LG', 'C', 'RG'] as const).map((s) => this.p(s));
@@ -559,15 +580,16 @@ export class PlaySim {
       const value = (o: ThrowOption) => 2 * Math.min(o.separation, 3) + 0.25 * Math.max(0, o.aim.x - this.los) - (o.aim.x < this.los + 1 ? 1 : 0);
       const pick = (list: ThrowOption[]) => list.reduce((a, b) => (value(b) > value(a) ? b : a));
       const downfield = options.filter((o) => o.aim.x >= this.los + 1 && o.separation > 1);
-      // Wait for a receiver to come open past the line, but not once the rusher is about to arrive.
-      if (this.t >= 0.45 && (downfield.length || (pressure < 0.3 && options.length))) {
+      // He only needs to get rid of it once the free rusher is about to be on him. Until
+      // then he works his normal reads, knowing the hot read is there.
+      const eta = this.freeRusherEta(qb);
+      if (this.t >= 0.45 && eta < HOT_ETA && (downfield.length || (pressure < 0.3 && options.length))) {
         const best = downfield.length ? pick(downfield) : pick(options);
         this.log(`Hot read to ${this.label(best.receiver)}`);
         return this.throwBall(qb, best, pressure < 0.3);
       }
-      // Committed to the hot read: he only goes back to the normal progression if the
-      // blitz gets picked up and nothing has come open after a while.
-      if (options.length && this.t < 1.6) return;
+      // With the rusher closing, he doesn't drift back into a long progression.
+      if (options.length && eta < HOT_ETA && this.t < 1.6) return;
     }
     // Before the reads start, only a free rusher in the QB's face forces an early (hot) throw.
     if (this.t < readStart && !(pressured && this.t > 0.5)) return;
@@ -620,6 +642,16 @@ export class PlaySim {
       if (perceived(best) > -0.4) return this.throwBall(qb, best, false);
       if (this.t > readStart + reads.length * readTime + 0.8) return this.throwAway(qb);
     }
+  }
+
+  /** Seconds until the closest unaccounted-for rusher could reach the QB. */
+  private freeRusherEta(qb: SimPlayer): number {
+    let m = Infinity;
+    for (const d of this.defenders()) {
+      if (!this.isRusher(d) || d.engagedWith || this.players.some((b) => this.isBlocker(b) && b.blockTarget === d)) continue;
+      m = Math.min(m, Math.max(0, dist(d.pos, qb.pos) - TACKLE_RANGE) / d.maxSpeed);
+    }
+    return m;
   }
 
   /** A rusher the protection hasn't accounted for: nobody is blocking him or assigned to him. */
@@ -1028,7 +1060,7 @@ export class PlaySim {
     if (target.cutAt > d.cutHandled) {
       d.cutHandled = target.cutAt;
       if (!this.rng.chance(optimalChance(d.s.defensiveInsight))) {
-        d.fooledUntil = this.t + 0.45;
+        d.fooledUntil = this.t + 0.3;
         d.fooledVel = d.vel;
       }
     }
@@ -1038,11 +1070,11 @@ export class PlaySim {
   private manCoverage(d: SimPlayer, target: SimPlayer): Vec {
     const fooled = this.bitOnCut(d, target);
     if (fooled) return fooled;
-    const react = this.reaction(d);
+    const react = this.reaction(d) * 0.75;
     const seen = this.pastAt(target, react);
     const seenVel = this.velAt(target, react);
-    // Stay slightly over the top and inside the receiver.
-    const inside = target.pos.y < FIELD.center ? 0.2 : -0.2;
+    // Stay slightly over the top and with inside leverage (take away the slant).
+    const inside = target.pos.y < FIELD.center ? 0.6 : -0.6;
     const spot = add(add(seen, scale(seenVel, react + 0.25)), vec(0.6, inside));
     // Off coverage: hold your depth rather than come up to meet the receiver, then turn
     // and run with him once he closes to within ~6 yards. Once he's deep, stay on top of him.
