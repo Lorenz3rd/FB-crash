@@ -201,7 +201,7 @@ export class PlaySim {
   }
 
   private makePlayer(slot: OffSlot | DefSlot, side: Side, def: PlayerDef, pos: Vec): SimPlayer {
-    const attrs = deriveAttributes(def.stats);
+    const attrs = deriveAttributes(def.stats, side);
     const sp: SimPlayer = {
       id: def.id,
       slot,
