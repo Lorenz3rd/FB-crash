@@ -507,19 +507,23 @@ export class PlaySim {
       this.log(this.hotRead ? 'QB recognizes the blitz' : 'QB misses the free rusher');
     }
     if (this.hotRead) {
-      // Hot mode: get it out on time to whoever the blitz left open, as soon as someone
-      // has broken open past the line. If the rusher is about to arrive, take the best available.
+      // Hot mode: get it out on time to whoever the blitz left open, preferring a receiver
+      // past the line and taking the best available option if nobody downfield is open.
       const reads = (this.offPlay.progression ?? []).map((s) => this.p(s));
       const options = reads.map((r) => this.evaluateThrow(qb, r)).filter((o) => o.separation > -90);
       // Prefer a receiver past the line (into the space the blitzers vacated) over a dump-off behind it.
-      const value = (o: ThrowOption) => Math.min(o.separation, 3) + 0.25 * Math.max(0, o.aim.x - this.los) - (o.aim.x < this.los + 1 ? 2 : 0);
+      const value = (o: ThrowOption) => 2 * Math.min(o.separation, 3) + 0.25 * Math.max(0, o.aim.x - this.los) - (o.aim.x < this.los + 1 ? 1 : 0);
       const pick = (list: ThrowOption[]) => list.reduce((a, b) => (value(b) > value(a) ? b : a));
-      const downfield = options.filter((o) => o.aim.x >= this.los + 1 && o.separation > -0.3);
+      const downfield = options.filter((o) => o.aim.x >= this.los + 1 && o.separation > 1);
+      // Wait for a receiver to come open past the line, but not once the rusher is about to arrive.
       if (this.t >= 0.45 && (downfield.length || (pressure < 0.3 && options.length))) {
         const best = downfield.length ? pick(downfield) : pick(options);
         this.log(`Hot read to ${this.label(best.receiver)}`);
         return this.throwBall(qb, best, pressure < 0.3);
       }
+      // Committed to the hot read: he only goes back to the normal progression if the
+      // blitz gets picked up and nothing has come open after a while.
+      if (options.length && this.t < 1.6) return;
     }
     // Before the reads start, only a free rusher in the QB's face forces an early (hot) throw.
     if (this.t < readStart && !(pressured && this.t > 0.5)) return;
@@ -610,7 +614,9 @@ export class PlaySim {
   /** Where a receiver will be in `t` seconds if he keeps running his route. */
   private predictOnRoute(r: SimPlayer, t: number): Vec {
     if (!this.isRouteRunner(r) || (this.ball.state === 'held' && this.ball.carrier === r)) return add(r.pos, scale(r.vel, t));
-    const speed = Math.max(len(r.vel), r.maxSpeed * 0.7);
+    // Receivers still accelerating get there faster than their current speed suggests.
+    const now = Math.max(len(r.vel), r.maxSpeed * 0.5);
+    const speed = now + (r.maxSpeed - now) * Math.min(1, t / 0.8) * 0.5;
     let pos = r.pos;
     let left = speed * t;
     for (let i = r.routeIdx; i < r.route.length && left > 0; i++) {
@@ -643,7 +649,13 @@ export class PlaySim {
 
     let sep = Infinity;
     for (const d of this.defenders()) {
-      if (d.engagedWith || this.isRusher(d)) continue;
+      if (d.engagedWith) continue;
+      if (this.isRusher(d)) {
+        // A free rusher can still get a hand on a ball thrown through his lane.
+        const lane = distToSegment(add(d.pos, scale(d.vel, 0.25)), qb.pos, aim);
+        if (lane.t > 0.12 && lane.t < 0.6 && lane.d < 1.2) sep = Math.min(sep, lane.d - 1.6);
+        continue;
+      }
       // The defender keeps moving the way he's going until he reacts to the throw, then breaks on it.
       const react = this.reaction(d) + 0.1;
       const afterReact = add(d.pos, scale(d.vel, react));
@@ -697,7 +709,7 @@ export class PlaySim {
     if (this.ball.state === 'air' && this.ball.target === p) {
       // Receivers keep running their route until they pick up the flight of the ball,
       // then adjust to it (so wild throws are hard to bring in).
-      const pickUp = this.ball.launchT + 0.45 - p01(p.s.awareness) * 0.25;
+      const pickUp = this.ball.launchT + Math.min(0.45 - p01(p.s.awareness) * 0.25, (this.ball.arriveT - this.ball.launchT) * 0.35);
       if (this.t >= pickUp) return this.timedArrival(p, this.ball.to, this.ball.arriveT - this.t, 0.85);
     }
     if (this.isBlocker(p)) return this.blockerBehavior(p);
@@ -1199,7 +1211,7 @@ export class PlaySim {
       this.log(d && dd < 1.6 ? `Pass broken up by ${this.label(d)}` : `${this.label(r)} drops it`);
       return this.finish('incomplete', 0);
     }
-    this.log('Pass falls incomplete, nobody there');
+    this.log(`Pass falls incomplete, nobody there`);
     this.finish('incomplete', 0);
   }
 
