@@ -516,9 +516,18 @@ export class PlaySim {
     if (this.forceThrowAt !== null && this.forceThrowAt !== undefined && this.t >= this.forceThrowAt) {
       const inRange = options.filter((o) => o.separation > -90);
       if (inRange.length) {
-        const worst = inRange.reduce((a, b) => (b.separation < a.separation ? b : a));
+        // The receiver with a defender closest to him.
+        const tightness = (o: ThrowOption) =>
+          Math.min(...this.defenders().filter((d) => !d.engagedWith && !this.isRusher(d)).map((d) => dist(d.pos, o.receiver.pos)));
+        const worst = inRange.reduce((a, b) => (tightness(b) < tightness(a) ? b : a));
         this.log(`QB stares down ${this.label(worst.receiver)} and forces it into coverage`);
-        return this.throwBall(qb, worst, pressured);
+        // Late and behind: he throws where the receiver is, not where he's going.
+        const r = worst.receiver;
+        const lateAim = add(r.pos, scale(r.vel, worst.flightTime * 0.35));
+        this.throwBall(qb, { ...worst, aim: lateAim, airDist: dist(qb.pos, lateAim) }, pressured);
+        // He stared it down the whole way, so the defense breaks on the ball instantly.
+        for (const d of this.defenders()) d.reactAt = this.t;
+        return;
       }
     }
 
@@ -578,7 +587,10 @@ export class PlaySim {
     let sep = Infinity;
     for (const d of this.defenders()) {
       if (d.engagedWith || this.isRusher(d)) continue;
-      const reach = Math.max(0, dist(d.pos, aim) - 0.8) / d.maxSpeed + this.reaction(d);
+      // The defender keeps moving the way he's going until he reacts to the throw, then breaks on it.
+      const react = this.reaction(d) + 0.1;
+      const afterReact = add(d.pos, scale(d.vel, react));
+      const reach = react + Math.max(0, dist(afterReact, aim) - 0.8) / d.maxSpeed;
       sep = Math.min(sep, (reach - T) * d.maxSpeed * 0.6);
       // Defenders sitting in the throwing lane.
       const seg = distToSegment(d.pos, qb.pos, aim);
@@ -905,8 +917,11 @@ export class PlaySim {
     // Stay slightly over the top and inside the receiver.
     const inside = target.pos.y < FIELD.center ? 0.2 : -0.2;
     const spot = add(add(seen, scale(seenVel, react + 0.25)), vec(0.6, inside));
-    // Keep a cushion: never backpedal toward the line to meet the receiver.
-    spot.x = Math.max(spot.x, Math.min(d.pos.x, seen.x + 1.5));
+    // Off coverage: hold your depth rather than come up to meet the receiver, then turn
+    // and run with him once he closes to within ~6 yards. Once he's deep, stay on top of him.
+    const cushion = d.pos.x - seen.x;
+    if (cushion > 6) spot.x = Math.max(spot.x, d.pos.x);
+    else if (seen.x - this.los > 7) spot.x = Math.max(spot.x, seen.x + 1.5); // deep: stay on top
     return this.track(d, spot, seenVel);
   }
 

@@ -11,7 +11,8 @@
     "matchups": "tsx scripts/matchups.ts",
     "play": "tsx scripts/play.ts",
     "stat-impact": "tsx scripts/stat-impact.ts",
-    "insight-test": "tsx scripts/insight-test.ts"
+    "insight-test": "tsx scripts/insight-test.ts",
+    "formations": "tsx scripts/formations.ts"
   },
   "license": "UNLICENSED",
   "devDependencies": {

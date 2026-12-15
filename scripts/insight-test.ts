@@ -34,6 +34,8 @@ console.log('| QB Offensive Insight | Matchup | Forced into coverage | Completio
 console.log('| --- | --- | --- | --- | --- | --- |');
 for (const [off, def] of [
   ['quick-slants', 'cover-1'],
+  ['quick-slants', 'cover-3'],
+  ['deep-shot', 'cover-1'],
   ['deep-shot', 'cover-3'],
 ]) {
   for (const v of [15, 50, 95]) {

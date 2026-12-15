@@ -114,7 +114,7 @@ describe('offensive insight', () => {
 
   it('low-Insight QBs force throws into coverage: fewer completions, more interceptions', () => {
     const qb = (v: number) =>
-      runMatchup(withStats(offense, ['QB'], { offensiveInsight: v }), defense, findOffense('quick-slants'), findDefense('cover-1'), N, 13).summary;
+      runMatchup(withStats(offense, ['QB'], { offensiveInsight: v }), defense, findOffense('deep-shot'), findDefense('cover-3'), N, 13).summary;
     const poor = qb(15);
     const smart = qb(95);
     expect(poor.completionRate!).toBeLessThan(smart.completionRate! - 0.08);

@@ -171,3 +171,74 @@ export const findDefense = (id: string) => {
   if (!p) throw new Error(`Unknown defensive play "${id}". Options: ${DEFENSIVE_PLAYS.map((x) => x.id).join(', ')}`);
   return p;
 };
+
+/**
+ * Defensive formations: where the defense lines up before the snap. A full
+ * defensive call is a formation plus a coverage (who rushes, who covers whom).
+ */
+export interface DefensiveFormation {
+  id: string;
+  name: string;
+  description: string;
+  alignment: Record<DefSlot, DefAlignment>;
+}
+
+const ON_LINE = { DL1: { dx: 0.8, y: 17.8 }, DL2: { dx: 0.8, y: 22.2 } };
+
+export const DEFENSIVE_FORMATIONS: DefensiveFormation[] = [
+  {
+    id: 'press',
+    name: 'Press',
+    description: 'Corners right on the receivers. Both linemen and one linebacker on the line. The other linebacker and the safety 7 yards back.',
+    alignment: {
+      ...ON_LINE,
+      LB1: { dx: 0.8, y: 15.4 },
+      LB2: { dx: 7, y: 23 },
+      S: { dx: 7, y: 17 },
+      CB1: { dx: 1, over: 'X' },
+      CB2: { dx: 1, over: 'Z' },
+    },
+  },
+  {
+    id: 'base',
+    name: 'Base',
+    description: 'Corners 3 yards off the receivers, linemen on the line, linebackers 7 yards back, safety 15 yards back.',
+    alignment: {
+      ...ON_LINE,
+      LB1: { dx: 7, y: 15 },
+      LB2: { dx: 7, y: 25 },
+      S: { dx: 15, y: 20 },
+      CB1: { dx: 3, over: 'X' },
+      CB2: { dx: 3, over: 'Z' },
+    },
+  },
+  {
+    id: 'prevent',
+    name: 'Prevent',
+    description: 'Corners 10 yards off, linemen on the line, one linebacker 7 yards back, the other linebacker and the safety 15 yards back.',
+    alignment: {
+      ...ON_LINE,
+      LB1: { dx: 7, y: 20 },
+      LB2: { dx: 15, y: 13 },
+      S: { dx: 15, y: 27 },
+      CB1: { dx: 10, over: 'X' },
+      CB2: { dx: 10, over: 'Z' },
+    },
+  },
+];
+
+export const findFormation = (id: string) => {
+  const f = DEFENSIVE_FORMATIONS.find((x) => x.id === id);
+  if (!f) throw new Error(`Unknown formation "${id}". Options: ${DEFENSIVE_FORMATIONS.map((x) => x.id).join(', ')}`);
+  return f;
+};
+
+/** Run a coverage out of a different formation, e.g. Cover 3 from Prevent. */
+export function inFormation(coverage: DefensivePlay, formation: DefensiveFormation): DefensivePlay {
+  return {
+    ...coverage,
+    id: `${formation.id}-${coverage.id}`,
+    name: `${formation.name} ${coverage.name}`,
+    alignment: formation.alignment,
+  };
+}

@@ -20,7 +20,8 @@ npm install
 npm run matchups            # every offense vs every defense, 500 plays each
 npm run play -- deep-shot cover-1 42   # one play with play-by-play, writes out/replay.html
 npm run stat-impact         # shows how changing stats changes results
-npm run insight-test        # compares running backs with different stats and Insight
+npm run insight-test        # compares running backs and QBs with different Insight
+npm run formations          # every play vs every defensive formation and coverage
 npm test                    # determinism, sanity and "stats matter" tests
 ```
 
@@ -62,7 +63,7 @@ Insight makes players feel human: they don't always make the optimal decision. E
 
 **Offensive Insight**
 - **Ball carriers** pick which gap to hit at the line, then keep re-reading the field and choosing a path. A bad read picks a worse gap or runs straight into the back of one of his own linemen (which kills his momentum), and in the open field usually sends him down one of the most crowded lanes, into defenders. Low-Insight runners also take longer to correct.
-- **QBs** make one big decision per play: read it properly, or stare down a receiver. A bad decision means he forces the ball to whichever receiver is most covered, which leads to incompletions and interceptions. Every individual read is also judged better or worse by Insight.
+- **QBs** make one big decision per play: read it properly, or stare down a receiver. A bad decision means he forces the ball to whichever receiver is most tightly covered, throws it late and behind him, and the defense (having watched him stare it down) breaks on the ball instantly. That leads to incompletions and interceptions. Every individual read is also judged better or worse by Insight.
 
 **Defensive Insight**
 - **Pursuing defenders** choose a chase angle. A bad read under- or over-runs the ball carrier.
@@ -80,8 +81,8 @@ Offensive Insight tests (`npm run insight-test`, 1,000 plays per row, full table
 
 | QB Insight (Quick Slants vs Cover 1) | Forced into coverage | Completion % | Interception % |
 | --- | --- | --- | --- |
-| 15 | 50% | 45% | 9% |
-| 95 | 6% | 56% | 4% |
+| 15 | 44% | 35% | 12% |
+| 95 | 6% | 61% | 4% |
 
 Defensive Insight: with every defender at 15, Quick Slants vs Cover 1 completes 56% of passes; at 95 it drops to 51%.
 
@@ -94,7 +95,14 @@ Plays are plain data in `src/sim/plays.ts`, so new ones can be added without tou
 - **Quick Slants:** both receivers run slants, the back leaks to the flat. Ball comes out fast.
 - **Deep Shot:** X runs a go, Z runs a post, the back checks down. Long drop, long throw.
 
-**Defense**
+**Defensive formations** (where the defense lines up; any coverage can be run from any formation)
+- **Press:** corners right on the receivers, both linemen and one linebacker on the line, the other linebacker and the safety 7 yards back.
+- **Base:** corners 3 yards off, linemen on the line, linebackers 7 yards back, safety 15 yards back.
+- **Prevent:** corners 10 yards off, linemen on the line, one linebacker 7 yards back, the other linebacker and the safety 15 yards back.
+
+`npm run formations` runs every play against every formation and coverage and reports average yards, fail % (incomplete, interception or under 2 yards) and boom % (over 10 yards). Results: [docs/formations.md](docs/formations.md).
+
+**Defensive coverages**
 - **Cover 1 Man:** corners on the receivers, a linebacker on the back, a linebacker in the middle, the safety deep.
 - **Cover 3 Zone:** three deep defenders split the field in thirds, linebackers cover the short areas.
 - **Linebacker Blitz:** 4 rushers vs 3 blockers, man coverage behind it with no deep help.
@@ -116,7 +124,7 @@ Every play uses a seeded random generator, so the same seed always gives the sam
 See [docs/sim-results.md](docs/sim-results.md). In short:
 
 - Inside Run gains about 2.5 yards a carry against both coverages and gets stuffed by the blitz.
-- Quick Slants are best against Cover 3 (71% completions).
+- Quick Slants are best against Cover 3 (about 72% completions).
 - Deep Shot hits big plays against Cover 1, is forced into checkdowns by Cover 3, and is boom or bust against the blitz (26% sacks, 23% explosive plays).
 - Changing player stats moves results the way you'd expect (faster receivers, better blockers, better tacklers and so on).
 
