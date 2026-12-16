@@ -256,11 +256,13 @@ describe('toss plays', () => {
     return d;
   };
 
-  it('the QB tosses when the run line stays more than a yard from him, and hands off otherwise', () => {
+  it('the QB tosses when the run line stays more than 3.5 yards from him, and hands off otherwise', () => {
     // Straight up the middle, right past the QB: handoff.
     const inside = runFrom([[0, 21], [3, 21]]);
     expect(isToss(inside)).toBe(false);
     expect(toPlay(inside).toss).toBeUndefined();
+    // Off tackle (Power), about 2.6 yards from the QB at its closest: still a handoff.
+    expect(isToss(runFrom([[-3, 22], [0, 24.5], [4, 25]]))).toBe(false);
     // Wide to the right, never near the QB: toss.
     const wide = runFrom([[-5, 26], [-1, 29], [3, 29]]);
     expect(isToss(wide)).toBe(true);

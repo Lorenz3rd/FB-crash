@@ -192,7 +192,7 @@ export function initDesigner(hooks: DesignerHooks) {
       const c = carrierOf(diagram)!;
       const take = play.toss ? "catches the QB's toss and" : 'takes the handoff and';
       lines.push(`<b>Run play.</b> ${c === 'RB' ? 'The back' : c} ${take} hits the line at ${play.runLaneY} (middle of the field is 20).`);
-      if (play.toss) lines.push(`Toss: the run line passes more than ${TOSS_DISTANCE} yard from the QB, so he pitches it.`);
+      if (play.toss) lines.push(`Toss: the run line stays more than ${TOSS_DISTANCE} yards from the QB, so he pitches it.`);
       if (play.pullers) lines.push(`Pulling: ${play.pullers.join(', ')}.`);
       const decoys = Object.keys(play.routes ?? {});
       if (decoys.length) lines.push(`Decoy routes: ${decoys.join(', ')}.`);

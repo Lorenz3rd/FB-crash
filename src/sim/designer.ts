@@ -63,7 +63,7 @@ export function carrierOf(d: PlayDiagram): OffSlot | null {
 }
 
 /** How far (yards) the ball carrier's run line can pass from the QB and still be a handoff. Farther = a toss. */
-export const TOSS_DISTANCE = 1;
+export const TOSS_DISTANCE = 3.5;
 
 /**
  * Run plays: does the QB toss it? Yes when the carrier's run line never comes within
