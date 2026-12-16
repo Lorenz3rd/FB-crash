@@ -22,6 +22,19 @@
   <button id="batch">Run 100 plays</button>
 </section>
 
+<section class="panel" id="replay-panel">
+  <div class="replay-bar">
+    <button id="play">▶ Play</button>
+    <button id="restart">⟲ Restart</button>
+    <button id="view3d" class="primary" title="Watch this play in 3D">🎥 Watch in 3D</button>
+    <label>Speed <select id="speed"><option>0.25</option><option>0.5</option><option selected>1</option><option>2</option></select></label>
+    <span id="clock"></span>
+    <span id="result"></span>
+  </div>
+  <div class="field-wrap"><canvas id="field"></canvas></div>
+  <pre id="log"></pre>
+</section>
+
 <section class="panel" id="designer">
   <h2>Play designer <button id="dz-toggle" class="small">Hide</button></h2>
   <div class="dz-body">
@@ -76,19 +89,6 @@
       <button id="dz-close">Close</button>
     </div>
   </dialog>
-</section>
-
-<section class="panel" id="replay-panel">
-  <div class="replay-bar">
-    <button id="play">▶ Play</button>
-    <button id="restart">⟲ Restart</button>
-    <button id="view3d" class="primary" title="Watch this play in 3D">🎥 Watch in 3D</button>
-    <label>Speed <select id="speed"><option>0.25</option><option>0.5</option><option selected>1</option><option>2</option></select></label>
-    <span id="clock"></span>
-    <span id="result"></span>
-  </div>
-  <div class="field-wrap"><canvas id="field"></canvas></div>
-  <pre id="log"></pre>
 </section>
 
 <section class="panel" id="batch-panel" hidden>
