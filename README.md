@@ -13,11 +13,11 @@ This repo currently holds **step 1: the play simulation**. Each snap is simulate
 
 ## Test page
 
-Try plays in the browser at **https://lorenz3rd.github.io/FB-crash/**. Pick an offense, a defensive formation and coverage, edit any player's nine stats, then run one play (with a replay) or 100 plays (with a summary). **Watch in 3D** opens the current play in a Three.js 3D view with broadcast, behind-offense, follow-ball and overhead cameras. Every push to main rebuilds the page through GitHub Actions (`.github/workflows/pages.yml`).
+Try plays in the browser at **https://lorenz3rd.github.io/FB-crash/**. Pick an offense, a defensive formation and coverage, edit any player's nine stats, then run one play (with a replay) or 100 plays (with a summary). **Watch in 3D** opens the current play in a Three.js 3D view with broadcast, behind-offense, follow-ball, close-up and overhead cameras. Players throw, catch, juke, truck, block and shed blocks, a tackled player goes down in a simple ragdoll fall, and the replay runs about 2.5 seconds past the whistle. Every push to main rebuilds the page through GitHub Actions (`.github/workflows/pages.yml`).
 
 To build it locally: `npm run build:web`, then serve the folder (for example `npx serve site`) and open it. The page uses ES modules, so opening `site/index.html` straight from disk won't load it.
 
-The 3D view (`web/replay3d.ts`) only reads a finished play's recorded `frames` and `events`. It never calls the simulation, so `src/sim` can be tuned on its own: rerun the play and the 3D view shows the new result. Characters are placeholder humanoids for now.
+The 3D view (`web/replay3d.ts`, with animation timing in `web/anim.ts`) only reads a finished play's recorded `frames` and `events`. It never calls the simulation, so `src/sim` can be tuned on its own: rerun the play and the 3D view shows the new result. Characters are placeholder humanoids for now. Jukes, trucks and who made the tackle are read from the event log wording (patterns at the top of `web/anim.ts`); if that wording changes, update the patterns there.
 
 ## Quick start
 

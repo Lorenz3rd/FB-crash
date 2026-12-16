@@ -1,0 +1,336 @@
+/**
+ * Choreography for the 3D replay: works out *which* animation each player plays
+ * and *when*, from a finished play's recorded frames and event log.
+ *
+ * Like the rest of the 3D view, this only reads a PlayResult. Most triggers come
+ * from the frames themselves (ball leaves a hand = throw, ball reaches a player =
+ * catch, a block ends = shed, last frame with a carrier = tackle). Jukes,
+ * trucks and who made the tackle come from the event log text, matched by the
+ * regexes in EVENT_PATTERNS below. If the sim's wording changes, update those
+ * patterns; a missed match just means that animation is skipped.
+ *
+ * No three.js in here, so it is plain data and easy to test.
+ */
+import type { Frame, FramePlayer, PlayResult } from '../src/sim';
+
+/** Seconds the replay keeps running after the whistle. */
+export const POST_PLAY = 2.6;
+
+export type ActionKind =
+  | 'throw' // QB winds up and releases
+  | 'handoff' // QB hands the ball forward
+  | 'catch' // arms up to take the ball
+  | 'reach' // arms up for a ball that isn't caught
+  | 'swat' // defender knocks the pass down
+  | 'juke' // ball carrier side-steps
+  | 'whiff' // defender who got juked lunges at air
+  | 'truck' // ball carrier lowers the shoulder and runs through a tackle
+  | 'trucked' // defender knocked backwards
+  | 'swim' // pass rusher swims past a blocker
+  | 'bull' // pass rusher drives straight through a blocker
+  | 'beaten' // blocker who lost the rep
+  | 'celebrate'; // touchdown
+
+export interface Action {
+  id: string;
+  kind: ActionKind;
+  /** Start and end of the animation, in play seconds. */
+  t0: number;
+  t1: number;
+  /** -1 or +1: which side a juke or swim goes. */
+  dir: number;
+  /** Facing to hold during the action (three.js yaw), e.g. a QB squaring up to the target. */
+  aim?: number;
+}
+
+/** One sample of a falling body: where the feet are, and how far over it has tipped. */
+export interface RagdollSample {
+  x: number;
+  y: number;
+  /** 0 = upright, PI/2 = flat on the ground. */
+  tilt: number;
+  armL: number;
+  armR: number;
+  legL: number;
+  legR: number;
+  spread: number;
+}
+
+export interface Ragdoll {
+  id: string;
+  role: 'down' | 'dive';
+  t0: number;
+  /** Facing (three.js yaw) for the whole fall. */
+  heading: number;
+  /** true = falls face first, false = falls on their back. */
+  forward: boolean;
+  samples: RagdollSample[];
+}
+
+export interface Choreography {
+  /** Play length plus the after-whistle time. */
+  total: number;
+  actions: Action[];
+  ragdolls: Map<string, Ragdoll>;
+  /** Velocity at the whistle, for everyone else coasting to a stop. */
+  endVel: Map<string, { vx: number; vy: number }>;
+  /** Who holds the ball in each frame (index matches frames). */
+  carriers: (string | undefined)[];
+}
+
+export const RAGDOLL_DT = 1 / 60;
+
+const EVENT_PATTERNS = {
+  juke: /^(\w+) jukes (\w+)/,
+  truck: /^(\w+) runs through (\w+)'s tackle/,
+  tackle: /^(\w+) tackled by (\w+)/,
+  sack: /^SACK by (\w+)/,
+  bull: /^(\w+) bull-rushes through (\w+)/,
+  slip: /^(\w+) slips past (\w+) on the (left|right)/,
+  swat: /^(?:Pass broken up by (\w+)|(\w+) bats the pass down)/,
+  touchdown: /^TOUCHDOWN/,
+  outOfBounds: /pushed out of bounds/,
+  fumble: /FUMBLES/,
+};
+
+/** The sim puts a held ball exactly at its carrier, 1 yard up. */
+export function carrierOf(fr: Frame): FramePlayer | undefined {
+  if (Math.abs(fr.ball.z - 1) > 0.01) return undefined;
+  return fr.players.find((p) => Math.abs(p.x - fr.ball.x) < 0.02 && Math.abs(p.y - fr.ball.y) < 0.02);
+}
+
+const hash = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 7);
+
+export function choreograph(result: PlayResult): Choreography {
+  const frames = result.frames ?? [];
+  const last = frames.length - 1;
+  const dt = frames.length > 1 ? frames[1].t - frames[0].t : 0.05;
+  const duration = frames[last].t;
+  const bySlot = new Map(frames[0].players.map((p) => [p.slot, p.id]));
+  const idOf = (slot: string | undefined) => (slot ? bySlot.get(slot) : undefined);
+  const maps = frames.map((f) => new Map(f.players.map((p) => [p.id, p])));
+  const actions: Action[] = [];
+  const add = (id: string | undefined, kind: ActionKind, t0: number, t1: number, dir = 1, aim?: number) => {
+    if (id) actions.push({ id, kind, t0, t1, dir, aim });
+  };
+
+  const velAt = (id: string, i: number) => {
+    const a = maps[Math.max(0, i - 3)].get(id)!;
+    const b = maps[i].get(id)!;
+    const span = Math.max(dt, (i - Math.max(0, i - 3)) * dt);
+    return { vx: (b.x - a.x) / span, vy: (b.y - a.y) / span };
+  };
+
+  // ---- ball: throws, handoffs, catches, incompletions (from the frames)
+  const carriers = frames.map((f) => carrierOf(f)?.id);
+  let inAir = false;
+  for (let i = 1; i <= last; i++) {
+    const prev = carriers[i - 1];
+    const cur = carriers[i];
+    const t = frames[i].t;
+    if (prev && !cur) {
+      // Aim at where the ball ends up: the first frame it stops travelling.
+      let j = i;
+      while (j < last && carriers[j + 1] === undefined && (frames[j + 1].ball.x !== frames[j].ball.x || frames[j + 1].ball.y !== frames[j].ball.y)) j++;
+      const from = maps[i - 1].get(prev)!;
+      const to = frames[j].ball;
+      add(prev, 'throw', t - 0.4, t + 0.25, 1, Math.atan2(-(to.y - from.y), to.x - from.x));
+      inAir = true;
+    } else if (prev && cur && prev !== cur) {
+      add(prev, 'handoff', t - 0.3, t + 0.2);
+      add(cur, 'catch', t - 0.25, t + 0.1);
+    } else if (!prev && cur && inAir) {
+      add(cur, 'catch', t - 0.45, t + 0.15);
+      inAir = false;
+    } else if (inAir && !cur) {
+      const a = frames[i - 1].ball;
+      const b = frames[i].ball;
+      if (a.x === b.x && a.y === b.y && a.z === b.z) {
+        // Ball came to rest without a catch: the target still goes up for it.
+        add(idOf(result.target), 'reach', t - 0.45, t + 0.15);
+        inAir = false;
+      }
+    }
+  }
+
+  // ---- blocks ending: the defender won the rep (from the frames)
+  for (let i = 1; i <= last; i++) {
+    for (const d of frames[i].players) {
+      if (d.side !== 'def' || d.engaged) continue;
+      const before = maps[i - 1].get(d.id);
+      if (!before?.engaged) continue;
+      const t = frames[i].t;
+      const ev = result.events.find((e) => Math.abs(e.t - t) < 0.08 && e.text.startsWith(d.slot + ' '));
+      const bull = ev && EVENT_PATTERNS.bull.exec(ev.text);
+      const slip = ev && EVENT_PATTERNS.slip.exec(ev.text);
+      // The blocker: an offensive player whose block ended on the same tick, nearest the defender.
+      let blocker: FramePlayer | undefined;
+      let best = Infinity;
+      for (const o of frames[i].players) {
+        if (o.side !== 'off' || o.engaged || !maps[i - 1].get(o.id)?.engaged) continue;
+        const dd = Math.hypot(o.x - before.x, o.y - before.y);
+        if (dd < best && dd < 3) {
+          best = dd;
+          blocker = o;
+        }
+      }
+      // A press jam on a receiver ending isn't a block shed.
+      if (blocker && (blocker.slot === 'X' || blocker.slot === 'Z')) continue;
+      if (bull) {
+        add(d.id, 'bull', t - 0.25, t + 0.3);
+        add(blocker?.id ?? idOf(bull[2]), 'trucked', t, t + 0.8);
+      } else {
+        const dir = slip ? (slip[3] === 'left' ? -1 : 1) : Math.sign(d.y - before.y) || 1;
+        add(d.id, 'swim', t - 0.2, t + 0.35, dir);
+        add(blocker?.id ?? idOf(slip?.[2]), 'beaten', t, t + 0.6, -dir);
+      }
+    }
+  }
+
+  // ---- broken tackles and pass breakups (from the event log)
+  for (const e of result.events) {
+    let m: RegExpExecArray | null;
+    if ((m = EVENT_PATTERNS.juke.exec(e.text))) {
+      const dir = hash(`${e.t}${m[1]}`) & 1 ? 1 : -1;
+      add(idOf(m[1]), 'juke', e.t - 0.15, e.t + 0.4, dir);
+      add(idOf(m[2]), 'whiff', e.t - 0.05, e.t + 0.75, dir);
+    } else if ((m = EVENT_PATTERNS.truck.exec(e.text))) {
+      add(idOf(m[1]), 'truck', e.t - 0.2, e.t + 0.35);
+      add(idOf(m[2]), 'trucked', e.t, e.t + 0.85);
+    } else if ((m = EVENT_PATTERNS.swat.exec(e.text))) {
+      add(idOf(m[1] ?? m[2]), 'swat', e.t - 0.3, e.t + 0.25);
+    }
+  }
+
+  // ---- the end of the play
+  const endVel = new Map<string, { vx: number; vy: number }>();
+  for (const p of frames[last].players) endVel.set(p.id, velAt(p.id, last));
+  const ragdolls = new Map<string, Ragdoll>();
+  const texts = result.events.map((e) => e.text);
+  const lastCarrier = carriers[last];
+  const touchdown = result.touchdown || texts.some((t) => EVENT_PATTERNS.touchdown.test(t));
+  const outOfBounds = texts.some((t) => EVENT_PATTERNS.outOfBounds.test(t));
+  const tackleText = [...texts].reverse().find((t) => EVENT_PATTERNS.tackle.test(t) || EVENT_PATTERNS.sack.test(t));
+  const fumble = texts.some((t) => EVENT_PATTERNS.fumble.test(t));
+
+  if (lastCarrier && touchdown) {
+    add(lastCarrier, 'celebrate', duration + 0.15, duration + POST_PLAY);
+  } else if (lastCarrier && !outOfBounds && (tackleText || fumble)) {
+    const c = maps[last].get(lastCarrier)!;
+    const tm = tackleText ? EVENT_PATTERNS.tackle.exec(tackleText) ?? EVENT_PATTERNS.sack.exec(tackleText) : null;
+    const named = tm ? idOf(tm.length > 2 ? tm[2] : tm[1]) : undefined;
+    // Fall back to the nearest defender if the text didn't name one.
+    const tackler =
+      (named && maps[last].get(named)) ||
+      frames[last].players.filter((p) => p.side !== c.side).sort((a, b) => Math.hypot(a.x - c.x, a.y - c.y) - Math.hypot(b.x - c.x, b.y - c.y))[0];
+    const cv = endVel.get(c.id)!;
+    const tv = endVel.get(tackler.id)!;
+    // The hit pushes the carrier away from the tackler, on top of their own momentum.
+    let nx = c.x - tackler.x;
+    let ny = c.y - tackler.y;
+    const nl = Math.hypot(nx, ny) || 1;
+    nx /= nl;
+    ny /= nl;
+    const push = 2 + Math.min(4, Math.hypot(tv.vx, tv.vy) * 0.35);
+    const v0 = { vx: cv.vx * 0.6 + nx * push, vy: cv.vy * 0.6 + ny * push };
+    ragdolls.set(c.id, fall(c, cv, v0, 'down', duration, hash(c.id + result.seed)));
+    // Tackler dives through the carrier's spot.
+    const tx = c.x - tackler.x;
+    const ty = c.y - tackler.y;
+    const tl = Math.hypot(tx, ty) || 1;
+    const dv = { vx: (tx / tl) * 3 + v0.vx * 0.6, vy: (ty / tl) * 3 + v0.vy * 0.6 };
+    ragdolls.set(tackler.id, fall(tackler, dv, dv, 'dive', duration, hash(tackler.id + result.seed)));
+  }
+
+  return { total: duration + POST_PLAY, actions, ragdolls, endVel, carriers };
+}
+
+/**
+ * A cheap "ragdoll": the body is an inverted pendulum pivoting on its feet that
+ * tips over under gravity, slides on the turf, bounces once, and its limbs flail
+ * on damped springs. Pre-computed so scrubbing back and forth is exact.
+ */
+function fall(p: FramePlayer, facingVel: { vx: number; vy: number }, v0: { vx: number; vy: number }, role: 'down' | 'dive', t0: number, seed: number): Ragdoll {
+  const speed0 = Math.hypot(v0.vx, v0.vy);
+  const fx = speed0 > 0.01 ? v0.vx / speed0 : p.side === 'off' ? 1 : -1;
+  const fy = speed0 > 0.01 ? v0.vy / speed0 : 0;
+  const fs = Math.hypot(facingVel.vx, facingVel.vy);
+  const facing = fs > 0.8 ? { x: facingVel.vx / fs, y: facingVel.vy / fs } : { x: p.side === 'off' ? 1 : -1, y: 0 };
+  // Fall face first if the push is roughly the way they were facing, else onto their back.
+  const forward = role === 'dive' || facing.x * fx + facing.y * fy >= -0.2;
+  const hx = forward ? fx : -fx;
+  const hy = forward ? fy : -fy;
+  const heading = Math.atan2(-hy, hx);
+
+  const rnd = (k: number) => {
+    const s = Math.sin(seed * 12.9898 + k * 78.233) * 43758.5453;
+    return s - Math.floor(s);
+  };
+  const flail = [0, 1, 2, 3].map((k) => ({ amp: 0.6 + rnd(k) * 0.8, freq: 9 + rnd(k + 4) * 8, ph: rnd(k + 8) * 6.28 }));
+
+  const G = 9; // how hard gravity tips the body over (per second squared, for a ~2 yd body)
+  let x = p.x;
+  let y = p.y;
+  let vx = v0.vx;
+  let vy = v0.vy;
+  let tilt = 0.05;
+  let w = role === 'dive' ? 3.2 : 1.8 + Math.min(2, speed0 * 0.25);
+  let bounced = false;
+  const samples: RagdollSample[] = [];
+  const steps = Math.ceil(POST_PLAY / RAGDOLL_DT) + 2;
+  for (let i = 0; i < steps; i++) {
+    const t = i * RAGDOLL_DT;
+    const ground = tilt > 1.1;
+    // Fall: gravity tips the pendulum further the more it leans.
+    if (tilt < Math.PI / 2 - 0.08 || w < 0) {
+      w += G * Math.sin(Math.max(0.05, tilt)) * RAGDOLL_DT;
+      tilt += w * RAGDOLL_DT;
+    }
+    if (tilt >= Math.PI / 2 - 0.08) {
+      if (!bounced && w > 1.5) {
+        w = -w * 0.22; // one small bounce off the turf
+        bounced = true;
+        tilt = Math.PI / 2 - 0.09;
+      } else if (w >= 0) {
+        tilt = Math.PI / 2 - 0.08;
+        w = 0;
+      }
+    }
+    // Slide: turf friction is much stronger once they're down.
+    const sp = Math.hypot(vx, vy);
+    if (sp > 0) {
+      const k = Math.max(0, sp - (ground ? 13 : 5) * RAGDOLL_DT) / sp;
+      vx *= k;
+      vy *= k;
+    }
+    x += vx * RAGDOLL_DT;
+    y += vy * RAGDOLL_DT;
+
+    // Limbs: thrown toward a braced pose, with wobble that dies away.
+    const fallen = Math.min(1, tilt / (Math.PI / 2));
+    const fl = (k: number) => flail[k].amp * Math.sin(t * flail[k].freq + flail[k].ph) * Math.exp(-t * 2.6);
+    const armTarget = role === 'dive' ? 1.7 : forward ? 2.5 * fallen : 1.6 * fallen;
+    samples.push({
+      x,
+      y,
+      tilt,
+      armL: armTarget + fl(0),
+      armR: armTarget * (role === 'dive' ? 1 : 0.8) + fl(1),
+      legL: -0.25 * fallen + fl(2) * 0.6,
+      legR: 0.15 * fallen + fl(3) * 0.6,
+      spread: (role === 'dive' ? 0.2 : 0.5) * fallen + Math.abs(fl(0)) * 0.3,
+    });
+  }
+  return { id: p.id, role, t0, heading, forward, samples };
+}
+
+/** Sample a ragdoll at a play time (clamped to its track). */
+export function ragdollAt(r: Ragdoll, time: number): RagdollSample {
+  const s = (time - r.t0) / RAGDOLL_DT;
+  const i = Math.max(0, Math.min(r.samples.length - 2, Math.floor(s)));
+  const f = Math.max(0, Math.min(1, s - i));
+  const a = r.samples[i];
+  const b = r.samples[i + 1];
+  const l = (k: keyof RagdollSample) => a[k] + (b[k] - a[k]) * f;
+  return { x: l('x'), y: l('y'), tilt: l('tilt'), armL: l('armL'), armR: l('armR'), legL: l('legL'), legR: l('legR'), spread: l('spread') };
+}
