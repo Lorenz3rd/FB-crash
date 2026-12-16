@@ -37,6 +37,14 @@ export interface OffensivePlay {
   readStart?: number;
   /** Run plays: where across the field the back aims to hit the line. */
   runLaneY?: number;
+  /** Run plays: spots the back runs through before the handoff (e.g. a counter step), in order. */
+  rbPath?: Spot[];
+  /** Run plays: where the QB hands the ball to the back. Default: just behind the line in the run lane. */
+  handoff?: Spot;
+  /** Run plays: linemen who pull behind the line to the hole and kick out the first defender there. */
+  pullers?: OffSlot[];
+  /** Run plays: linemen who only block defenders on that side of them ('left' = toward X). */
+  angleBlocks?: Partial<Record<OffSlot, 'left' | 'right'>>;
 }
 
 export type DefAssignment =
@@ -109,6 +117,16 @@ export const OFFENSIVE_PLAYS: OffensivePlay[] = [
     type: 'run',
     formation: { ...LINE, ...WIDE, QB: { dx: -1.3, y: 20 }, RB: { dx: -5.5, y: 20 } },
     runLaneY: 29,
+  },
+  {
+    id: 'counter',
+    name: 'Counter',
+    description: 'QB drops back and hands off to the back, who cuts left outside the left guard. The right guard pulls behind the line and kicks out the first defender at the hole. The left guard and center block defenders to their left, and both receivers block forward.',
+    type: 'run',
+    formation: { ...LINE, ...WIDE, QB: { dx: -1.3, y: 20 }, RB: { dx: -5.5, y: 20 } },
+    runLaneY: 14,
+    pullers: ['RG'],
+    angleBlocks: { LG: 'left', C: 'left' },
   },
   {
     id: 'mesh',

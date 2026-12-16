@@ -100,6 +100,8 @@ interface SimPlayer {
   nextShedAt: number;
   /** Run plays: the defender this blocker is assigned at the snap. */
   blockTarget: SimPlayer | null;
+  /** Pulling lineman has reached the hole. */
+  pullArrived: boolean;
   stunnedUntil: number;
   shedImmuneUntil: number;
   /** A won block shed in progress: the defender is physically working around (or driving through) his blocker. */
@@ -263,6 +265,7 @@ export class PlaySim {
       engagedAt: 0,
       nextShedAt: 0,
       blockTarget: null,
+      pullArrived: false,
       stunnedUntil: 0,
       shedImmuneUntil: 0,
       shedMove: null,
@@ -395,8 +398,23 @@ export class PlaySim {
         b.blockTarget = best;
       }
     };
-    for (const slot of ['LG', 'RG'] as const) pick(this.p(slot), (d) => dist(d.pos, this.p(slot).pos));
-    pick(this.p('C'), (d) => (d.pos.x - this.los < 8 ? dist(d.pos, lane) : Infinity));
+    const pullers = this.offPlay.pullers ?? [];
+    const angles = this.offPlay.angleBlocks ?? {};
+    // Angle blocks: only defenders on the called side of the lineman (or straight over him).
+    const onSide = (b: SimPlayer, d: SimPlayer) => {
+      const side = angles[b.slot as OffSlot];
+      if (!side) return true;
+      return side === 'left' ? d.pos.y <= b.pos.y + 0.5 : d.pos.y >= b.pos.y - 0.5;
+    };
+    for (const slot of ['LG', 'RG'] as const) {
+      if (pullers.includes(slot)) continue;
+      const b = this.p(slot);
+      pick(b, (d) => (onSide(b, d) ? dist(d.pos, b.pos) : Infinity));
+    }
+    if (!pullers.includes('C')) {
+      const c = this.p('C');
+      pick(c, (d) => (d.pos.x - this.los < 8 && onSide(c, d) ? dist(d.pos, angles.C ? c.pos : lane) : Infinity));
+    }
     for (const slot of ['X', 'Z'] as const) pick(this.p(slot), (d) => dist(d.pos, this.p(slot).pos));
   }
 
@@ -595,11 +613,17 @@ export class PlaySim {
     else this.thinkPass();
   }
 
+  /** Where the QB meets the back for the handoff. */
+  private meshPoint(): Vec {
+    const h = this.offPlay.handoff;
+    return h ? vec(this.los + h.dx, h.y) : vec(this.los - 2.1, this.offPlay.runLaneY ?? FIELD.center);
+  }
+
   private thinkRun() {
     if (this.handoffT >= 0) return;
     const qb = this.p('QB');
     const rb = this.p('RB');
-    if (dist(qb.pos, rb.pos) < 1.3 || this.t > 1.1) {
+    if (dist(qb.pos, rb.pos) < 1.3 || this.t > (this.offPlay.rbPath ? 1.8 : 1.1)) {
       this.ball.carrier = rb;
       this.handoffT = this.t;
       this.log('Handoff to RB');
@@ -878,12 +902,20 @@ export class PlaySim {
     if (this.isBlocker(p)) return this.blockerBehavior(p);
     if (p.slot === 'QB') {
       if (this.offPlay.type === 'run') {
-        if (this.handoffT < 0) return this.steer(p, vec(this.los - 2.1, this.offPlay.runLaneY ?? FIELD.center), 0.6);
+        if (this.handoffT < 0) return this.steer(p, this.meshPoint(), 0.6);
         return this.steer(p, vec(this.los - 6, FIELD.center - 3), 0.4); // carry out the fake
       }
       return vec(0, 0);
     }
     if (p.slot === 'RB' && this.offPlay.type === 'run') {
+      // With a set handoff spot the back runs through it, which also times him up with any pullers.
+      const path = this.offPlay.rbPath ?? [];
+      while (p.routeIdx < path.length) {
+        const spot = vec(this.los + path[p.routeIdx].dx, path[p.routeIdx].y);
+        if (dist(p.pos, spot) > 0.8) return this.steer(p, spot);
+        p.routeIdx++;
+      }
+      if (this.offPlay.handoff && this.handoffT < 0) return this.steer(p, this.meshPoint());
       return this.steer(p, vec(this.los - 1, this.offPlay.runLaneY ?? FIELD.center));
     }
     if (runner && runner !== p && this.passCompleted) {
@@ -947,6 +979,7 @@ export class PlaySim {
   private blockerBehavior(p: SimPlayer): Vec {
     if (this.t < p.stunnedUntil) return vec(0, 0);
     const run = this.offPlay.type === 'run';
+    if (run && this.offPlay.pullers?.includes(p.slot as OffSlot)) return this.pullerBehavior(p);
     const qb = this.p('QB');
     const free = this.defenders().filter((d) => !d.engagedWith);
     let target: SimPlayer | null = null;
@@ -988,10 +1021,41 @@ export class PlaySim {
     return this.steer(p, vec(this.los - 1.5, p.pos.y), 0.4);
   }
 
+  /**
+   * Pulling lineman: drops off the line, runs behind it to the hole, then kicks out
+   * the first free defender near the hole (or leads up through it if nobody shows).
+   */
+  private pullerBehavior(p: SimPlayer): Vec {
+    const laneY = this.offPlay.runLaneY ?? FIELD.center;
+    const hole = vec(this.los, laneY);
+    if (!p.pullArrived) {
+      if (Math.abs(p.pos.y - laneY) > 2.2) return this.steer(p, vec(this.los - 2, laneY));
+      p.pullArrived = true;
+    }
+    const assigned = p.blockTarget;
+    if (assigned && !assigned.engagedWith && this.t >= assigned.shedImmuneUntil && dist(assigned.pos, hole) < 7) {
+      return this.steer(p, add(assigned.pos, scale(norm(sub(hole, assigned.pos)), 0.8)));
+    }
+    let target: SimPlayer | null = null;
+    let best = Infinity;
+    for (const d of this.defenders()) {
+      if (d.engagedWith || this.t < d.shedImmuneUntil || d.pos.x < this.los - 3) continue;
+      const dd = dist(d.pos, hole);
+      if (dd < 7 && dd < best) {
+        best = dd;
+        target = d;
+      }
+    }
+    p.blockTarget = target;
+    if (target) return this.steer(p, add(target.pos, scale(norm(sub(hole, target.pos)), 0.8)));
+    const r = this.liveRunner();
+    return this.steer(p, r ? add(r.pos, vec(3, 0)) : add(hole, vec(2, 0)), 0.8);
+  }
+
   private carrierBehavior(p: SimPlayer): Vec {
     if (p.slot === 'QB' && this.offPlay.type === 'pass') return this.pocketBehavior(p);
     if (p.slot === 'QB' && this.offPlay.type === 'run' && this.handoffT < 0) {
-      return this.steer(p, vec(this.los - 2.1, this.offPlay.runLaneY ?? FIELD.center), 0.6); // to the mesh point
+      return this.steer(p, this.meshPoint(), 0.6); // to the mesh point
     }
 
     // At the line: hit the hole picked at the handoff.
@@ -1304,6 +1368,8 @@ export class PlaySim {
     const run = this.offPlay.type === 'run';
     for (const b of this.players) {
       if (!this.isBlocker(b) || b.engagedWith || this.t < b.stunnedUntil) continue;
+      // A pulling lineman slips past the line and only blocks once he gets to the hole.
+      if (run && !b.pullArrived && this.offPlay.pullers?.includes(b.slot as OffSlot)) continue;
       for (const d of this.defenders()) {
         if (d.engagedWith || d.shedMove || this.t < d.shedImmuneUntil) continue;
         if (!run && !this.isRusher(d)) continue;
