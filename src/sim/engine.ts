@@ -135,8 +135,9 @@ interface ThrowOption {
 }
 
 // ---- Stat → physical value conversions (all in yards and seconds) ----
-const topSpeed = (s: Attributes) => 5.5 + (s.speed / 100) * 4.5; // ~7.5 yd/s lineman, ~9.5 yd/s burner
-const accelRate = (s: Attributes) => 5 + (s.acceleration / 100) * 7;
+const topSpeed = (s: Attributes) => 7 + ((clamp(s.speed, 1, 99) - 1) / 98) * 5; // 1 speed = 7 yd/s, 99 speed = 12 yd/s
+// Faster players also get going and change direction harder, so speed doesn't make them clumsy.
+const accelRate = (s: Attributes) => (5 + (s.acceleration / 100) * 7) * (topSpeed(s) / 9.5);
 const ballSpeed = (s: Attributes) => 15 + (s.throwPower / 100) * 11;
 const maxThrow = (s: Attributes) => 35 + (s.throwPower / 100) * 30;
 const p01 = (n: number) => n / 100;
@@ -150,6 +151,7 @@ const TACKLE_RANGE = 1.7;
 
 /** Reading a blitz is a harder read than most: great QBs almost always see it, poor ones rarely do. */
 const HOT_ETA = 1.0;
+const FORCED_PULL = 0.6; // how far a forced throw drifts toward the covering defender
 const SHED_PASS = 0.04; // base chance per move for a rusher vs a lineman in pass pro
 const SHED_RUN = 0.08; // ... vs a run blocker
 const SHED_SPACE = 0.25; // ... vs a receiver blocking in space
@@ -259,7 +261,7 @@ export class PlaySim {
       const route = this.offPlay.type === 'pass' ? this.offPlay.routes?.[slot] : undefined;
       if (route) {
         const inward = sp.pos.y <= FIELD.center ? 1 : -1;
-        sp.route = route.map((r) => vec(los + r.dx, clamp(sp.pos.y + inward * r.in, 1, FIELD.width - 1)));
+        sp.route = route.map((r) => vec(los + r.dx, clamp(sp.pos.y + inward * r.in, 4, FIELD.width - 4)));
       }
     }
     for (const slot of DEF_SLOTS) {
@@ -625,9 +627,14 @@ export class PlaySim {
           Math.min(...this.defenders().filter((d) => !d.engagedWith && !this.isRusher(d)).map((d) => dist(d.pos, o.receiver.pos)));
         const worst = inRange.reduce((a, b) => (tightness(b) < tightness(a) ? b : a));
         this.log(`QB stares down ${this.label(worst.receiver)} and forces it into coverage`);
-        // Late and behind: he throws where the receiver is, not where he's going.
+        // Late and behind, into the defender's hands: the ball ends up between where the
+        // receiver is going and the man covering him.
         const r = worst.receiver;
-        const lateAim = add(r.pos, scale(r.vel, worst.flightTime * 0.35));
+        const cover = this.defenders()
+          .filter((d) => !d.engagedWith && !this.isRusher(d))
+          .reduce((a, d) => (dist(d.pos, r.pos) < dist(a.pos, r.pos) ? d : a));
+        const behind = sub(worst.aim, scale(norm(r.vel), 0.6));
+        const lateAim = lerp(behind, add(cover.pos, scale(cover.vel, worst.flightTime)), FORCED_PULL);
         this.throwBall(qb, { ...worst, aim: lateAim, airDist: dist(qb.pos, lateAim) }, pressured);
         // He stared it down the whole way, so the defense breaks on the ball instantly.
         for (const d of this.defenders()) d.reactAt = this.t;
@@ -701,23 +708,54 @@ export class PlaySim {
   /** Where a receiver will be in `t` seconds if he keeps running his route. */
   private predictOnRoute(r: SimPlayer, t: number): Vec {
     if (!this.isRouteRunner(r) || (this.ball.state === 'held' && this.ball.carrier === r)) return add(r.pos, scale(r.vel, t));
-    // Receivers still accelerating get there faster than their current speed suggests.
-    const now = Math.max(len(r.vel), r.maxSpeed * 0.5);
-    const speed = now + (r.maxSpeed - now) * Math.min(1, t / 0.8) * 0.5;
-    let pos = r.pos;
-    let left = speed * t;
-    for (let i = r.routeIdx; i < r.route.length && left > 0; i++) {
-      const leg = dist(pos, r.route[i]);
-      if (leg >= left) return add(pos, scale(norm(sub(r.route[i], pos)), left));
-      left -= leg;
-      pos = r.route[i];
-    }
-    if (left <= 0) return pos;
-    // Past the end of the route: settled on short routes, still running on long ones.
+    // Step the receiver along his route: he accelerates toward top speed and loses speed
+    // at each break, the way the movement code does.
+    const step = 0.05;
     const last = r.route[r.route.length - 1];
-    if (last.x - this.los < 6) return r.routeIdx >= r.route.length ? last : pos;
-    const dir = r.routeIdx >= r.route.length ? r.routeDir : norm(sub(last, r.route[Math.max(0, r.route.length - 2)]));
-    return add(pos, scale(dir, left));
+    const short = last.x - this.los < 6;
+    let pos = r.pos;
+    let speed = Math.min(len(r.vel), r.maxSpeed);
+    let idx = r.routeIdx;
+    let dir = r.routeDir;
+    for (let el = 0; el < t - 1e-9; el += step) {
+      speed = Math.min(r.maxSpeed, speed + r.accel * step);
+      if (idx < r.route.length) {
+        // Braking into the next break, as routeBehavior does.
+        const wp = r.route[idx];
+        const settle = idx === r.route.length - 1 && short;
+        const vCut = settle ? 0.5 : this.cutSpeed(r, idx, norm(sub(wp, pos)));
+        speed = Math.min(speed, Math.sqrt(vCut * vCut + 2 * r.accel * 0.8 * Math.max(0, dist(pos, wp) - 0.7)));
+      }
+      let move = speed * step;
+      while (move > 0) {
+        if (idx >= r.route.length) {
+          if (short) return last; // short routes settle at the end
+          pos = add(pos, scale(dir, move));
+          move = 0;
+          break;
+        }
+        const wp = r.route[idx];
+        const leg = dist(pos, wp);
+        if (leg > move) {
+          dir = norm(sub(wp, pos));
+          pos = add(pos, scale(dir, move));
+          move = 0;
+        } else {
+          pos = wp;
+          move -= leg;
+          const vCut = this.cutSpeed(r, idx, dir);
+          idx++;
+          if (idx < r.route.length) {
+            dir = norm(sub(r.route[idx], wp));
+            if (speed > vCut) {
+              move *= vCut / speed;
+              speed = vCut;
+            }
+          }
+        }
+      }
+    }
+    return pos;
   }
 
   private evaluateThrow(qb: SimPlayer, r: SimPlayer): ThrowOption {
@@ -797,7 +835,7 @@ export class PlaySim {
       // Receivers keep running their route until they pick up the flight of the ball,
       // then adjust to it (so wild throws are hard to bring in).
       const pickUp = this.ball.launchT + Math.min(0.45 - p01(p.s.awareness) * 0.25, (this.ball.arriveT - this.ball.launchT) * 0.35);
-      if (this.t >= pickUp) return this.timedArrival(p, this.ball.to, this.ball.arriveT - this.t, 0.85);
+      if (this.t >= pickUp) return this.timedArrival(p, this.ball.to, this.ball.arriveT - this.t);
     }
     if (this.isBlocker(p)) return this.blockerBehavior(p);
     if (p.slot === 'QB') {
@@ -818,21 +856,37 @@ export class PlaySim {
     return vec(0, 0);
   }
 
+  /** Speed a receiver can carry through the break at waypoint idx: sharper cuts need more braking. */
+  private cutSpeed(p: SimPlayer, idx: number, inDir: Vec): number {
+    if (idx >= p.route.length - 1) return p.maxSpeed;
+    const out = norm(sub(p.route[idx + 1], p.route[idx]));
+    const cos = inDir.x * out.x + inDir.y * out.y;
+    // Crisp route runners keep more speed through the cut.
+    return p.maxSpeed * clamp(0.3 + 0.7 * cos, 0.25, 1) * (0.55 + 0.45 * p01(p.s.routeRunning));
+  }
+
   private routeBehavior(p: SimPlayer): Vec {
     while (p.routeIdx < p.route.length && dist(p.pos, p.route[p.routeIdx]) < 0.7) {
       const prev = p.route[p.routeIdx];
+      const inDir = len(p.vel) > 0.5 ? norm(p.vel) : p.routeDir;
+      const keep = this.cutSpeed(p, p.routeIdx, inDir);
       p.routeIdx++;
       if (p.routeIdx < p.route.length) {
         p.routeDir = norm(sub(p.route[p.routeIdx], prev));
         p.cutAt = this.t;
-        // Crisp route runners keep more speed through the cut.
-        p.vel = scale(p.vel, 0.3 + 0.6 * p01(p.s.routeRunning));
+        // Plant and cut: he drops to his cut speed, then has to turn and re-accelerate.
+        p.vel = scale(p.vel, Math.min(1, keep / Math.max(len(p.vel), 1e-6)));
       }
     }
     if (p.routeIdx < p.route.length) {
       const wp = p.route[p.routeIdx];
       const d = sub(wp, p.pos);
-      return scale(norm(d), p.maxSpeed);
+      const dir = norm(d);
+      // Brake into the break so he can make the cut (and into the last spot on short routes).
+      const settleAtEnd = p.routeIdx === p.route.length - 1 && wp.x - this.los < 6;
+      const vCut = settleAtEnd ? 0.5 : this.cutSpeed(p, p.routeIdx, dir);
+      const sp = Math.min(p.maxSpeed, Math.sqrt(vCut * vCut + 2 * p.accel * 0.8 * Math.max(0, len(d) - 0.7)));
+      return scale(dir, sp);
     }
     // Short routes (checkdowns, flats) settle and wait; longer routes keep running.
     const last = p.route[p.route.length - 1];
