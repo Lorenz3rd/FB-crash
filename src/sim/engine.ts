@@ -175,8 +175,8 @@ const RUN_READ = {
   curve: 1.4,
   /** Extra randomness (s, standard deviation) for the lowest Insight. */
   spread: 0.45,
-  /** Chances, for the lowest Insight, of guessing run at the snap / flowing the wrong way first. */
-  guess: 0.25,
+  /** Chances, scaled by how low the Insight is, of guessing run at the snap (about 10% at 15 Insight) / flowing the wrong way first. */
+  guess: 0.11,
   wrongWay: 0.5,
   secondary: 0.25,
   deep: 0.5,
