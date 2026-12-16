@@ -1,4 +1,4 @@
-import { DefAssignment, DefensivePlay, OffensivePlay } from './plays';
+import { DefAssignment, DefensivePlay, OffensivePlay, readOrder } from './plays';
 import { Rng } from './rng';
 import { BODY, DEF_SLOTS, DefenseLineup, DefSlot, FIELD, OFF_SLOTS, OffenseLineup, OffSlot, PlayerDef, Attributes } from './types';
 import { deriveAttributes } from './attributes';
@@ -790,7 +790,7 @@ export class PlaySim {
 
   /** The QB's progression: the play's read order, then any other route runners it leaves out. */
   private readOrder(): SimPlayer[] {
-    const listed = (this.offPlay.progression ?? []).map((s) => this.p(s)).filter((p) => this.isRouteRunner(p));
+    const listed = readOrder(this.offPlay).map((s) => this.p(s)).filter((p) => this.isRouteRunner(p));
     const rest = this.offense_().filter((p) => this.isRouteRunner(p) && !listed.includes(p));
     return [...listed, ...rest];
   }

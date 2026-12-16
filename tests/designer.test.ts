@@ -61,7 +61,7 @@ describe('play designer: converting drawings to playbook plays', () => {
     expect(play.routes!.X).toEqual([{ dx: 3, in: 0 }, { dx: 9, in: 8 }]);
     expect(play.routes!.Z).toEqual([{ dx: 30, in: 0 }]);
     expect(play.routes!.RB).toBeUndefined();
-    expect(play.progression).toEqual(['Z', 'X']);
+    expect(play.reads).toEqual({ Z: 1, X: 2 });
     expect(play.dropDx).toBe(-7.5); // first read is deep
     expect(play.readStart).toBe(2); // go route: no break, so the latest read start
     expect(play.angleBlocks).toEqual({ RB: 'right' });
@@ -83,7 +83,7 @@ describe('play designer: converting drawings to playbook plays', () => {
     expect(play.pullers).toEqual(['RG']);
     expect(play.angleBlocks).toEqual({ C: 'left', LG: 'left' });
     expect(Object.keys(play.routes!)).toEqual(['Z']);
-    expect(play.progression).toBeUndefined();
+    expect(play.reads).toBeUndefined();
   });
 
   it('designed plays round-trip too', () => {
@@ -121,12 +121,15 @@ describe('play designer: converting drawings to playbook plays', () => {
     const play = toPlay(slantGo());
     const ts = toTypeScript(play);
     expect(ts).toContain("type: 'pass'");
-    expect(ts).toContain("progression: ['Z', 'X']");
+    expect(ts).toContain('reads: { Z: 1, X: 2 }');
     // The TypeScript is a valid object literal.
     const evaluated = new Function(`return ${ts.replace(/,\s*$/, '')}`)() as OffensivePlay;
     expect(plain(evaluated)).toEqual(plain(play));
     expect(plain(parsePlay(JSON.parse(JSON.stringify(play))))).toEqual(plain(play));
     expect(() => parsePlay({ name: 'x', type: 'kick' })).toThrow();
+    // Older exports with a progression array still load.
+    const { reads: _r, ...old } = play;
+    expect(parsePlay({ ...old, progression: ['Z', 'X'] }).reads).toEqual({ Z: 1, X: 2 });
   });
 });
 
@@ -162,7 +165,7 @@ describe('play designer: drawn plays in the simulation', () => {
   it('a back who stays in to block cuts sacks against the blitz', () => {
     const deep = findOffense('deep-shot');
     const { RB: _, ...rest } = deep.routes!;
-    const maxProtect: OffensivePlay = { ...deep, routes: rest, progression: ['Z', 'X'] };
+    const maxProtect: OffensivePlay = { ...deep, routes: rest, reads: { Z: 1, X: 2 } };
     const sacks = (play: OffensivePlay) => {
       let n = 0;
       for (let seed = 1; seed <= 250; seed++) if (simulatePlay(offense, defense, play, findDefense('blitz'), { seed }).kind === 'sack') n++;

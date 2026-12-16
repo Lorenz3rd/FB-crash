@@ -1,4 +1,4 @@
-import { OffensivePlay, RoutePoint, Spot } from './plays';
+import { OffensivePlay, readOrder, RoutePoint, Spot } from './plays';
 import { FIELD, OFF_SLOTS, OffSlot } from './types';
 
 /**
@@ -220,7 +220,8 @@ export function toPlay(d: PlayDiagram): OffensivePlay {
   if (Object.keys(routes).length) play.routes = routes;
 
   if (type === 'pass') {
-    play.progression = diagramReadOrder(d);
+    // Every route runner gets a read number: the marked ones first, in the order marked.
+    play.reads = Object.fromEntries(diagramReadOrder(d).map((s, i) => [s, i + 1]));
     play.dropDx = dropDx(d);
     play.readStart = readStart(d);
   } else {
@@ -301,7 +302,7 @@ export function toDiagram(play: OffensivePlay): PlayDiagram {
   }
   const out: PlayDiagram = { ...draft, lines };
   if (!run) {
-    out.reads = [...(play.progression ?? [])];
+    out.reads = readOrder(play);
     out.drop = play.dropDx ?? 'auto';
     out.readStart = play.readStart ?? null;
   }
@@ -325,7 +326,7 @@ export function toTypeScript(play: OffensivePlay): string {
     for (const s of OFF_SLOTS) if (play.routes[s]) L.push(`    ${s}: [${play.routes[s]!.map(rp).join(', ')}],`);
     L.push('  },');
   }
-  if (play.progression) L.push(`  progression: [${play.progression.map((s) => `'${s}'`).join(', ')}],`);
+  if (play.reads) L.push(`  reads: { ${Object.entries(play.reads).map(([k, v]) => `${k}: ${v}`).join(', ')} },`);
   if (play.dropDx !== undefined) L.push(`  dropDx: ${play.dropDx},`);
   if (play.readStart !== undefined) L.push(`  readStart: ${play.readStart},`);
   if (play.runLaneY !== undefined) L.push(`  runLaneY: ${play.runLaneY},`);
@@ -351,5 +352,10 @@ export function parsePlay(json: unknown): OffensivePlay {
   for (const [s, r] of Object.entries(p.routes ?? {})) {
     if (!OFF_SLOTS.includes(s as OffSlot) || !Array.isArray(r) || !r.every((x) => num(x.dx) && num(x.in))) throw new Error(`Bad route for ${s}.`);
   }
-  return { ...p, id: p.id || slugify(p.name), description: p.description ?? '' };
+  const out: OffensivePlay = { ...p, id: p.id || slugify(p.name), description: p.description ?? '' };
+  // Older exports listed the read order as an array.
+  const legacy = (p as { progression?: OffSlot[] }).progression;
+  if (Array.isArray(legacy) && !out.reads) out.reads = Object.fromEntries(legacy.map((s, i) => [s, i + 1]));
+  delete (out as { progression?: unknown }).progression;
+  return out;
 }
