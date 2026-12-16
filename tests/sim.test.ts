@@ -165,3 +165,31 @@ describe('hot reads', () => {
     expect(vs(95).sackRate).toBeLessThan(vs(15).sackRate - 0.05);
   });
 });
+
+/** A defender who wins his shed has to physically get around his blocker, not appear behind him. */
+describe('block sheds', () => {
+  it('shed winners move around the blocker at running speed instead of teleporting', () => {
+    let sheds = 0;
+    for (const o of ['inside-run', 'quick-slants', 'deep-shot']) {
+      for (const d of ['blitz', 'cover-1', 'cover-3']) {
+        for (let seed = 1; seed <= 15; seed++) {
+          const r = simulatePlay(offense, defense, findOffense(o), findDefense(d), { seed, record: true });
+          for (const e of r.events) {
+            const m = /^(\S+) (?:slips past|bull-rushes through) /.exec(e.text);
+            if (!m) continue;
+            sheds++;
+            const fs = r.frames!.filter((f) => f.t >= e.t - 0.1 && f.t <= e.t + 0.5);
+            for (let i = 1; i < fs.length; i++) {
+              const dt = fs[i].t - fs[i - 1].t;
+              if (dt < 0.01) continue;
+              const a = fs[i].players.find((p) => p.slot === m[1] && p.side === 'def')!;
+              const b = fs[i - 1].players.find((p) => p.slot === m[1] && p.side === 'def')!;
+              expect(Math.hypot(a.x - b.x, a.y - b.y) / dt).toBeLessThan(13);
+            }
+          }
+        }
+      }
+    }
+    expect(sheds).toBeGreaterThan(5);
+  });
+});

@@ -64,6 +64,21 @@ export interface PlayResult {
 
 type Side = 'off' | 'def';
 
+/**
+ * A defender who won his shed works his way past the blocker instead of appearing behind him.
+ * `side` is the lateral direction he goes around on; `past` is the way he is trying to get
+ * (toward the ball at the moment he won). A bull rush first drives the blocker back
+ * (`driveUntil`), then tosses him aside and comes off the other way.
+ */
+interface ShedMove {
+  blocker: SimPlayer;
+  kind: 'left' | 'right' | 'bull';
+  side: Vec;
+  past: Vec;
+  driveUntil: number;
+  until: number;
+}
+
 interface SimPlayer {
   id: string;
   slot: OffSlot | DefSlot;
@@ -87,6 +102,8 @@ interface SimPlayer {
   blockTarget: SimPlayer | null;
   stunnedUntil: number;
   shedImmuneUntil: number;
+  /** A won block shed in progress: the defender is physically working around (or driving through) his blocker. */
+  shedMove: ShedMove | null;
   slowUntil: number;
   /** When a defender notices a throw / catch and reacts to it. */
   reactAt: number;
@@ -248,6 +265,7 @@ export class PlaySim {
       blockTarget: null,
       stunnedUntil: 0,
       shedImmuneUntil: 0,
+      shedMove: null,
       slowUntil: 0,
       reactAt: Infinity,
       readAt: 0,
@@ -400,6 +418,7 @@ export class PlaySim {
     for (const p of this.players) if (!p.engagedWith) desired.set(p, this.behavior(p));
     for (const [p, d] of desired) this.move(p, d);
 
+    this.driveBlockers();
     this.resolveEngagements();
     this.separateBodies();
     this.startEngagements();
@@ -1085,6 +1104,10 @@ export class PlaySim {
 
   private defBehavior(d: SimPlayer): Vec {
     if (this.t < d.stunnedUntil) return vec(0, 0);
+    if (d.shedMove) {
+      const v = this.shedBehavior(d, d.shedMove);
+      if (v) return v;
+    }
     const runner = this.liveRunner();
     if (this.offPlay.type === 'run') {
       // Once a defender reads run, everyone attacks the back (blockers permitting).
@@ -1282,7 +1305,7 @@ export class PlaySim {
     for (const b of this.players) {
       if (!this.isBlocker(b) || b.engagedWith || this.t < b.stunnedUntil) continue;
       for (const d of this.defenders()) {
-        if (d.engagedWith || this.t < d.shedImmuneUntil) continue;
+        if (d.engagedWith || d.shedMove || this.t < d.shedImmuneUntil) continue;
         if (!run && !this.isRusher(d)) continue;
         // In pass pro a blocker stays on his man rather than grabbing whoever is closest.
         const mine = b.blockTarget;
@@ -1375,13 +1398,26 @@ export class PlaySim {
       d.nextShedAt = this.t + SHED_COOLDOWN - p01(d.s.agility) * 0.25;
       return false;
     }
-    // Won the rep: end up past the blocker, on the side he chose or straight through him.
-    const side = move.name === 'left' ? leftDir : move.name === 'right' ? scale(leftDir, -1) : vec(0, 0);
-    const through = move.name === 'bull' ? scale(toGoal, 1.1) : add(scale(side, 1.05), scale(facing, 0.3));
-    d.pos = add(b.pos, through);
-    d.vel = scale(toGoal, d.maxSpeed * 0.4);
-    this.release(d, b, move.name === 'bull' ? 0.5 : 0.35);
-    if (move.name === 'bull') b.pos = sub(b.pos, scale(toGoal, 0.4)); // knocked back
+    // Won the rep: he still has to get past the blocker's body. He works around him on the
+    // side he chose, or (bull rush) drives him backward and then throws him aside.
+    const lat = move.name === 'left' ? leftDir : move.name === 'right' ? scale(leftDir, -1) : vec(0, Math.sign(lateral) || 1);
+    // Go around perpendicular to where he's headed, on the chosen side.
+    let side = sub(lat, scale(toGoal, lat.x * toGoal.x + lat.y * toGoal.y));
+    if (len(side) < 0.2) side = vec(-toGoal.y, toGoal.x);
+    side = norm(side);
+    const bull = move.name === 'bull';
+    d.shedMove = {
+      blocker: b,
+      kind: move.name,
+      side,
+      past: toGoal,
+      driveUntil: bull ? this.t + 0.3 + (1 - p01(d.s.strength)) * 0.15 : this.t,
+      until: this.t + 1.5,
+    };
+    this.release(d, b, bull ? 0.6 : 0.4);
+    // The first step of the move: a rip/swim to the side, or a lunge into the blocker's chest.
+    d.vel = bull ? scale(toGoal, 2) : add(scale(side, 2 + p01(d.s.agility) * 1.5), scale(toGoal, 0.5));
+    if (!bull) b.vel = scale(side, -0.8); // the blocker is turned the wrong way
     if (this.qbInPocket() || (c && dist(c.pos, d.pos) < 5)) {
       const how = move.name === 'bull' ? `bull-rushes through ${this.label(b)}` : `slips past ${this.label(b)} on the ${move.name}`;
       this.log(`${this.label(d)} ${how}`);
@@ -1394,6 +1430,55 @@ export class PlaySim {
     b.engagedWith = null;
     b.stunnedUntil = this.t + stun;
     d.shedImmuneUntil = this.t + 0.5;
+  }
+
+  /**
+   * Desired velocity for a defender working past the blocker he just beat. Returns null
+   * once he's clear, so his normal behavior takes over.
+   */
+  private shedBehavior(d: SimPlayer, m: ShedMove): Vec | null {
+    const b = m.blocker;
+    const rel = sub(d.pos, b.pos);
+    const along = rel.x * m.past.x + rel.y * m.past.y;
+    const lat = rel.x * m.side.x + rel.y * m.side.y;
+    if (along > 0.5 || this.t > m.until) {
+      d.shedMove = null;
+      return null;
+    }
+    if (this.t < m.driveUntil) return scale(m.past, 3); // walking the blocker back
+    const speed = d.maxSpeed * (0.55 + 0.25 * p01(d.s.agility));
+    // First get his shoulder beside the blocker, then turn the corner past his hip.
+    const target =
+      lat < 0.85
+        ? add(b.pos, add(scale(m.side, 1.2), scale(m.past, Math.max(-0.2, along + 0.3))))
+        : add(b.pos, add(scale(m.side, 1.0), scale(m.past, 1.5)));
+    return this.steer(d, target, speed / d.maxSpeed, false);
+  }
+
+  /**
+   * Bull rush: while the defender drives, the beaten blocker is pushed back in front of him.
+   * When the drive ends he's tossed off to the far side and the defender comes off the other way.
+   */
+  private driveBlockers() {
+    for (const d of this.defenders()) {
+      const m = d.shedMove;
+      if (!m || m.kind !== 'bull') continue;
+      const b = m.blocker;
+      if (this.t >= m.driveUntil) continue;
+      const pushed = add(d.pos, scale(m.past, BODY.width));
+      // Driven back into someone else: the drive stalls there.
+      const stalled = this.players.some((o) => o !== b && o !== d && dist(o.pos, pushed) < BODY.width);
+      if (!stalled) {
+        b.pos = pushed;
+        b.vel = d.vel;
+        b.stunnedUntil = Math.max(b.stunnedUntil, this.t + 0.3);
+      }
+      if (stalled || this.t + this.dt >= m.driveUntil) {
+        // Drive over: the blocker is thrown off to one side and the defender comes off the other.
+        m.driveUntil = this.t;
+        b.vel = add(scale(m.side, -2.5), scale(m.past, 0.5));
+      }
+    }
   }
 
   // ------------------------------------------------------------- ball
