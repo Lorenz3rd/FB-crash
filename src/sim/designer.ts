@@ -45,7 +45,23 @@ export interface PlayDiagram {
   readStart: number | null;
   /** Run plays: a set handoff spot, kept from a playbook play (not drawn; the sim picks one otherwise). */
   handoff?: Spot;
+  /** Pre-snap motion: one player jogs through these spots before the snap. His other line starts where it ends. */
+  motion?: { slot: OffSlot; pts: Spot[] };
 }
+
+/** Where a player's route, run or block line starts: the end of his motion, or where he lines up. */
+export function lineStart(d: PlayDiagram, slot: OffSlot): Spot {
+  const m = d.motion;
+  return m && m.slot === slot && m.pts.length ? m.pts[m.pts.length - 1] : d.formation[slot];
+}
+
+/** Run plays: who carries the ball (the player with the run line). */
+export function carrierOf(d: PlayDiagram): OffSlot | null {
+  return OFF_SLOTS.find((s) => d.lines[s]?.kind === 'run') ?? null;
+}
+
+/** Players who can go in motion. */
+export const canMotion = (slot: OffSlot) => slot === 'RB' || slot === 'X' || slot === 'Z';
 
 export const LINEMEN: readonly OffSlot[] = ['LG', 'C', 'RG'];
 export const isLineman = (s: OffSlot) => LINEMEN.includes(s);
@@ -53,9 +69,9 @@ export const isLineman = (s: OffSlot) => LINEMEN.includes(s);
 /** Which kinds of line each player can have. */
 export function allowedLines(slot: OffSlot): LineKind[] {
   if (slot === 'QB') return [];
-  if (slot === 'RB') return ['route', 'run', 'block'];
   if (isLineman(slot)) return ['block'];
-  return ['route', 'block'];
+  // The back and the receivers can run a route, block, or take a handoff.
+  return ['route', 'run', 'block'];
 }
 
 export const DROP_DX = { quick: -5.5, medium: -6.5, deep: -7.5 } as const;
@@ -88,15 +104,15 @@ export function impliedBlockers(d: PlayDiagram): OffSlot[] {
     if (line) return line.kind === 'block';
     if (isLineman(s)) return true;
     // Without a line, backs and receivers block (the back on a pass play stays in to protect).
-    return !(run && s === 'RB');
+    return !(run && s === carrierOf(d));
   });
 }
 
-export const playType = (d: PlayDiagram): 'run' | 'pass' => (d.lines.RB?.kind === 'run' ? 'run' : 'pass');
+export const playType = (d: PlayDiagram): 'run' | 'pass' => (carrierOf(d) ? 'run' : 'pass');
 
 /** Route runners, in the order the QB will read them. */
 export function diagramReadOrder(d: PlayDiagram): OffSlot[] {
-  const runners = OFF_SLOTS.filter((s) => d.lines[s]?.kind === 'route' && !(playType(d) === 'run' && s === 'RB'));
+  const runners = OFF_SLOTS.filter((s) => d.lines[s]?.kind === 'route' && s !== carrierOf(d));
   const listed = d.reads.filter((s) => runners.includes(s));
   return [...listed, ...runners.filter((s) => !listed.includes(s))];
 }
@@ -122,9 +138,16 @@ export function validate(d: PlayDiagram): string[] {
       const min = pair === 'C,QB' ? 0.5 : 0.95;
       if (Math.hypot(a.dx - b.dx, a.y - b.y) < min) out.push(`${OFF_SLOTS[i]} and ${OFF_SLOTS[j]} are lined up on top of each other.`);
     }
+  if (OFF_SLOTS.filter((s) => d.lines[s]?.kind === 'run').length > 1) out.push('Only one player can carry the ball.');
+  if (d.motion) {
+    const m = d.motion;
+    if (!canMotion(m.slot)) out.push(`${m.slot} can't go in motion (only the back and receivers).`);
+    if (!m.pts.length) out.push(`${m.slot}'s motion has no points.`);
+    if (m.pts.some((p) => p.dx > -0.5)) out.push('Motion has to stay behind the line of scrimmage.');
+  }
   if (run) {
-    const pts = d.lines.RB!.pts;
-    if (laneCrossing(d.formation.RB, pts) === null) out.push("The back's run line has to reach the line of scrimmage.");
+    const c = carrierOf(d)!;
+    if (laneCrossing(lineStart(d, c), d.lines[c]!.pts) === null) out.push(`${c === 'RB' ? 'The back' : c}'s run line has to reach the line of scrimmage.`);
   } else if (!diagramReadOrder(d).length) {
     out.push('Draw at least one pass route, or a run line for the back.');
   }
@@ -176,7 +199,7 @@ export function readStart(d: PlayDiagram): number {
   if (d.readStart !== null) return d.readStart;
   const first = diagramReadOrder(d)[0];
   if (!first) return 1;
-  const l = lengthToFirstBreak(d.formation[first], d.lines[first]!.pts);
+  const l = lengthToFirstBreak(lineStart(d, first), d.lines[first]!.pts);
   return r1(Math.min(2, Math.max(0.5, 0.2 + l / 7.5)));
 }
 
@@ -213,8 +236,9 @@ export function toPlay(d: PlayDiagram): OffensivePlay {
   const routes: Partial<Record<OffSlot, RoutePoint[]>> = {};
   for (const s of OFF_SLOTS) {
     const line = d.lines[s];
-    if (line?.kind !== 'route' || (type === 'run' && s === 'RB')) continue;
-    const start = formation[s];
+    if (line?.kind !== 'route') continue;
+    // (A motion man's route is measured from where his motion ends.)
+    const start = lineStart(d, s);
     // "in" is toward the middle of the field, so the same route mirrors for either side.
     const inward = start.y <= FIELD.center ? 1 : -1;
     routes[s] = line.pts.map((p) => ({ dx: r1(p.dx), in: r1((p.y - start.y) * inward) }));
@@ -227,8 +251,10 @@ export function toPlay(d: PlayDiagram): OffensivePlay {
     play.dropDx = dropDx(d);
     play.readStart = readStart(d);
   } else {
-    const rb = d.lines.RB!;
-    const start = formation.RB;
+    const carrier = carrierOf(d)!;
+    const rb = d.lines[carrier]!;
+    const start = lineStart(d, carrier);
+    if (carrier !== 'RB') play.carrier = carrier;
     play.runLaneY = r1(laneCrossing(start, rb.pts) ?? FIELD.center);
     // Spots the back runs through in the backfield before heading for the hole.
     const behind: Spot[] = [];
@@ -240,6 +266,26 @@ export function toPlay(d: PlayDiagram): OffensivePlay {
     // sim's default handoff, timed so the back hits the hole at speed).
     if (behind.length) play.rbPath = behind;
     if (d.handoff) play.handoff = { ...d.handoff };
+    else if (carrier !== 'RB') {
+      // A receiver takes it as he comes past the QB: hand off where his path passes closest to him.
+      const qb = formation.QB;
+      let best: Spot | null = null;
+      let bd = Infinity;
+      let prev = start;
+      for (const p of rb.pts) {
+        for (let k = 0; k <= 10; k++) {
+          const q = { dx: prev.dx + ((p.dx - prev.dx) * k) / 10, y: prev.y + ((p.y - prev.y) * k) / 10 };
+          if (q.dx > -0.8) continue;
+          const dd = Math.hypot(q.dx - qb.dx, q.y - qb.y);
+          if (dd < bd) {
+            bd = dd;
+            best = q;
+          }
+        }
+        prev = p;
+      }
+      if (best) play.handoff = { dx: r1(best.dx), y: r1(best.y) };
+    }
   }
 
   const angleBlocks: Partial<Record<OffSlot, 'left' | 'right'>> = {};
@@ -250,9 +296,10 @@ export function toPlay(d: PlayDiagram): OffensivePlay {
     if (line?.kind !== 'block') continue;
     // On runs the block is run as drawn: to the end of the line, then drive that way.
     // (A short straight-ahead mark, the default, keeps the plain drive block on the nearest man.)
-    const call = blockCall(formation[s], line.pts);
+    const from = lineStart(d, s);
+    const call = blockCall(from, line.pts);
     const last = line.pts[line.pts.length - 1];
-    const plain = line.pts.length === 1 && call === 'straight' && last && Math.hypot(last.dx - formation[s].dx, last.y - formation[s].y) < 2.5;
+    const plain = line.pts.length === 1 && call === 'straight' && last && Math.hypot(last.dx - from.dx, last.y - from.y) < 2.5;
     if (type === 'run' && line.pts.length && !plain && !line.auto) blockPaths[s] = line.pts.map((p) => ({ dx: r1(p.dx), y: r1(p.y) }));
     if (call === 'pull') {
       if (isLineman(s) && type === 'run') pullers.push(s);
@@ -261,6 +308,7 @@ export function toPlay(d: PlayDiagram): OffensivePlay {
   if (pullers.length) play.pullers = pullers;
   if (Object.keys(angleBlocks).length) play.angleBlocks = angleBlocks;
   if (Object.keys(blockPaths).length) play.blockPaths = blockPaths;
+  if (d.motion?.pts.length) play.motion = { slot: d.motion.slot, path: d.motion.pts.map((p) => ({ dx: r1(p.dx), y: r1(p.y) })) };
   return play;
 }
 
@@ -268,13 +316,16 @@ export function toPlay(d: PlayDiagram): OffensivePlay {
 export function describe(d: PlayDiagram): string {
   const parts: string[] = [];
   if (playType(d) === 'run') {
-    const lane = laneCrossing(d.formation.RB, d.lines.RB!.pts) ?? 20;
-    parts.push(`Run: the back hits the line at ${lane < 18 ? 'the left side' : lane > 22 ? 'the right side' : 'the middle'}.`);
+    const c = carrierOf(d)!;
+    const lane = laneCrossing(lineStart(d, c), d.lines[c]!.pts) ?? 20;
+    const who = c === 'RB' ? 'the back' : c;
+    parts.push(`Run: ${who} hits the line at ${lane < 18 ? 'the left side' : lane > 22 ? 'the right side' : 'the middle'}.`);
   } else {
     parts.push(`Pass: QB reads ${diagramReadOrder(d).join(', then ')}.`);
   }
   const blockers = impliedBlockers(d).filter((s) => !isLineman(s));
   if (blockers.length) parts.push(`${blockers.join(' and ')} ${blockers.length > 1 ? 'block' : 'blocks'}.`);
+  if (d.motion) parts.push(`${d.motion.slot} goes in motion.`);
   return parts.join(' ');
 }
 
@@ -283,22 +334,28 @@ export function toDiagram(play: OffensivePlay): PlayDiagram {
   const formation = Object.fromEntries(OFF_SLOTS.map((s) => [s, { ...play.formation[s] }])) as Record<OffSlot, Spot>;
   const lines: Partial<Record<OffSlot, DiagramLine>> = {};
   const run = play.type === 'run';
+  const carrier = play.carrier ?? 'RB';
+  const motion = play.motion?.path.length ? { slot: play.motion.slot, pts: play.motion.path.map((p) => ({ ...p })) } : undefined;
+  const startOf = (s: OffSlot) => (motion && motion.slot === s ? motion.pts[motion.pts.length - 1] : formation[s]);
   for (const s of OFF_SLOTS) {
     const route = play.routes?.[s];
-    if (!route || (run && s === 'RB')) continue;
-    const start = formation[s];
+    if (!route || (run && s === carrier)) continue;
+    const start = startOf(s);
     const inward = start.y <= FIELD.center ? 1 : -1;
     lines[s] = { kind: 'route', pts: route.map((r) => ({ dx: r.dx, y: start.y + inward * r.in })) };
   }
   if (run) {
     const lane = play.runLaneY ?? FIELD.center;
     const pts: Spot[] = [...(play.rbPath ?? []), { dx: 0, y: lane }, { dx: 3, y: lane }].map((p) => ({ ...p }));
-    lines.RB = { kind: 'run', pts };
+    lines[carrier] = { kind: 'run', pts };
   }
   const draft: PlayDiagram = { id: play.id, handoff: play.handoff, name: play.name, description: play.description, formation, lines, reads: [], drop: 'auto', readStart: null };
+  if (motion) draft.motion = motion;
+  // A receiver's handoff spot is worked out from his path, so it isn't kept as a set spot.
+  if (run && carrier !== 'RB') delete draft.handoff;
   for (const s of impliedBlockers(draft)) {
     if (lines[s]) continue;
-    const st = formation[s];
+    const st = startOf(s);
     const angle = play.angleBlocks?.[s];
     const drawn = run ? play.blockPaths?.[s] : undefined;
     if (drawn?.length) {
@@ -344,6 +401,8 @@ export function toTypeScript(play: OffensivePlay): string {
   if (play.runLaneY !== undefined) L.push(`  runLaneY: ${play.runLaneY},`);
   if (play.rbPath) L.push(`  rbPath: [${play.rbPath.map(spot).join(', ')}],`);
   if (play.handoff) L.push(`  handoff: ${spot(play.handoff)},`);
+  if (play.carrier) L.push(`  carrier: '${play.carrier}',`);
+  if (play.motion) L.push(`  motion: { slot: '${play.motion.slot}', path: [${play.motion.path.map(spot).join(', ')}] },`);
   if (play.pullers) L.push(`  pullers: [${play.pullers.map((s) => `'${s}'`).join(', ')}],`);
   if (play.blockPaths) {
     L.push('  blockPaths: {');
@@ -371,6 +430,10 @@ export function parsePlay(json: unknown): OffensivePlay {
   }
   for (const [s, path] of Object.entries(p.blockPaths ?? {})) {
     if (!OFF_SLOTS.includes(s as OffSlot) || !Array.isArray(path) || !path.every((x) => num(x.dx) && num(x.y))) throw new Error(`Bad block path for ${s}.`);
+  }
+  if (p.carrier !== undefined && !OFF_SLOTS.includes(p.carrier)) throw new Error('Bad ball carrier.');
+  if (p.motion !== undefined && (!OFF_SLOTS.includes(p.motion.slot) || !Array.isArray(p.motion.path) || !p.motion.path.every((x) => num(x.dx) && num(x.y)))) {
+    throw new Error('Bad motion.');
   }
   const out: OffensivePlay = { ...p, id: p.id || slugify(p.name), description: p.description ?? '' };
   // Older exports listed the read order as an array.

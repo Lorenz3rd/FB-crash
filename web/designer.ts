@@ -29,9 +29,12 @@ import {
   toTypeScript,
   validate,
   blockCall,
+  canMotion,
+  carrierOf,
+  lineStart,
 } from '../src/sim';
 
-type Tool = 'move' | LineKind | 'read' | 'erase';
+type Tool = 'move' | LineKind | 'motion' | 'read' | 'erase';
 
 export interface DesignerHooks {
   /** Built-in playbook plays to start from. */
@@ -54,6 +57,7 @@ const COLORS = {
   route: '#ffffff',
   run: '#ffb020',
   block: '#ff7a7a',
+  motion: '#c9a0ff',
   implied: 'rgba(255,255,255,.45)',
   read: '#e8443a',
 };
@@ -181,7 +185,8 @@ export function initDesigner(hooks: DesignerHooks) {
     $<HTMLButtonElement>('dz-save').disabled = false;
     const play = toPlay(diagram);
     if (run) {
-      lines.push(`<b>Run play.</b> The back hits the line at ${play.runLaneY} (middle of the field is 20).`);
+      const c = carrierOf(diagram)!;
+      lines.push(`<b>Run play.</b> ${c === 'RB' ? 'The back' : `${c} takes the handoff and`} hits the line at ${play.runLaneY} (middle of the field is 20).`);
       if (play.pullers) lines.push(`Pulling: ${play.pullers.join(', ')}.`);
       const decoys = Object.keys(play.routes ?? {});
       if (decoys.length) lines.push(`Decoy routes: ${decoys.join(', ')}.`);
@@ -192,6 +197,7 @@ export function initDesigner(hooks: DesignerHooks) {
     const blockers = impliedBlockers(diagram);
     const angled = Object.entries(play.angleBlocks ?? {}).map(([k, v]) => `${k} ${v}`);
     lines.push(`Blocking: ${blockers.join(', ')}${angled.length && run ? ` (angled: ${angled.join(', ')})` : ''}.`);
+    if (diagram.motion) lines.push(`Motion: ${diagram.motion.slot} goes in motion; the ball is snapped as he gets to the end of it.`);
     statusEl.className = 'dz-status';
     statusEl.innerHTML = lines.map((l) => `<div>${l}</div>`).join('');
   }
@@ -217,7 +223,7 @@ export function initDesigner(hooks: DesignerHooks) {
     g.stroke();
   }
 
-  function drawLine(start: Spot, line: DiagramLine, color: string, dashed = false) {
+  function drawLine(start: Spot, line: { kind: LineKind | 'motion'; pts: Spot[] }, color: string, dashed = false) {
     const pts: [number, number][] = [start, ...line.pts].map((p) => [SX(p.y), SY(p.dx)]);
     g.strokeStyle = color;
     g.lineWidth = line.kind === 'run' ? Math.max(3, s * 0.28) : Math.max(2, s * 0.16);
@@ -231,6 +237,14 @@ export function initDesigner(hooks: DesignerHooks) {
     const a = pts[pts.length - 2];
     const b = pts[pts.length - 1];
     if (line.kind === 'block') blockBar(a, b, color, s * 0.55);
+    else if (line.kind === 'motion') {
+      // Where the motion ends: a faint ring, which his other line starts from.
+      g.strokeStyle = color;
+      g.lineWidth = 2;
+      g.beginPath();
+      g.arc(b[0], b[1], s * 0.6, 0, Math.PI * 2);
+      g.stroke();
+    }
     else arrowHead(a, b, color, s * 0.75);
   }
 
@@ -294,9 +308,10 @@ export function initDesigner(hooks: DesignerHooks) {
 
     // Lines.
     const blockers = new Set(impliedBlockers(diagram));
+    if (diagram.motion) drawLine(diagram.formation[diagram.motion.slot], { kind: 'motion', pts: diagram.motion.pts }, COLORS.motion, true);
     for (const slot of OFF_SLOTS) {
       const line = diagram.lines[slot];
-      const start = diagram.formation[slot];
+      const start = lineStart(diagram, slot);
       if (line) {
         const decoy = line.kind === 'route' && playType(diagram) === 'run';
         drawLine(start, line, COLORS[line.kind], decoy);
@@ -305,7 +320,7 @@ export function initDesigner(hooks: DesignerHooks) {
         drawLine(start, { kind: 'block', pts: [{ dx: start.dx + 1.2, y: start.y }] }, COLORS.implied);
       }
     }
-    if (stroke) drawLine(diagram.formation[stroke.slot], { kind: stroke.kind, pts: stroke.pts }, COLORS[stroke.kind]);
+    if (stroke) drawLine(stroke.raw[0], { kind: stroke.kind, pts: stroke.pts }, COLORS[stroke.kind], stroke.kind === 'motion');
 
     // Players.
     g.textAlign = 'center';
@@ -369,7 +384,7 @@ export function initDesigner(hooks: DesignerHooks) {
   }
 
   // ---------------------------------------------------------------- pointer input
-  let stroke: { slot: OffSlot; kind: LineKind; pts: Spot[]; raw: Spot[] } | null = null;
+  let stroke: { slot: OffSlot; kind: LineKind | 'motion'; pts: Spot[]; raw: Spot[] } | null = null;
   let dragging: { slot: OffSlot; from: Spot; orig: Spot; snapshot: string } | null = null;
 
   const playerAt = (p: Spot, reach = 1.3): OffSlot | null => {
@@ -394,15 +409,19 @@ export function initDesigner(hooks: DesignerHooks) {
   const TOOL_HINTS: Record<Tool, string> = {
     move: 'Drag players to set the formation. Their lines move with them.',
     route: 'Press on a back or receiver and drag out his route. Corners stay sharp.',
-    run: 'Press on the running back and drag his path through the line. This makes the play a run.',
+    run: 'Press on the running back or a receiver and drag his path through the line. He takes the handoff, and this makes the play a run.',
+    motion: 'Press on the back or a receiver and drag where he moves before the snap (behind the line). The ball is snapped as he gets to the end; his route, run or block starts from there.',
     block: 'Press on a blocker and drag to the defender he should block. On a run he goes to the end of the line, blocks the defender nearest it and drives him the way the arrow points. A lineman arrow that drops back and runs along the line is a pull.',
     read: 'Click receivers in the order the QB reads them: 1st, 2nd, 3rd. Click again to take a number off.',
-    erase: "Click a player to erase his line.",
+    erase: 'Click a player to erase his line (and his motion).',
   };
 
   canvas.addEventListener('pointerdown', (ev) => {
     const at = toField(ev);
-    const slot = playerAt(at);
+    // A motion man can also be picked up at the end of his motion.
+    const m = diagram.motion;
+    const mEnd = m ? m.pts[m.pts.length - 1] : null;
+    const slot = playerAt(at) ?? (m && mEnd && Math.hypot(mEnd.dx - at.dx, mEnd.y - at.y) < 1.3 ? m.slot : null);
     if (!slot) return;
     ev.preventDefault();
     if (tool === 'move') {
@@ -411,9 +430,11 @@ export function initDesigner(hooks: DesignerHooks) {
       return;
     }
     if (tool === 'erase') {
-      if (!diagram.lines[slot]) return hint(`${slot} has no line to erase.`);
+      const moving = diagram.motion?.slot === slot;
+      if (!diagram.lines[slot] && !moving) return hint(`${slot} has no line to erase.`);
       commit(() => {
         delete diagram.lines[slot];
+        if (moving) delete diagram.motion;
         diagram.reads = diagram.reads.filter((r) => r !== slot);
       });
       return hint(`Erased ${slot}'s line.`);
@@ -428,16 +449,23 @@ export function initDesigner(hooks: DesignerHooks) {
       });
       return hint(`Read order: ${diagramReadOrder(diagram).join(', ')}.`);
     }
+    if (tool === 'motion') {
+      if (!canMotion(slot)) return hint('Only the back or a receiver can go in motion.', true);
+      stroke = { slot, kind: 'motion', pts: [], raw: [{ ...diagram.formation[slot] }] };
+      canvas.setPointerCapture(ev.pointerId);
+      return;
+    }
     if (!allowedLines(slot).includes(tool)) {
       const why =
         slot === 'QB'
           ? "The QB doesn't get a line: set his drop with QB drop on the right."
           : tool === 'run'
-            ? 'Only the running back can carry the ball on a run.'
+            ? 'Only the back or a receiver can carry the ball on a run.'
             : `${isLineman(slot) ? 'Linemen' : slot} can only block.`;
       return hint(why, true);
     }
-    stroke = { slot, kind: tool, pts: [], raw: [{ ...diagram.formation[slot] }] };
+    // His line starts where his motion ends, if he's in motion.
+    stroke = { slot, kind: tool, pts: [], raw: [{ ...lineStart(diagram, slot) }] };
     canvas.setPointerCapture(ev.pointerId);
   });
 
@@ -454,7 +482,8 @@ export function initDesigner(hooks: DesignerHooks) {
       f.y = ny;
       // The player's line comes with him.
       const line = diagram.lines[dragging.slot];
-      if (line) for (const p of line.pts) {
+      const motionPts = diagram.motion?.slot === dragging.slot ? diagram.motion.pts : [];
+      for (const p of [...(line?.pts ?? []), ...motionPts]) {
         p.dx += ddx;
         p.y = Math.min(FIELD.width - 0.5, Math.max(0.5, p.y + ddy));
       }
@@ -495,17 +524,35 @@ export function initDesigner(hooks: DesignerHooks) {
     let pts = simplify(st.raw, 0.6).slice(1).map((p) => ({ dx: snap(p.dx), y: snap(p.y) }));
     // Drop points that snapped onto the one before.
     pts = pts.filter((p, i) => {
-      const prev = i ? pts[i - 1] : diagram.formation[st.slot];
+      const prev = i ? pts[i - 1] : st.raw[0];
       return Math.hypot(p.dx - prev.dx, p.y - prev.y) > 0.4;
     });
     if (!pts.length) return draw();
+    if (st.kind === 'motion') {
+      // Motion stays behind the line; it replaces anyone else's motion (one man in motion at a time).
+      const mpts = pts.map((p) => ({ dx: Math.min(-1, p.dx), y: p.y }));
+      commit(() => {
+        const old = diagram.motion?.slot === st.slot ? diagram.motion.pts[diagram.motion.pts.length - 1] : diagram.formation[st.slot];
+        diagram.motion = { slot: st.slot, pts: mpts };
+        // His drawn line moves to start from the new end of his motion.
+        const end = mpts[mpts.length - 1];
+        const line = diagram.lines[st.slot];
+        if (line) for (const p of line.pts) {
+          p.dx += end.dx - old.dx;
+          p.y = Math.min(FIELD.width - 0.5, Math.max(0.5, p.y + end.y - old.y));
+        }
+      });
+      return hint(`${st.slot} goes in motion. The ball is snapped as he gets to the end of it.`);
+    }
+    const kind = st.kind;
     commit(() => {
-      // A new run line replaces any other ball carrier path; drawing on anyone replaces his old line.
-      diagram.lines[st.slot] = { kind: st.kind, pts };
-      if (st.kind !== 'route') diagram.reads = diagram.reads.filter((r) => r !== st.slot);
+      // A new run line replaces any other ball carrier's path; drawing on anyone replaces his old line.
+      if (kind === 'run') for (const o of OFF_SLOTS) if (o !== st.slot && diagram.lines[o]?.kind === 'run') delete diagram.lines[o];
+      diagram.lines[st.slot] = { kind, pts };
+      if (kind !== 'route') diagram.reads = diagram.reads.filter((r) => r !== st.slot);
     });
-    if (st.kind === 'block') {
-      const call = blockCall(diagram.formation[st.slot], pts);
+    if (kind === 'block') {
+      const call = blockCall(lineStart(diagram, st.slot), pts);
       const run = playType(diagram) === 'run';
       hint(
         call === 'pull'
@@ -514,8 +561,8 @@ export function initDesigner(hooks: DesignerHooks) {
             ? `${st.slot} blocks the defender nearest the end of his arrow and drives him ${call === 'straight' ? 'straight ahead' : `to his ${call}`}.`
             : `${st.slot} blocks (in pass protection he picks up the nearest rusher).`,
       );
-    } else if (st.kind === 'run') {
-      hint(`Run play: RB hits the line at ${toPlay(diagram).runLaneY ?? '?'}.`);
+    } else if (kind === 'run') {
+      hint(`Run play: ${st.slot} takes the handoff and hits the line at ${toPlay(diagram).runLaneY ?? '?'}.`);
     } else {
       hint(`${st.slot} route drawn.`);
     }
@@ -555,6 +602,7 @@ export function initDesigner(hooks: DesignerHooks) {
     commit(() => {
       diagram.lines = {};
       diagram.reads = [];
+      delete diagram.motion;
     });
 
   function refreshStartList() {

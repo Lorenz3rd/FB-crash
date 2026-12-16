@@ -214,4 +214,34 @@ describe('play designer: drawn plays in the simulation', () => {
     // Driven to the right (toward Z), the way the last leg of the arrow points.
     expect(drift / engaged).toBeGreaterThan(0.3);
   });
+
+  it('motion moves a receiver before the snap, and a receiver can take the handoff', () => {
+    // Jet sweep: Z motions in behind the line, takes the handoff from the QB under center and runs left.
+    const d = emptyDiagram('Jet Sweep');
+    d.formation.QB = { dx: -1.3, y: 20 };
+    d.formation.RB = { dx: -5.5, y: 20 };
+    d.motion = { slot: 'Z', pts: [{ dx: -1.5, y: 28 }, { dx: -1.8, y: 24 }] };
+    d.lines.Z = { kind: 'run', pts: [{ dx: -1.8, y: 14 }, { dx: 0, y: 9 }, { dx: 4, y: 8 }] };
+    expect(validate(d)).toEqual([]);
+    const play = toPlay(d);
+    expect(play.type).toBe('run');
+    expect(play.carrier).toBe('Z');
+    expect(play.motion).toEqual({ slot: 'Z', path: [{ dx: -1.5, y: 28 }, { dx: -1.8, y: 24 }] });
+    expect(play.handoff!.y).toBeGreaterThan(18);
+    expect(play.handoff!.y).toBeLessThan(22);
+    // The RB has no line, so he blocks; the drawing round-trips.
+    expect(toPlay(toDiagram(play))).toEqual(play);
+    for (let seed = 1; seed <= 10; seed++) {
+      const r = simulatePlay(offense, defense, play, findDefense('cover-1'), { seed, record: true });
+      expect(r.snapT).toBeGreaterThan(0.5);
+      expect(r.events.find((e) => e.text === 'Snap')!.t).toBeCloseTo(r.snapT, 1);
+      expect(r.events.some((e) => e.text === 'Handoff to Z')).toBe(true);
+      // Z moves across before the snap; his man (CB2) follows him over.
+      const snapFrame = r.frames!.find((f) => f.t >= r.snapT - 1e-6)!;
+      const z = snapFrame.players.find((p) => p.slot === 'Z')!;
+      const cb = snapFrame.players.find((p) => p.slot === 'CB2')!;
+      expect(z.y).toBeLessThan(27);
+      expect(Math.abs(cb.y - z.y)).toBeLessThan(3);
+    }
+  });
 });
