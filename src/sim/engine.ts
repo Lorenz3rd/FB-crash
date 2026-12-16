@@ -616,6 +616,21 @@ export class PlaySim {
     return side === 'left' ? d.pos.y <= b.pos.y + 0.5 : d.pos.y >= b.pos.y - 0.5;
   }
 
+  /**
+   * Run blocking: the direction a blocker drives his man. Straight downfield by default,
+   * or angled toward the side named in the play's angleBlocks.
+   */
+  private driveDir(b: SimPlayer): Vec {
+    const side = this.offPlay.angleBlocks?.[b.slot as OffSlot];
+    if (side === 'left') return norm(vec(1, -1));
+    if (side === 'right') return norm(vec(1, 1));
+    // No call: drive him downfield and away from the hole.
+    const d = b.engagedWith ?? b.blockTarget;
+    const laneY = this.offPlay.runLaneY ?? FIELD.center;
+    if (!d || Math.abs(d.pos.y - laneY) < 0.5) return vec(1, 0);
+    return norm(vec(1, Math.sign(d.pos.y - laneY)));
+  }
+
   /** Where the QB meets the back for the handoff. */
   private meshPoint(): Vec {
     const h = this.offPlay.handoff;
@@ -1411,21 +1426,19 @@ export class PlaySim {
       const dir = norm(sub(goal.pos, d.pos));
       const edge = Math.tanh(lev / 35);
       if (run) {
-        // Run blocking: the blocker drives the defender away from the hole,
-        // the defender only gains ground toward the back if they win the rep.
-        const hole = vec(this.los, this.offPlay.runLaneY ?? FIELD.center);
-        const away = norm(sub(d.pos, hole));
-        const drive = Math.max(0.2, 0.9 - 0.7 * edge);
+        // Run blocking: the blocker drives the defender in his blocking direction (downfield,
+        // or angled as the play calls); the defender only gains ground toward the back if he wins the rep.
+        const drive = Math.max(0.2, 1.3 - 1.0 * edge);
         const gain = 1.4 * Math.max(0, edge);
-        d.vel = add(scale(away, drive), scale(dir, gain));
+        d.vel = add(scale(this.driveDir(b), drive), scale(dir, gain));
       } else {
         d.vel = scale(dir, 1.4 * edge);
       }
       d.pos = add(d.pos, scale(d.vel, this.dt));
       b.vel = d.vel;
-      // Pass pro: blocker sits between rusher and QB. Run blocking: blocker is square in
-      // front of the defender (offense side), so the hole beside them stays open.
-      b.pos = run ? add(d.pos, vec(-0.9, 0)) : add(d.pos, scale(dir, 0.9));
+      // Pass pro: blocker sits between rusher and QB. Run blocking: blocker is behind the
+      // defender's shoulder, pushing him the way he's driving him.
+      b.pos = run ? sub(d.pos, scale(this.driveDir(b), 0.9)) : add(d.pos, scale(dir, 0.9));
     }
   }
 
