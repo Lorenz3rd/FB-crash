@@ -121,7 +121,7 @@ Plays are plain data in `src/sim/plays.ts`, so new ones can be added without tou
 **Defensive formations** (where the defense lines up; any coverage can be run from any formation)
 - **Press:** corners right on the receivers (head-up, and they jam the release), both linemen and one linebacker on the line, the other linebacker 4 yards back and the safety 7 yards back.
 - **Base:** corners 3 yards off, linemen on the line, linebackers 4 yards back, safety 10 yards back.
-- **Prevent:** corners 10 yards off, linemen on the line, one linebacker 4 yards back, the other linebacker 15 yards back, safety 10 yards back.
+- **Prevent:** corners 7 yards off, linemen on the line, one linebacker 4 yards back, the other linebacker and the safety 10 yards back.
 
 `npm run formations` runs every play against every formation and coverage and reports average yards, fail % (incomplete, interception or under 2 yards) and boom % (over 10 yards). Results: [docs/formations.md](docs/formations.md).
 

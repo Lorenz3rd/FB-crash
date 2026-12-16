@@ -215,14 +215,14 @@ export const DEFENSIVE_FORMATIONS: DefensiveFormation[] = [
   {
     id: 'prevent',
     name: 'Prevent',
-    description: 'Corners 10 yards off, linemen on the line, one linebacker 4 yards back, the other linebacker 15 yards back, safety 10 yards back.',
+    description: 'Corners 7 yards off, linemen on the line, one linebacker 4 yards back, the other linebacker and the safety 10 yards back.',
     alignment: {
       ...ON_LINE,
       LB1: { dx: 4, y: 20 },
-      LB2: { dx: 15, y: 13 },
+      LB2: { dx: 10, y: 13 },
       S: { dx: 10, y: 27 },
-      CB1: { dx: 10, over: 'X' },
-      CB2: { dx: 10, over: 'Z' },
+      CB1: { dx: 7, over: 'X' },
+      CB2: { dx: 7, over: 'Z' },
     },
   },
 ];
