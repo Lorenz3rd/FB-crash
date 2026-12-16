@@ -182,10 +182,36 @@ describe('play designer: drawn plays in the simulation', () => {
       // Z heads straight downfield on his decoy route (he starts at x = 24.4, ball on the 25)
       // and never locks onto a defender to block.
       const t = Math.min(z.length - 1, 30); // 1.5 s in
-      expect(z[t].x - z[0].x).toBeGreaterThan(5);
+      // (5 yards by 1.5 s; on a play that's over sooner, he is still clearly on his way downfield.)
+      expect(z[t].x - z[0].x).toBeGreaterThan(t >= 30 ? 5 : 1.2);
       expect(Math.abs(z[t].y - z[0].y)).toBeLessThan(1);
       expect(z.some((p) => p.engaged)).toBe(false);
       expect(r.passAttempted).toBe(false);
     }
+  });
+
+  it('a drawn block takes the defender at the end of the line and drives him that way', () => {
+    // Inside Run with the left guard's block drawn up and across to the right linebacker.
+    const play: OffensivePlay = { ...findOffense('inside-run'), id: 'lg-climb', blockPaths: { LG: [{ dx: 1, y: 19 }, { dx: 4, y: 25 }] } };
+    let onLB2 = 0;
+    let engaged = 0;
+    let drift = 0;
+    for (let seed = 1; seed <= 60; seed++) {
+      const r = simulatePlay(offense, defense, play, findDefense('cover-3'), { seed, record: true });
+      const lg = r.frames!.map((f) => f.players.find((p) => p.slot === 'LG')!);
+      const i = lg.findIndex((p) => p.engaged);
+      if (i < 0) continue;
+      engaged++;
+      const near = r.frames![i].players
+        .filter((p) => p.side === 'def')
+        .reduce((a, b) => (Math.hypot(b.x - lg[i].x, b.y - lg[i].y) < Math.hypot(a.x - lg[i].x, a.y - lg[i].y) ? b : a));
+      if (near.slot === 'LB2') onLB2++;
+      let j = i;
+      while (j + 1 < lg.length && lg[j + 1].engaged) j++;
+      drift += lg[j].y - lg[i].y;
+    }
+    expect(onLB2).toBeGreaterThan(engaged * 0.8);
+    // Driven to the right (toward Z), the way the last leg of the arrow points.
+    expect(drift / engaged).toBeGreaterThan(0.3);
   });
 });

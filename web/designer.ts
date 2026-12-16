@@ -395,7 +395,7 @@ export function initDesigner(hooks: DesignerHooks) {
     move: 'Drag players to set the formation. Their lines move with them.',
     route: 'Press on a back or receiver and drag out his route. Corners stay sharp.',
     run: 'Press on the running back and drag his path through the line. This makes the play a run.',
-    block: 'Press on a blocker and drag. Angle the arrow to block left or right. On a run, a lineman arrow that drops back and runs along the line is a pull.',
+    block: 'Press on a blocker and drag to the defender he should block. On a run he goes to the end of the line, blocks the defender nearest it and drives him the way the arrow points. A lineman arrow that drops back and runs along the line is a pull.',
     read: 'Click receivers in the order the QB reads them: 1st, 2nd, 3rd. Click again to take a number off.',
     erase: "Click a player to erase his line.",
   };
@@ -510,7 +510,9 @@ export function initDesigner(hooks: DesignerHooks) {
       hint(
         call === 'pull'
           ? run && isLineman(st.slot) ? `${st.slot} pulls to the hole.` : `${st.slot} blocks (pulls only happen on run plays, by linemen).`
-          : `${st.slot} blocks ${call === 'straight' ? 'straight ahead' : `to his ${call}`}${run ? '' : ' (in pass protection he picks up the nearest rusher)'}.`,
+          : run
+            ? `${st.slot} blocks the defender nearest the end of his arrow and drives him ${call === 'straight' ? 'straight ahead' : `to his ${call}`}.`
+            : `${st.slot} blocks (in pass protection he picks up the nearest rusher).`,
       );
     } else if (st.kind === 'run') {
       hint(`Run play: RB hits the line at ${toPlay(diagram).runLaneY ?? '?'}.`);

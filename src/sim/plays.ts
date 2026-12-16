@@ -43,6 +43,12 @@ export interface OffensivePlay {
   handoff?: Spot;
   /** Run plays: linemen who pull behind the line to the hole and kick out the first defender there. */
   pullers?: OffSlot[];
+  /**
+   * Run plays: drawn block paths (spots, dx from the line and y across the field). The blocker
+   * runs the path, blocks the defender nearest its end, and drives him the way the last leg points.
+   * Overrides pullers and angleBlocks for that player.
+   */
+  blockPaths?: Partial<Record<OffSlot, Spot[]>>;
   /** Run plays: linemen who only block defenders on that side of them ('left' = toward X). */
   angleBlocks?: Partial<Record<OffSlot, 'left' | 'right'>>;
 }

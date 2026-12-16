@@ -24,6 +24,8 @@ export interface DiagramLine {
   kind: LineKind;
   /** Points after the player's starting spot, in order. */
   pts: Spot[];
+  /** Filled in from the playbook's block calls (pullers / angleBlocks), not drawn by hand. */
+  auto?: boolean;
 }
 
 /** QB drop: 'auto' (set by the first read's route) or the spot he sets up at (dx from the line). */
@@ -242,16 +244,23 @@ export function toPlay(d: PlayDiagram): OffensivePlay {
 
   const angleBlocks: Partial<Record<OffSlot, 'left' | 'right'>> = {};
   const pullers: OffSlot[] = [];
+  const blockPaths: Partial<Record<OffSlot, Spot[]>> = {};
   for (const s of OFF_SLOTS) {
     const line = d.lines[s];
     if (line?.kind !== 'block') continue;
+    // On runs the block is run as drawn: to the end of the line, then drive that way.
+    // (A short straight-ahead mark, the default, keeps the plain drive block on the nearest man.)
     const call = blockCall(formation[s], line.pts);
+    const last = line.pts[line.pts.length - 1];
+    const plain = line.pts.length === 1 && call === 'straight' && last && Math.hypot(last.dx - formation[s].dx, last.y - formation[s].y) < 2.5;
+    if (type === 'run' && line.pts.length && !plain && !line.auto) blockPaths[s] = line.pts.map((p) => ({ dx: r1(p.dx), y: r1(p.y) }));
     if (call === 'pull') {
       if (isLineman(s) && type === 'run') pullers.push(s);
     } else if (call !== 'straight') angleBlocks[s] = call;
   }
   if (pullers.length) play.pullers = pullers;
   if (Object.keys(angleBlocks).length) play.angleBlocks = angleBlocks;
+  if (Object.keys(blockPaths).length) play.blockPaths = blockPaths;
   return play;
 }
 
@@ -291,11 +300,14 @@ export function toDiagram(play: OffensivePlay): PlayDiagram {
     if (lines[s]) continue;
     const st = formation[s];
     const angle = play.angleBlocks?.[s];
-    if (run && play.pullers?.includes(s)) {
+    const drawn = run ? play.blockPaths?.[s] : undefined;
+    if (drawn?.length) {
+      lines[s] = { kind: 'block', pts: drawn.map((p) => ({ ...p })) };
+    } else if (run && play.pullers?.includes(s)) {
       const lane = play.runLaneY ?? FIELD.center;
-      lines[s] = { kind: 'block', pts: [{ dx: -2, y: st.y + Math.sign(lane - st.y) * 1.5 }, { dx: -2, y: lane }, { dx: 1, y: lane }] };
+      lines[s] = { kind: 'block', auto: true, pts: [{ dx: -2, y: st.y + Math.sign(lane - st.y) * 1.5 }, { dx: -2, y: lane }, { dx: 1, y: lane }] };
     } else if (angle) {
-      lines[s] = { kind: 'block', pts: [{ dx: st.dx + 2, y: st.y + (angle === 'left' ? -2 : 2) }] };
+      lines[s] = { kind: 'block', auto: true, pts: [{ dx: st.dx + 2, y: st.y + (angle === 'left' ? -2 : 2) }] };
     } else {
       lines[s] = { kind: 'block', pts: [{ dx: st.dx + 2, y: st.y }] };
     }
@@ -333,6 +345,11 @@ export function toTypeScript(play: OffensivePlay): string {
   if (play.rbPath) L.push(`  rbPath: [${play.rbPath.map(spot).join(', ')}],`);
   if (play.handoff) L.push(`  handoff: ${spot(play.handoff)},`);
   if (play.pullers) L.push(`  pullers: [${play.pullers.map((s) => `'${s}'`).join(', ')}],`);
+  if (play.blockPaths) {
+    L.push('  blockPaths: {');
+    for (const s of OFF_SLOTS) if (play.blockPaths[s]) L.push(`    ${s}: [${play.blockPaths[s]!.map(spot).join(', ')}],`);
+    L.push('  },');
+  }
   if (play.angleBlocks) L.push(`  angleBlocks: { ${Object.entries(play.angleBlocks).map(([k, v]) => `${k}: '${v}'`).join(', ')} },`);
   L.push('},');
   return L.join('\n');
@@ -351,6 +368,9 @@ export function parsePlay(json: unknown): OffensivePlay {
   }
   for (const [s, r] of Object.entries(p.routes ?? {})) {
     if (!OFF_SLOTS.includes(s as OffSlot) || !Array.isArray(r) || !r.every((x) => num(x.dx) && num(x.in))) throw new Error(`Bad route for ${s}.`);
+  }
+  for (const [s, path] of Object.entries(p.blockPaths ?? {})) {
+    if (!OFF_SLOTS.includes(s as OffSlot) || !Array.isArray(path) || !path.every((x) => num(x.dx) && num(x.y))) throw new Error(`Bad block path for ${s}.`);
   }
   const out: OffensivePlay = { ...p, id: p.id || slugify(p.name), description: p.description ?? '' };
   // Older exports listed the read order as an array.

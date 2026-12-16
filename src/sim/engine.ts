@@ -416,7 +416,36 @@ export class PlaySim {
         b.blockTarget = best;
       }
     };
-    const pullers = this.offPlay.pullers ?? [];
+    // Drawn block paths first: each takes the defender nearest the end of his path. When two
+    // paths end near the same man, the closer one gets him and the other takes the next nearest.
+    const pathed = new Set<OffSlot>();
+    const ends = new Map<SimPlayer, Vec>();
+    for (const slot of OFF_SLOTS) {
+      const b = this.p(slot);
+      const path = this.blockPath(b);
+      if (!path || !this.isBlocker(b)) continue;
+      pathed.add(slot);
+      ends.set(b, path[path.length - 1]);
+    }
+    while (ends.size) {
+      let pair: [SimPlayer, SimPlayer] | null = null;
+      let bd = Infinity;
+      for (const [b, end] of ends) {
+        for (const d of this.defenders()) {
+          if (taken.has(d)) continue;
+          const dd = dist(d.pos, end);
+          if (dd < bd) {
+            bd = dd;
+            pair = [b, d];
+          }
+        }
+      }
+      if (!pair) break;
+      taken.add(pair[1]);
+      pair[0].blockTarget = pair[1];
+      ends.delete(pair[0]);
+    }
+    const pullers = [...(this.offPlay.pullers ?? []), ...pathed];
     const angles = this.offPlay.angleBlocks ?? {};
     const onSide = (b: SimPlayer, d: SimPlayer) => this.onBlockSide(b, d);
     for (const slot of ['LG', 'RG'] as const) {
@@ -430,7 +459,7 @@ export class PlaySim {
     }
     for (const slot of ['X', 'Z'] as const) {
       const b = this.p(slot);
-      if (this.isBlocker(b)) pick(b, (d) => (onSide(b, d) ? dist(d.pos, b.pos) : Infinity));
+      if (this.isBlocker(b) && !pathed.has(slot)) pick(b, (d) => (onSide(b, d) ? dist(d.pos, b.pos) : Infinity));
     }
   }
 
@@ -633,9 +662,16 @@ export class PlaySim {
     else this.thinkPass();
   }
 
+  /** Run plays: this blocker's drawn block path as field spots, or null. */
+  private blockPath(b: SimPlayer): Vec[] | null {
+    if (this.offPlay.type !== 'run') return null;
+    const path = this.offPlay.blockPaths?.[b.slot as OffSlot];
+    return path?.length ? path.map((p) => vec(this.los + p.dx, p.y)) : null;
+  }
+
   /** Angle blocks: whether defender d is on the side this lineman is told to block (or straight over him). */
   private onBlockSide(b: SimPlayer, d: SimPlayer): boolean {
-    if (this.offPlay.type !== 'run') return true;
+    if (this.offPlay.type !== 'run' || this.blockPath(b)) return true;
     const side = this.offPlay.angleBlocks?.[b.slot as OffSlot];
     if (!side) return true;
     return side === 'left' ? d.pos.y <= b.pos.y + 0.5 : d.pos.y >= b.pos.y - 0.5;
@@ -646,6 +682,14 @@ export class PlaySim {
    * or angled toward the side named in the play's angleBlocks.
    */
   private driveDir(b: SimPlayer): Vec {
+    const path = this.blockPath(b);
+    if (path) {
+      // The way the last leg of the drawn block points (never back toward his own backfield).
+      const from = path.length > 1 ? path[path.length - 2] : b.start;
+      const leg = sub(path[path.length - 1], from);
+      const v = vec(Math.max(0, leg.x), leg.y);
+      return len(v) > 0.1 ? norm(v) : vec(1, 0);
+    }
     const side = this.offPlay.angleBlocks?.[b.slot as OffSlot];
     if (side === 'left') return norm(vec(1, -1));
     if (side === 'right') return norm(vec(1, 1));
@@ -1035,6 +1079,7 @@ export class PlaySim {
   private blockerBehavior(p: SimPlayer): Vec {
     if (this.t < p.stunnedUntil) return vec(0, 0);
     const run = this.offPlay.type === 'run';
+    if (run && this.blockPath(p)) return this.pathBlockerBehavior(p, this.blockPath(p)!);
     if (run && this.offPlay.pullers?.includes(p.slot as OffSlot)) return this.pullerBehavior(p);
     const qb = this.p('QB');
     const free = this.defenders().filter((d) => !d.engagedWith);
@@ -1078,6 +1123,41 @@ export class PlaySim {
     // A back or receiver in protection sets up beside the QB, on the side he started.
     const side = p.start.y < qb.pos.y ? -1 : 1;
     return this.steer(p, add(qb.pos, vec(1, side * 1.6)), 0.6);
+  }
+
+  /**
+   * Drawn block: run the path (without stopping to block anyone on the way), then block the
+   * defender nearest its end, driving him the way the last leg of the path points.
+   */
+  private pathBlockerBehavior(p: SimPlayer, path: Vec[]): Vec {
+    const end = path[path.length - 1];
+    if (!p.pullArrived) {
+      while (p.routeIdx < path.length - 1) {
+        if (dist(p.pos, path[p.routeIdx]) > 0.9) return this.steer(p, path[p.routeIdx], 1, false);
+        p.routeIdx++;
+      }
+      p.pullArrived = true;
+    }
+    const usable = (d: SimPlayer | null) => !!d && !d.engagedWith && this.t >= d.shedImmuneUntil && dist(d.pos, end) < 10;
+    if (!usable(p.blockTarget)) {
+      let best: SimPlayer | null = null;
+      let bd = 8;
+      for (const d of this.defenders()) {
+        if (!usable(d) || d.pos.x < this.los - 3) continue;
+        const dd = dist(d.pos, end);
+        if (dd < bd) {
+          bd = dd;
+          best = d;
+        }
+      }
+      p.blockTarget = best;
+    }
+    const t = p.blockTarget;
+    // Get on the side of him that lets you drive him the drawn way.
+    if (t) return this.steer(p, sub(t.pos, scale(this.driveDir(p), 0.8)));
+    if (dist(p.pos, end) > 0.8) return this.steer(p, end);
+    const r = this.liveRunner();
+    return r ? this.steer(p, add(r.pos, vec(3, 0)), 0.7) : vec(0, 0);
   }
 
   /**
@@ -1429,10 +1509,15 @@ export class PlaySim {
       if (!this.isBlocker(b) || b.engagedWith || this.t < b.stunnedUntil) continue;
       // A pulling lineman slips past the line and only blocks once he gets to the hole.
       if (run && !b.pullArrived && this.offPlay.pullers?.includes(b.slot as OffSlot)) continue;
+      // A drawn block runs his path first (only stopping for a defender who has broken into
+      // the backfield in front of him), then only takes on his man (anyone, if he has none).
+      const pathed = run && !!this.blockPath(b);
       for (const d of this.defenders()) {
         if (d.engagedWith || d.shedMove || this.t < d.shedImmuneUntil) continue;
         if (!run && !this.isRusher(d)) continue;
         if (!this.onBlockSide(b, d)) continue;
+        if (pathed && !b.pullArrived && d.pos.x > this.los - 0.5) continue;
+        if (pathed && b.pullArrived && b.blockTarget && d !== b.blockTarget) continue;
         // In pass pro a blocker stays on his man rather than grabbing whoever is closest.
         const mine = b.blockTarget;
         if (!run && mine && d !== mine && !mine.engagedWith && this.isRusher(mine)) continue;
