@@ -2,7 +2,7 @@ import { DefAssignment, DefensivePlay, OffensivePlay, readOrder } from './plays'
 import { Rng } from './rng';
 import { BODY, DEF_SLOTS, DefenseLineup, DefSlot, FIELD, OFF_SLOTS, OffenseLineup, OffSlot, PlayerDef, Attributes } from './types';
 import { deriveAttributes } from './attributes';
-import { add, clamp, clampLen, dist, distToSegment, fromAngle, len, lerp, norm, scale, sub, Vec, vec } from './vec';
+import { add, clamp, clampLen, dist, dot, distToSegment, fromAngle, len, lerp, norm, scale, sub, Vec, vec } from './vec';
 
 /*
  * Tick-based simulation of a single snap.
@@ -58,6 +58,8 @@ export interface PlayResult {
   airYards?: number;
   brokenTackles: number;
   duration: number;
+  /** Seconds of pre-snap motion before the snap (event and frame times include it). */
+  snapT: number;
   events: PlayEvent[];
   frames?: Frame[];
 }
@@ -212,6 +214,8 @@ export class PlaySim {
   private passCompleted = false;
   private brokenTackles = 0;
   private handoffT = -1;
+  /** Seconds of pre-snap motion (play clock starts at the snap). */
+  private snapT = 0;
   private qbMisread = new Map<SimPlayer, number>();
   private throwTarget?: OffSlot;
   private airYards?: number;
@@ -300,7 +304,7 @@ export class PlaySim {
       const spot = this.offPlay.formation[slot];
       const sp = this.makePlayer(slot, 'off', this.offense[slot], vec(los + spot.dx, spot.y));
       // Run plays: receivers can run decoy routes; the back follows rbPath instead.
-      const route = this.offPlay.type === 'pass' || slot !== 'RB' ? this.offPlay.routes?.[slot] : undefined;
+      const route = this.offPlay.type === 'pass' || slot !== (this.offPlay.carrier ?? 'RB') ? this.offPlay.routes?.[slot] : undefined;
       if (route) {
         const inward = sp.pos.y <= FIELD.center ? 1 : -1;
         sp.route = route.map((r) => vec(los + r.dx, clamp(sp.pos.y + inward * r.in, 4, FIELD.width - 4)));
@@ -416,35 +420,8 @@ export class PlaySim {
         b.blockTarget = best;
       }
     };
-    // Drawn block paths first: each takes the defender nearest the end of his path. When two
-    // paths end near the same man, the closer one gets him and the other takes the next nearest.
-    const pathed = new Set<OffSlot>();
-    const ends = new Map<SimPlayer, Vec>();
-    for (const slot of OFF_SLOTS) {
-      const b = this.p(slot);
-      const path = this.blockPath(b);
-      if (!path || !this.isBlocker(b)) continue;
-      pathed.add(slot);
-      ends.set(b, path[path.length - 1]);
-    }
-    while (ends.size) {
-      let pair: [SimPlayer, SimPlayer] | null = null;
-      let bd = Infinity;
-      for (const [b, end] of ends) {
-        for (const d of this.defenders()) {
-          if (taken.has(d)) continue;
-          const dd = dist(d.pos, end);
-          if (dd < bd) {
-            bd = dd;
-            pair = [b, d];
-          }
-        }
-      }
-      if (!pair) break;
-      taken.add(pair[1]);
-      pair[0].blockTarget = pair[1];
-      ends.delete(pair[0]);
-    }
+    // Drawn block paths don't take a man at the snap: they run their line and block whoever is on it.
+    const pathed = new Set<OffSlot>(OFF_SLOTS.filter((slot) => this.blockPath(this.p(slot)) && this.isBlocker(this.p(slot))));
     const pullers = [...(this.offPlay.pullers ?? []), ...pathed];
     const angles = this.offPlay.angleBlocks ?? {};
     const onSide = (b: SimPlayer, d: SimPlayer) => this.onBlockSide(b, d);
@@ -465,7 +442,53 @@ export class PlaySim {
 
   // ------------------------------------------------------------- main loop
 
+  /**
+   * Pre-snap motion: the motion man jogs through his spots and the ball is snapped as he
+   * nears the last one. A man defender on him follows him across; everyone else holds.
+   */
+  private preSnapMotion() {
+    const m = this.offPlay.motion;
+    if (!m?.path.length) return;
+    const mover = this.p(m.slot);
+    const path = m.path.map((p) => vec(this.los + p.dx, p.y));
+    const shadow = this.defenders().find((d) => d.assignment?.kind === 'man' && d.assignment.target === m.slot);
+    const offsetX = shadow ? shadow.pos.x - mover.pos.x : 0;
+    let idx = 0;
+    const step = (p: SimPlayer, desired: Vec, cap: number) => {
+      p.vel = clampLen(this.accelerate(p, p.vel, desired), cap);
+      p.pos = add(p.pos, scale(p.vel, this.dt));
+    };
+    this.record();
+    for (let n = 0; n < 160; n++) {
+      while (idx < path.length - 1 && dist(mover.pos, path[idx]) < 0.8) idx++;
+      if (idx === path.length - 1 && dist(mover.pos, path[idx]) < 1.2) break;
+      const jog = mover.maxSpeed * 0.65;
+      const to = sub(path[idx], mover.pos);
+      step(mover, scale(norm(to), jog), jog);
+      if (shadow) {
+        const spot = vec(this.los + Math.max(0.6, mover.pos.x - this.los + offsetX), mover.pos.y);
+        step(shadow, this.steer(shadow, spot, 0.9), shadow.maxSpeed);
+      }
+      for (const p of this.players) if (p !== mover && p !== shadow) p.vel = vec(0, 0);
+      this.snapT += this.dt;
+      this.record();
+    }
+    // Already moving at the snap: no get-off delay, and his route starts from where he is.
+    mover.getOff = 0;
+    mover.start = { ...mover.pos };
+    if (shadow) shadow.start = { ...shadow.pos };
+    const route = mover.route.length ? this.offPlay.routes?.[m.slot] : undefined;
+    if (route) {
+      const last = path[path.length - 1];
+      const inward = last.y <= FIELD.center ? 1 : -1;
+      mover.route = route.map((r) => vec(this.los + r.dx, clamp(last.y + inward * r.in, 4, FIELD.width - 4)));
+      mover.routeIdx = 0;
+    }
+    this.frames.pop(); // the snap frame is recorded next
+  }
+
   run(): PlayResult {
+    this.preSnapMotion();
     this.log('Snap');
     this.record();
     while (!this.result) this.step();
@@ -499,7 +522,7 @@ export class PlaySim {
   // ------------------------------------------------------------- helpers
 
   private log(text: string) {
-    this.events.push({ t: Math.round(this.t * 100) / 100, text });
+    this.events.push({ t: Math.round((this.t + this.snapT) * 100) / 100, text });
   }
 
   private label(p: SimPlayer) {
@@ -510,7 +533,7 @@ export class PlaySim {
     if (!this.opts.record) return;
     const b = this.ballPos();
     this.frames.push({
-      t: Math.round(this.t * 1000) / 1000,
+      t: Math.round((this.t + this.snapT) * 1000) / 1000,
       players: this.players.map((p) => ({
         id: p.id,
         slot: p.slot,
@@ -550,6 +573,11 @@ export class PlaySim {
     return this.ball.state === 'held' ? this.ball.carrier : null;
   }
 
+  /** Run plays: the slot that takes the handoff. */
+  private get runSlot(): OffSlot {
+    return this.offPlay.carrier ?? 'RB';
+  }
+
   private isRouteRunner(p: SimPlayer) {
     return p.route.length > 0;
   }
@@ -575,7 +603,7 @@ export class PlaySim {
     // Everyone else without a route blocks: receivers on run plays, and on pass plays any
     // back or receiver who stays in to protect. The QB never blocks, nor the back on a run.
     if (p.slot === 'QB' || this.isRouteRunner(p)) return false;
-    return this.offPlay.type === 'pass' || p.slot !== 'RB';
+    return this.offPlay.type === 'pass' || p.slot !== this.runSlot;
   }
 
   private isRusher(p: SimPlayer) {
@@ -709,11 +737,11 @@ export class PlaySim {
   private thinkRun() {
     if (this.handoffT >= 0) return;
     const qb = this.p('QB');
-    const rb = this.p('RB');
-    if (dist(qb.pos, rb.pos) < 1.3 || this.t > (this.offPlay.rbPath || this.offPlay.handoff ? 1.8 : 1.1)) {
+    const rb = this.p(this.runSlot);
+    if (dist(qb.pos, rb.pos) < 1.3 || this.t > (this.offPlay.rbPath || this.offPlay.handoff || this.offPlay.carrier ? 1.8 : 1.1)) {
       this.ball.carrier = rb;
       this.handoffT = this.t;
-      this.log('Handoff to RB');
+      this.log(`Handoff to ${rb.slot}`);
     }
   }
 
@@ -1006,7 +1034,7 @@ export class PlaySim {
       }
       return vec(0, 0);
     }
-    if (p.slot === 'RB' && this.offPlay.type === 'run') {
+    if (p.slot === this.runSlot && this.offPlay.type === 'run') {
       // With a set handoff spot the back runs through it, which also times him up with any pullers.
       const path = this.offPlay.rbPath ?? [];
       while (p.routeIdx < path.length) {
@@ -1126,38 +1154,29 @@ export class PlaySim {
   }
 
   /**
-   * Drawn block: run the path (without stopping to block anyone on the way), then block the
-   * defender nearest its end, driving him the way the last leg of the path points.
+   * Drawn block: the blocker runs his line all the way to its end, slipping past anyone on the
+   * way. There he walls off his spot, takes on any defender who comes within reach, and drives
+   * him the way the last leg of the line points.
    */
   private pathBlockerBehavior(p: SimPlayer, path: Vec[]): Vec {
+    while (p.routeIdx < path.length - 1 && dist(p.pos, path[p.routeIdx]) < 0.9) p.routeIdx++;
     const end = path[path.length - 1];
+    if (!p.pullArrived && p.routeIdx === path.length - 1) {
+      // There, or close to it with a defender arriving at his spot: time to block.
+      const meets = this.defenders().some((d) => !d.engagedWith && dist(d.pos, p.pos) < 1.8 && dist(d.pos, end) < 4);
+      if (dist(p.pos, end) < 1.2 || meets) p.pullArrived = true;
+    }
     if (!p.pullArrived) {
-      while (p.routeIdx < path.length - 1) {
-        if (dist(p.pos, path[p.routeIdx]) > 0.9) return this.steer(p, path[p.routeIdx], 1, false);
-        p.routeIdx++;
-      }
-      p.pullArrived = true;
+      const last = p.routeIdx === path.length - 1;
+      return this.steer(p, path[p.routeIdx], 1, last);
     }
-    const usable = (d: SimPlayer | null) => !!d && !d.engagedWith && this.t >= d.shedImmuneUntil && dist(d.pos, end) < 10;
-    if (!usable(p.blockTarget)) {
-      let best: SimPlayer | null = null;
-      let bd = 8;
-      for (const d of this.defenders()) {
-        if (!usable(d) || d.pos.x < this.los - 3) continue;
-        const dd = dist(d.pos, end);
-        if (dd < bd) {
-          bd = dd;
-          best = d;
-        }
-      }
-      p.blockTarget = best;
-    }
-    const t = p.blockTarget;
-    // Get on the side of him that lets you drive him the drawn way.
-    if (t) return this.steer(p, sub(t.pos, scale(this.driveDir(p), 0.8)));
-    if (dist(p.pos, end) > 0.8) return this.steer(p, end);
-    const r = this.liveRunner();
-    return r ? this.steer(p, add(r.pos, vec(3, 0)), 0.7) : vec(0, 0);
+    // At his spot: step to a defender who comes within reach, from the side that lets him drive
+    // him the drawn way; otherwise hold the spot.
+    const reach = this.defenders()
+      .filter((d) => !d.engagedWith && this.t >= d.shedImmuneUntil && dist(d.pos, p.pos) < 2.5)
+      .sort((a, b) => dist(a.pos, p.pos) - dist(b.pos, p.pos))[0];
+    if (reach) return this.steer(p, sub(reach.pos, scale(this.driveDir(p), 0.8)));
+    return this.steer(p, end, 0.6);
   }
 
   /**
@@ -1198,7 +1217,7 @@ export class PlaySim {
     }
 
     // At the line: hit the hole picked at the handoff.
-    if (this.offPlay.type === 'run' && p.slot === 'RB' && p.pos.x < this.los - 0.5 && this.t < this.handoffT + 0.4) {
+    if (this.offPlay.type === 'run' && p.slot === this.runSlot && p.pos.x < this.los - 0.5 && this.t < this.handoffT + 0.4) {
       if (this.holeY === null) this.holeY = this.pickHole(p);
       return this.steer(p, vec(this.los + 3, this.holeY));
     }
@@ -1252,7 +1271,7 @@ export class PlaySim {
     for (let deg = -80; deg <= 80; deg += 10) {
       const dir = fromAngle((deg * Math.PI) / 180);
       let score = dir.x * 1.2;
-      if (this.offPlay.type === 'run' && p.slot === 'RB' && p.pos.x < this.los + 2) {
+      if (this.offPlay.type === 'run' && p.slot === this.runSlot && p.pos.x < this.los + 2) {
         // Near the line, prefer the chosen gap but cut back if it's clogged.
         const laneY = this.holeY ?? this.offPlay.runLaneY ?? FIELD.center;
         score -= Math.abs(p.pos.y + dir.y * 2 - laneY) * 0.08;
@@ -1315,7 +1334,7 @@ export class PlaySim {
     if (this.offPlay.type === 'run') {
       // Once a defender reads run, everyone attacks the back (blockers permitting).
       if (this.t >= d.readAt || d.assignment?.kind === 'rush') {
-        const back = runner ?? this.p('RB');
+        const back = runner ?? this.p(this.runSlot);
         // Back still behind the line: attack downhill and fill the hole instead of waiting.
         if (back.pos.x < this.los + 1 && d.pos.x > this.los + 1.5) {
           return this.steer(d, vec(this.los + 1, back.pos.y + back.vel.y * 0.3), 1, false);
@@ -1431,7 +1450,7 @@ export class PlaySim {
     const react = this.reaction(d);
     const threats: { r: SimPlayer; score: number }[] = [];
     for (const r of this.offense_()) {
-      if (!this.isRouteRunner(r) && !(this.offPlay.type === 'run' && r.slot === 'RB')) continue;
+      if (!this.isRouteRunner(r) && !(this.offPlay.type === 'run' && r.slot === this.runSlot)) continue;
       const seen = this.pastAt(r, react);
       if (dist(seen, home) > a.radius * 1.25) continue;
       threats.push({ r, score: a.deep ? seen.x : -dist(seen, home) });
@@ -1479,7 +1498,8 @@ export class PlaySim {
         const c = this.carrier();
         // QB and back are allowed to overlap for the handoff exchange.
         const exchanging = this.offPlay.type === 'run' && (this.handoffT < 0 || this.t < this.handoffT + 0.6);
-        if (exchanging && ((a.slot === 'QB' && b.slot === 'RB') || (a.slot === 'RB' && b.slot === 'QB'))) continue;
+        const rs = this.runSlot;
+        if (exchanging && ((a.slot === 'QB' && b.slot === rs) || (a.slot === rs && b.slot === 'QB'))) continue;
         const d = sub(b.pos, a.pos);
         const l = len(d);
         if (l >= minGap) continue;
@@ -1509,15 +1529,14 @@ export class PlaySim {
       if (!this.isBlocker(b) || b.engagedWith || this.t < b.stunnedUntil) continue;
       // A pulling lineman slips past the line and only blocks once he gets to the hole.
       if (run && !b.pullArrived && this.offPlay.pullers?.includes(b.slot as OffSlot)) continue;
-      // A drawn block runs his path first (only stopping for a defender who has broken into
-      // the backfield in front of him), then only takes on his man (anyone, if he has none).
-      const pathed = run && !!this.blockPath(b);
+      // A drawn block runs his whole line before he blocks anyone.
+      const path = run ? this.blockPath(b) : null;
       for (const d of this.defenders()) {
         if (d.engagedWith || d.shedMove || this.t < d.shedImmuneUntil) continue;
         if (!run && !this.isRusher(d)) continue;
         if (!this.onBlockSide(b, d)) continue;
-        if (pathed && !b.pullArrived && d.pos.x > this.los - 0.5) continue;
-        if (pathed && b.pullArrived && b.blockTarget && d !== b.blockTarget) continue;
+        // On his way he slips past defenders; at the end he takes on whoever is in front of him.
+        if (path && (!b.pullArrived || dot(norm(sub(d.pos, b.pos)), this.driveDir(b)) < -0.6)) continue;
         // In pass pro a blocker stays on his man rather than grabbing whoever is closest.
         const mine = b.blockTarget;
         if (!run && mine && d !== mine && !mine.engagedWith && this.isRusher(mine)) continue;
@@ -1548,7 +1567,7 @@ export class PlaySim {
       }
       if (this.t >= d.nextShedAt && this.shedAttempt(d, b)) continue;
       const lev = d.s.blockShedding * 0.6 + d.s.strength * 0.4 - (b.s.blocking * 0.6 + b.s.strength * 0.4);
-      const goal = run ? this.p('RB') : c ?? this.p('QB');
+      const goal = run ? this.p(this.runSlot) : c ?? this.p('QB');
       const dir = norm(sub(goal.pos, d.pos));
       const edge = Math.tanh(lev / 35);
       if (run) {
@@ -1578,7 +1597,7 @@ export class PlaySim {
   private shedAttempt(d: SimPlayer, b: SimPlayer): boolean {
     const run = this.offPlay.type === 'run';
     const c = this.carrier();
-    const goal = run ? this.p('RB') : c ?? this.p('QB');
+    const goal = run ? this.p(this.runSlot) : c ?? this.p('QB');
     const toGoal = norm(sub(goal.pos, d.pos));
     // Facing the offense, "left" and "right" are the two sides of the blocker.
     const facing = vec(-1, 0);
@@ -1919,6 +1938,7 @@ export class PlaySim {
       airYards: this.airYards,
       brokenTackles: this.brokenTackles,
       duration: Math.round(this.t * 100) / 100,
+      snapT: Math.round(this.snapT * 100) / 100,
       events: this.events,
       frames: this.opts.record ? this.frames : undefined,
     };

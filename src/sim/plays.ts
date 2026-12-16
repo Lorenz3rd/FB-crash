@@ -39,6 +39,14 @@ export interface OffensivePlay {
   runLaneY?: number;
   /** Run plays: spots the back runs through before the handoff (e.g. a counter step), in order. */
   rbPath?: Spot[];
+  /** Run plays: who takes the handoff (default the RB; a receiver makes it a jet sweep or end-around). */
+  carrier?: OffSlot;
+  /**
+   * Pre-snap motion: one player moves through these spots (dx from the line, y across) before
+   * the snap. The ball is snapped as he nears the last spot, so he is still moving at the snap.
+   * His route is measured from the last spot.
+   */
+  motion?: { slot: OffSlot; path: Spot[] };
   /** Run plays: where the QB hands the ball to the back. Default: just behind the line in the run lane. */
   handoff?: Spot;
   /** Run plays: linemen who pull behind the line to the hole and kick out the first defender there. */
