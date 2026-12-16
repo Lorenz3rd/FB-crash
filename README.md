@@ -55,7 +55,7 @@ Every character has nine stats:
 | defensiveInsight | Decision quality on defense: chase angles, biting on route breaks, which receiver to cover in a zone |
 | strength | Blocking and shedding power, breaking tackles, falling forward |
 | speed | Top speed: 1 speed = 7 yd/s up to 99 speed = 12 yd/s, in a straight line (a 45 lineman runs about 9.2, an 86 receiver about 11.3) |
-| agility | Cutting, route breaks, mirroring receivers, getting off blocks |
+| agility | Cutting, route breaks, mirroring receivers, flipping the hips in coverage, getting off blocks |
 | catch | Hands: catching, interceptions, ball security |
 | throw | Arm: ball speed, max distance and accuracy |
 | tackle | Bringing ball carriers down, getting off blocks |
@@ -65,7 +65,7 @@ The simulation works with finer-grained attributes, each a mix of the nine stats
 
 | Attribute | Made from | Used for |
 | --- | --- | --- |
-| acceleration | 60% speed, 40% agility | How quickly they reach top speed |
+| acceleration | 60% speed, 40% agility | How quickly they reach top speed (about 0.6 s for a receiver to 0.8 s for a lineman from a standstill); everyone brakes 1.5x faster than they speed up |
 | awareness | Offensive Insight on offense, Defensive Insight on defense | Reaction time: get-off, reading run vs pass, working through reads, feeling pressure, picking up the ball |
 | throw power / accuracy | throw | Ball speed and distance / how close throws land to the aim point, and placing the ball away from the nearest defender |
 | route running | 40% agility, 40% catch, 20% speed | Speed kept through route breaks (receivers brake into each cut) |
@@ -85,31 +85,31 @@ Insight makes players feel human: they don't always make the optimal decision. E
 
 **Defensive Insight**
 - **Pursuing defenders** choose a chase angle. A bad read under- or over-runs the ball carrier.
-- **Coverage defenders** decide whether to trust a receiver's route break. A bad read bites and keeps running the wrong way for half a second. High-Insight man defenders also read the route and sit on where the receiver is headed, not just where he is.
+- **Coverage defenders** decide whether to trust a receiver's route break. A bad read bites and keeps running the wrong way for half a second. High-Insight man defenders also read the route and sit on where the receiver is headed, not just where he is, and flip their hips to run with a vertical route earlier.
 - **Zone defenders** decide which receiver in their area to cover.
 
 Offensive Insight tests (`npm run insight-test`, 1,000 plays per row, full tables in [docs/sim-results.md](docs/sim-results.md)):
 
 | Running back (Inside Run vs Cover 3) | Avg | Middle 50% | Stuffed (≤1 yd) | Runs into a teammate |
 | --- | --- | --- | --- | --- |
-| Low stats, high Insight | 3.5 | 2.1 to 4 | 10% | 10% |
-| Low stats, low Insight | 1.8 | 1.2 to 2.4 | 18% | 18% |
-| High stats, high Insight | 13.4 | 3.7 to 8.8 | 7% | 20% |
-| High stats, low Insight | 5.0 | 2.4 to 5.8 | 8% | 21% |
+| Low stats, high Insight | 3.0 | 2.2 to 3.6 | 10% | 10% |
+| Low stats, low Insight | 1.7 | 1.2 to 2.3 | 19% | 20% |
+| High stats, high Insight | 7.8 | 3.7 to 7.7 | 6% | 17% |
+| High stats, low Insight | 3.5 | 2.2 to 4.4 | 9% | 27% |
 
-| QB Insight (Quick Slants vs Cover 1) | Forced into coverage | Completion % | Interception % |
-| --- | --- | --- | --- |
-| 15 | 44% | 26% | 14% |
-| 95 | 6% | 59% | 3% |
+| QB Insight (Quick Slants vs Cover 1) | Forced into coverage | Completion % | Interception % | Avg yds |
+| --- | --- | --- | --- | --- |
+| 15 | 42% | 40% | 11% | 3.2 |
+| 95 | 7% | 46% | 7% | 4.9 |
 
 | QB Insight (Press Blitz) | Play | Avg yds | Fail % | Boom % | Hot read thrown | Sacks |
 | --- | --- | --- | --- | --- | --- | --- |
-| 95 | Quick Slants | 5.8 | 43% | 27% | 89% | 5% |
-| 15 | Quick Slants | 2.0 | 72% | 7% | 6% | 11% |
-| 95 | Deep Shot | 5.9 | 33% | 21% | 89% | 7% |
-| 15 | Deep Shot | -3.9 | 87% | 6% | 6% | 68% |
+| 95 | Quick Slants | 4.7 | 45% | 9% | 89% | 4% |
+| 15 | Quick Slants | 2.7 | 60% | 6% | 6% | 8% |
+| 95 | Deep Shot | 5.2 | 28% | 11% | 89% | 7% |
+| 15 | Deep Shot | -3.2 | 82% | 6% | 6% | 68% |
 
-Defensive Insight (every defender at 15 vs 95): Deep Shot vs Cover 1 drops from 12.7 to 2.1 yards a play, Inside Run vs Cover 3 from 8.4 to 2.1. Full table in [docs/sim-results.md](docs/sim-results.md).
+Defensive Insight (every defender at 15 vs 95): Deep Shot vs Cover 1 drops from 18.5 to 4.6 yards a play, Inside Run vs Cover 3 from 6.3 to 2.0. Full table in [docs/sim-results.md](docs/sim-results.md).
 
 ## Play calls
 
@@ -137,7 +137,7 @@ Plays are plain data in `src/sim/plays.ts`, so new ones can be added without tou
 `src/sim/engine.ts` steps the play 20 times a second:
 
 1. **Decide.** The QB reads his progression and judges how open each receiver is (less aware QBs misjudge it). Pressure, if he notices it, makes him throw early or throw it away. On runs, the QB and back meet for the handoff.
-2. **Move.** Every player picks a target based on their job: route, block, rush, man or zone coverage, pursuit, or running with the ball. Speed, acceleration and agility limit how they get there.
+2. **Move.** Every player picks a target based on their job: route, block, rush, man or zone coverage, pursuit, or running with the ball. Speed, acceleration and agility limit how they get there; stopping and planting is quicker than speeding up. A man defender starts in a backpedal (about half speed going backwards) and has to flip his hips to run with a receiver going deep, which takes about 0.4 to 0.6 seconds depending on agility.
 3. **Block.** On passes the line counts the rushers before the snap and each blocker takes one man, sliding to the rushers with the shortest path to the QB. With four rushers, the one coming from farthest away is left for the QB's hot read. With two, the center doubles the more dangerous one. Once a defender is engaged, he makes discrete moves to get off the block: slip by on the left, slip by on the right, or bull-rush straight through. Side moves use his shedding and agility, the bull rush his shedding and strength, each rolled against the blocker's Block and Strength. Defensive Insight picks the right move (usually the side toward the ball). A win puts him past the blocker; a loss means he resets (about 0.65 to 0.9 seconds, quicker for agile defenders) before trying again. Between moves the winner of the rep gains ground.
 4. **Ball.** The QB throws to where the receiver will be when the ball gets there (he knows the route, including how much speed the receiver loses at each break). Accurate QBs put the ball on the side away from the nearest defender; throws land near the aim point (accuracy), and the further off target, the harder the catch. Defenders under the flight path can bat or pick it. At arrival, the nearest receiver and defender contest it using catching and coverage; a defender within about 1.8 yards of the catch point makes it harder.
 5. **Tackle.** When a free defender reaches the ball carrier, the runner either jukes (agility) or tries to run through him (strength), rolled against the defender's tackling. The angle matters: a defender flying in from the front or side can be juked, a runner with momentum can run through an arm tackle from the side or behind, nobody jukes a man chasing from behind, and a big head-on hit is the hardest to survive. Offensive Insight decides how often the runner picks the better move. Nearby defenders help the tackler. Tackled runners fall forward based on strength. Blocked defenders can still try an arm tackle as the runner squeezes by.
@@ -148,16 +148,16 @@ Every play uses a seeded random generator, so the same seed always gives the sam
 
 See [docs/sim-results.md](docs/sim-results.md). In short:
 
-- Inside Run gains about 3 to 4.5 yards a carry against Cover 1 and Cover 3 and gets stuffed by the blitz.
-- Quick Slants are best against Cover 3 (about 56% completions, 4.9 yards a play).
-- Deep Shot hits big plays against Cover 1 (18% go 15+ yards) and is forced into checkdowns by Cover 3. Against the blitz, a QB who reads the hot route avoids most sacks; one who misses it gets sacked often.
+- Inside Run gains under 3 yards a carry against Cover 1 and Cover 3 and gets stuffed by the blitz.
+- Quick Slants are best against Cover 3 (about 61% completions, 5.4 yards a play).
+- Deep Shot hits big plays against Cover 1 (21% go 15+ yards) and is forced into checkdowns by Cover 3. Against the blitz, a QB who reads the hot route avoids most sacks; one who misses it gets sacked often.
 - Changing player stats moves results the way you'd expect (faster receivers, more accurate QBs, better corners, blockers and tacklers, higher Defensive Insight).
 
 ## Known tuning issues
 
-- Completion rates are on the low side since the 7 to 12 yd/s speed scale (Quick Slants vs Cover 1 about 46%), mostly from tightly contested catches.
-- With hot reads in, faster blitzing linebackers add fewer sacks against a 75 Insight QB (he sees them coming sooner).
-- Defensive Insight has only a small effect against Quick Slants (the QB just throws to whoever is open).
+- Runs are weak since acceleration was raised (average backs about 3 yards a carry vs Cover 3); defenders close on the ball faster.
+- Quick Slants vs Cover 1 is tight for every QB (about 48% completions); high Insight mostly helps by avoiding interceptions.
+- Defensive Insight slightly helps the offense on Quick Slants vs Cover 3 (the QB just throws to whoever is open).
 - Two-man rushes almost never produce sacks; the third lineman always picks up the free rusher.
 
 ## Project layout

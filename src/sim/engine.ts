@@ -109,6 +109,8 @@ interface SimPlayer {
   /** Coverage defenders: last route break they reacted to, and how long they're fooled by it. */
   cutHandled: number;
   fooledUntil: number;
+  /** Man coverage: when the defender finished turning his hips to run with the receiver (Infinity = still backpedalling). */
+  hipsTurnedAt: number;
   fooledVel: Vec;
   /** Seconds after the snap before this player moves (aware players get off faster). */
   getOff: number;
@@ -139,7 +141,19 @@ interface ThrowOption {
 // ---- Stat → physical value conversions (all in yards and seconds) ----
 const topSpeed = (s: Attributes) => 7 + ((clamp(s.speed, 1, 99) - 1) / 98) * 5; // 1 speed = 7 yd/s, 99 speed = 12 yd/s
 // Faster players also get going and change direction harder, so speed doesn't make them clumsy.
-const accelRate = (s: Attributes) => (5 + (s.acceleration / 100) * 7) * (topSpeed(s) / 9.5);
+/** Snappier than real life on purpose: players hit top speed in well under a second. */
+const ACCEL_SCALE = 1.5;
+/** Planting and stopping is quicker than speeding up. */
+/** Separation (yards) at which a later read is open enough to take right away. */
+const WIDE_OPEN = 3.5;
+/** Seconds for an average defender to flip his hips and run (agile ones are quicker). */
+const HIP_TURN = 0.7;
+/** Backpedal speed as a share of top speed. */
+const BACKPEDAL = 0.5;
+/** Extra time (s) a trailing defender needs to get around the receiver to a ball thrown in front of him. */
+const TRAIL = 0.3;
+const BRAKE = 1.5;
+const accelRate = (s: Attributes) => ACCEL_SCALE * (5 + (s.acceleration / 100) * 7) * (topSpeed(s) / 9.5);
 const ballSpeed = (s: Attributes) => 15 + (s.throwPower / 100) * 11;
 const maxThrow = (s: Attributes) => 35 + (s.throwPower / 100) * 30;
 const p01 = (n: number) => n / 100;
@@ -156,7 +170,7 @@ const HOT_ETA = 1.0;
 const ROUTE_READ = 0.5; // how much a 100 Defensive Insight defender plays the route instead of the receiver
 const CONTEST = 1.8; // yards: a defender this close to the catch point contests it
 const PLACEMENT = 0.8; // yards an accurate QB leads the receiver away from his defender
-const FORCED_PULL = 0.6; // how far a forced throw drifts toward the covering defender
+const FORCED_PULL = 0.85; // how far a forced throw drifts toward the covering defender
 const SHED_PASS = 0.04; // base chance per move for a rusher vs a lineman in pass pro
 const SHED_RUN = 0.08; // ... vs a run blocker
 const SHED_SPACE = 0.25; // ... vs a receiver blocking in space
@@ -249,6 +263,7 @@ export class PlaySim {
       cutAt: -1,
       cutHandled: -1,
       fooledUntil: -1,
+      hipsTurnedAt: Infinity,
       fooledVel: vec(0, 0),
       getOff: clamp(this.rng.normal(0.2 - p01(attrs.awareness) * 0.15, 0.07), 0, 0.4),
       history: [],
@@ -537,7 +552,10 @@ export class PlaySim {
       // Sharp cuts cost more for less agile players.
       if (cos < 0.5) a *= 0.45 + 0.55 * p01(p.s.agility);
     }
-    return add(vel, clampLen(sub(desired, vel), a * this.dt));
+    const change = sub(desired, vel);
+    // Slowing down (shedding speed along the current direction) is quicker than speeding up.
+    if (curSpeed > 0.5 && change.x * vel.x + change.y * vel.y < 0) a *= BRAKE;
+    return add(vel, clampLen(change, a * this.dt));
   }
 
   private move(p: SimPlayer, desired: Vec) {
@@ -649,7 +667,7 @@ export class PlaySim {
           .reduce((a, d) => (dist(d.pos, r.pos) < dist(a.pos, r.pos) ? d : a));
         const behind = sub(worst.aim, scale(norm(r.vel), 0.6));
         const lateAim = lerp(behind, add(cover.pos, scale(cover.vel, worst.flightTime)), FORCED_PULL);
-        this.throwBall(qb, { ...worst, aim: lateAim, airDist: dist(qb.pos, lateAim) }, pressured);
+        this.throwBall(qb, { ...worst, aim: lateAim, airDist: dist(qb.pos, lateAim) }, pressured, false);
         // He stared it down the whole way, so the defense breaks on the ball instantly.
         for (const d of this.defenders()) d.reactAt = this.t;
         return;
@@ -659,6 +677,11 @@ export class PlaySim {
     if (readIdx >= 0 && readIdx < reads.length) {
       const current = options[readIdx];
       if (perceived(current) >= wanted(current)) return this.throwBall(qb, current, pressured);
+      // A receiver later in the progression who is wide open (usually the checkdown with
+      // nobody near him) catches the QB's eye before the defense closes on him, unless the
+      // QB is locked onto one receiver (a bad decision this play).
+      const wideOpen = this.forceThrowAt === null ? options.find((o, i) => i > readIdx && perceived(o) >= WIDE_OPEN) : undefined;
+      if (wideOpen) return this.throwBall(qb, wideOpen, pressured);
     }
 
     const best = options.reduce((a, b) => (perceived(b) > perceived(a) ? b : a));
@@ -764,7 +787,15 @@ export class PlaySim {
       // The defender keeps moving the way he's going until he reacts to the throw, then breaks on it.
       const react = this.reaction(d) + 0.1;
       const afterReact = add(d.pos, scale(d.vel, react));
-      const reach = react + Math.max(0, dist(afterReact, aim) - 0.8) / d.maxSpeed;
+      let reach = react + Math.max(0, dist(afterReact, aim) - 0.8) / d.maxSpeed;
+      // A defender trailing the receiver (behind him, running the same way) has to get around
+      // him to play a ball thrown out in front: the receiver is between him and the ball.
+      const rDir = len(r.vel) > 3 ? norm(r.vel) : null;
+      if (rDir) {
+        const behind = -((d.pos.x - r.pos.x) * rDir.x + (d.pos.y - r.pos.y) * rDir.y);
+        const sameWay = len(d.vel) > 3 && (d.vel.x * rDir.x + d.vel.y * rDir.y) / len(d.vel) > 0.7;
+        if (behind > 0.3 && sameWay && airDist > 15) reach += TRAIL;
+      }
       sep = Math.min(sep, (reach - T) * d.maxSpeed * 0.6);
       // Defenders sitting in the throwing lane.
       const seg = distToSegment(d.pos, qb.pos, aim);
@@ -773,15 +804,15 @@ export class PlaySim {
     return { receiver: r, aim, flightTime: T, airDist, separation: sep };
   }
 
-  private throwBall(qb: SimPlayer, o: ThrowOption, pressured: boolean) {
+  private throwBall(qb: SimPlayer, o: ThrowOption, pressured: boolean, place = true) {
     const acc = p01(qb.s.throwAccuracy);
-    const sigma = (0.3 + o.airDist * 0.035) * (2.1 - 1.6 * acc) * (pressured ? 1.3 : 1);
+    const sigma = (0.3 + o.airDist * 0.025) * (2.1 - 1.6 * acc) * (pressured ? 1.3 : 1);
     // Ball placement: an accurate QB throws to the side away from the nearest defender.
     let aim = o.aim;
     const cover = this.defenders()
       .filter((d) => !d.engagedWith)
       .reduce<SimPlayer | null>((a, d) => (!a || dist(d.pos, o.aim) < dist(a.pos, o.aim) ? d : a), null);
-    if (cover && dist(cover.pos, o.aim) < 3) aim = add(o.aim, scale(norm(sub(o.aim, cover.pos)), PLACEMENT * acc * acc));
+    if (place && cover && dist(cover.pos, o.aim) < 3) aim = add(o.aim, scale(norm(sub(o.aim, cover.pos)), PLACEMENT * acc * acc));
     const landing = vec(aim.x + this.rng.normal(0, sigma), clamp(aim.y + this.rng.normal(0, sigma), -2, FIELD.width + 2));
     this.ball = {
       state: 'air',
@@ -883,7 +914,7 @@ export class PlaySim {
       // Brake into the break so he can make the cut (and into the last spot on short routes).
       const settleAtEnd = st.idx === p.route.length - 1 && wp.x - this.los < 6;
       const vCut = settleAtEnd ? 0.5 : this.cutSpeed(p, st.idx, dir);
-      const sp = Math.min(p.maxSpeed, Math.sqrt(vCut * vCut + 2 * p.accel * 0.8 * Math.max(0, len(d) - 0.7)));
+      const sp = Math.min(p.maxSpeed, Math.sqrt(vCut * vCut + 2 * p.accel * BRAKE * 0.8 * Math.max(0, len(d) - 0.7)));
       return scale(dir, sp);
     }
     // Short routes (checkdowns, flats) settle and wait; longer routes keep running.
@@ -1148,7 +1179,24 @@ export class PlaySim {
     const cushion = d.pos.x - seen.x;
     if (cushion > 6) spot.x = Math.max(spot.x, d.pos.x);
     else if (seen.x - this.los > 7) spot.x = Math.max(spot.x, seen.x + 1.5); // deep: stay on top
-    return this.track(d, spot, seenVel);
+    return this.hipTurn(d, target, this.track(d, spot, seenVel));
+  }
+
+  /**
+   * A man defender starts facing the QB and backpedals. To run with a receiver going deep he
+   * has to flip his hips, which takes a moment (quicker for agile defenders). High Defensive
+   * Insight defenders see the vertical release coming and flip earlier.
+   */
+  private hipTurn(d: SimPlayer, target: SimPlayer, desired: Vec): Vec {
+    if (this.t >= d.hipsTurnedAt) return desired;
+    if (d.hipsTurnedAt === Infinity) {
+      const cushion = d.pos.x - target.pos.x;
+      const trigger = 0.5 + 2 * p01(d.s.defensiveInsight);
+      if (cushion < trigger || target.pos.x - this.los > 8) d.hipsTurnedAt = this.t + HIP_TURN * (1.3 - 0.8 * p01(d.s.agility));
+    }
+    // Backpedalling (or mid-turn): he gives no ground toward the line and can't get depth at full speed yet.
+    const back = d.maxSpeed * BACKPEDAL;
+    return vec(clamp(desired.x, 0, back), desired.y);
   }
 
   private zoneCoverage(d: SimPlayer, a: Extract<DefAssignment, { kind: 'zone' }>): Vec {
@@ -1409,7 +1457,9 @@ export class PlaySim {
     if (r && rd < 1.6) {
       let pCatch = 0.6 + 0.38 * p01(r.s.catching) - Math.max(0, rd - 0.5) * 0.35;
       // An off-target ball makes him adjust and reach (behind him, at his feet, over his head).
-      pCatch -= Math.min(0.45, Math.max(0, (this.ball.miss ?? 0) - 0.5) * 0.3);
+      // Longer flights give him more time to track it and adjust.
+      const flight = this.ball.arriveT - this.ball.launchT;
+      pCatch -= Math.min(0.45, (Math.max(0, (this.ball.miss ?? 0) - 0.5) * 0.4) / (1 + flight));
       // A defender in tight contests the catch; the closer and better in coverage, the harder it is.
       if (d && dd < CONTEST) pCatch -= ((CONTEST - dd) / CONTEST) * (0.05 + 0.6 * p01(d.s.coverage)) * (dd < rd ? 1.2 : 0.85);
       pCatch = clamp(pCatch, 0.03, 0.97);
