@@ -215,6 +215,32 @@ describe('play designer: drawn plays in the simulation', () => {
     expect(drift / engaged).toBeGreaterThan(0.3);
   });
 
+  it('a motion man with a drawn block runs his line, finds someone to block, and never jumps', () => {
+    // X motions in behind the line, then runs a drawn block up through the edge.
+    const play: OffensivePlay = {
+      ...findOffense('inside-run'),
+      id: 'motion-block',
+      motion: { slot: 'X', path: [{ dx: -1.5, y: 10 }, { dx: -1.5, y: 15 }] },
+      blockPaths: { X: [{ dx: 1.5, y: 17 }, { dx: 4, y: 19 }] },
+    };
+    let plays = 0;
+    let blocked = 0;
+    for (const d of ['cover-1', 'cover-3', 'blitz']) {
+      for (let seed = 1; seed <= 20; seed++) {
+        const r = simulatePlay(offense, defense, play, findDefense(d), { seed, record: true });
+        plays++;
+        const xs = r.frames!.map((f) => ({ t: f.t, p: f.players.find((p) => p.slot === 'X')! }));
+        if (xs.some((x) => x.p.engaged)) blocked++;
+        for (let i = 1; i < xs.length; i++) {
+          const dt = xs[i].t - xs[i - 1].t;
+          if (dt < 0.01) continue;
+          expect(Math.hypot(xs[i].p.x - xs[i - 1].p.x, xs[i].p.y - xs[i - 1].p.y) / dt).toBeLessThan(15);
+        }
+      }
+    }
+    expect(blocked).toBeGreaterThan(plays * 0.75);
+  });
+
   it('motion moves a receiver before the snap, and a receiver can take the handoff', () => {
     // Jet sweep: Z motions in behind the line, takes the handoff from the QB under center and runs left.
     const d = emptyDiagram('Jet Sweep');
