@@ -201,3 +201,29 @@ describe('run reads', () => {
     expect(vs(95)).toBeLessThan(vs(15) - 2);
   });
 });
+
+/** QB scrambles: mobile QBs break the pocket more often, and a QB who tucks it becomes a runner. */
+describe('QB scrambles', () => {
+  const plays = (speed: number) => {
+    const o = withStats(offense, ['QB'], { speed, agility: speed });
+    const out = [];
+    for (const off of OFFENSIVE_PLAYS.filter((p) => p.type === 'pass'))
+      for (const d of ['blitz', 'cover-1', 'cover-3'])
+        for (let seed = 1; seed <= 25; seed++) out.push(simulatePlay(o, defense, off, findDefense(d), { seed }));
+    return out;
+  };
+  const scrambled = (r: { events: { text: string }[] }) => r.events.some((e) => e.text === 'QB scrambles out of the pocket');
+
+  it('fast, agile QBs scramble more than slow ones', () => {
+    const slow = plays(30).filter(scrambled).length;
+    const fast = plays(95).filter(scrambled).length;
+    expect(fast).toBeGreaterThan(slow * 3);
+    expect(fast).toBeGreaterThan(5);
+  });
+
+  it('a QB who tucks it and runs is a runner, not a sack', () => {
+    const runs = plays(95).filter((r) => r.events.some((e) => e.text === 'QB tucks it and runs'));
+    expect(runs.length).toBeGreaterThan(3);
+    for (const r of runs) expect(['run', 'fumble']).toContain(r.kind);
+  });
+});
