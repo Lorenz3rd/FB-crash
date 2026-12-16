@@ -299,7 +299,8 @@ export class PlaySim {
     for (const slot of OFF_SLOTS) {
       const spot = this.offPlay.formation[slot];
       const sp = this.makePlayer(slot, 'off', this.offense[slot], vec(los + spot.dx, spot.y));
-      const route = this.offPlay.type === 'pass' ? this.offPlay.routes?.[slot] : undefined;
+      // Run plays: receivers can run decoy routes; the back follows rbPath instead.
+      const route = this.offPlay.type === 'pass' || slot !== 'RB' ? this.offPlay.routes?.[slot] : undefined;
       if (route) {
         const inward = sp.pos.y <= FIELD.center ? 1 : -1;
         sp.route = route.map((r) => vec(los + r.dx, clamp(sp.pos.y + inward * r.in, 4, FIELD.width - 4)));
@@ -318,6 +319,14 @@ export class PlaySim {
     }
     if (this.offPlay.type === 'run') this.assignRunBlocks();
     else {
+      // A man defender whose man stays in to block has nobody to cover, so he helps in the
+      // short middle instead (staying in to block costs the offense a receiver, not the defense a man).
+      for (const d of this.defenders()) {
+        const a = d.assignment;
+        if (a?.kind === 'man' && this.isBlocker(this.p(a.target))) {
+          d.assignment = { kind: 'zone', dx: Math.max(5, d.pos.x - this.los), y: clamp(d.pos.y, 12, FIELD.width - 12), radius: 7 };
+        }
+      }
       this.assignPassPro();
       this.pressJams();
     }
@@ -354,6 +363,15 @@ export class PlaySim {
     // The rushers with the shortest path to the QB get blocked first.
     const inside = [...rushers].sort((a, b) => dist(a.pos, qb.pos) - dist(b.pos, qb.pos));
     const picked = inside.slice(0, blockers.length).sort((a, b) => a.pos.y - b.pos.y);
+    // Backs or receivers who stay in to block pick up the rushers the line leaves free, nearest first.
+    const extras = this.offense_().filter((p) => this.isBlocker(p) && !blockers.includes(p));
+    const leftover = inside.slice(blockers.length);
+    for (const d of leftover) {
+      const free = extras.filter((e) => !e.blockTarget);
+      if (!free.length) break;
+      const e = free.reduce((a, b) => (dist(b.pos, d.pos) < dist(a.pos, d.pos) ? b : a));
+      e.blockTarget = d;
+    }
     if (picked.length === blockers.length) {
       blockers.forEach((b, i) => (b.blockTarget = picked[i]));
       return;
@@ -410,7 +428,10 @@ export class PlaySim {
       const c = this.p('C');
       pick(c, (d) => (d.pos.x - this.los < 8 && onSide(c, d) ? dist(d.pos, angles.C ? c.pos : lane) : Infinity));
     }
-    for (const slot of ['X', 'Z'] as const) pick(this.p(slot), (d) => dist(d.pos, this.p(slot).pos));
+    for (const slot of ['X', 'Z'] as const) {
+      const b = this.p(slot);
+      if (this.isBlocker(b)) pick(b, (d) => (onSide(b, d) ? dist(d.pos, b.pos) : Infinity));
+    }
   }
 
   // ------------------------------------------------------------- main loop
@@ -519,9 +540,13 @@ export class PlaySim {
   }
 
   private isBlocker(p: SimPlayer) {
-    if (p.side !== 'off' || p === this.carrier()) return false;
+    // (No ball yet while the play is being set up: nobody is carrying.)
+    if (p.side !== 'off' || (this.ball && p === this.carrier())) return false;
     if (p.slot === 'C' || p.slot === 'LG' || p.slot === 'RG') return true;
-    return this.offPlay.type === 'run' && (p.slot === 'X' || p.slot === 'Z');
+    // Everyone else without a route blocks: receivers on run plays, and on pass plays any
+    // back or receiver who stays in to protect. The QB never blocks, nor the back on a run.
+    if (p.slot === 'QB' || this.isRouteRunner(p)) return false;
+    return this.offPlay.type === 'pass' || p.slot !== 'RB';
   }
 
   private isRusher(p: SimPlayer) {
@@ -641,7 +666,7 @@ export class PlaySim {
     if (this.handoffT >= 0) return;
     const qb = this.p('QB');
     const rb = this.p('RB');
-    if (dist(qb.pos, rb.pos) < 1.3 || this.t > (this.offPlay.rbPath ? 1.8 : 1.1)) {
+    if (dist(qb.pos, rb.pos) < 1.3 || this.t > (this.offPlay.rbPath || this.offPlay.handoff ? 1.8 : 1.1)) {
       this.ball.carrier = rb;
       this.handoffT = this.t;
       this.log('Handoff to RB');
@@ -678,7 +703,7 @@ export class PlaySim {
     if (this.hotRead) {
       // Hot mode: get it out on time to whoever the blitz left open, preferring a receiver
       // past the line and taking the best available option if nobody downfield is open.
-      const reads = (this.offPlay.progression ?? []).map((s) => this.p(s));
+      const reads = this.readOrder();
       const options = reads.map((r) => this.evaluateThrow(qb, r)).filter((o) => o.separation > -90);
       // Prefer a receiver past the line (into the space the blitzers vacated) over a dump-off behind it.
       const value = (o: ThrowOption) => 2 * Math.min(o.separation, 3) + 0.25 * Math.max(0, o.aim.x - this.los) - (o.aim.x < this.los + 1 ? 1 : 0);
@@ -698,7 +723,12 @@ export class PlaySim {
     // Before the reads start, only a free rusher in the QB's face forces an early (hot) throw.
     if (this.t < readStart && !(pressured && this.t > 0.5)) return;
 
-    const reads = (this.offPlay.progression ?? []).map((s) => this.p(s));
+    const reads = this.readOrder();
+    if (!reads.length) {
+      // Nobody out on a route: he holds it, then throws it away.
+      if (this.t > readStart + 1.5) this.throwAway(qb);
+      return;
+    }
     const readTime = 0.75 - p01(qb.s.awareness) * 0.35;
     const readIdx = this.t < readStart ? -1 : Math.floor((this.t - readStart) / readTime);
 
@@ -756,6 +786,13 @@ export class PlaySim {
       if (perceived(best) > -0.4) return this.throwBall(qb, best, false);
       if (this.t > readStart + reads.length * readTime + 0.8) return this.throwAway(qb);
     }
+  }
+
+  /** The QB's progression: the play's read order, then any other route runners it leaves out. */
+  private readOrder(): SimPlayer[] {
+    const listed = (this.offPlay.progression ?? []).map((s) => this.p(s)).filter((p) => this.isRouteRunner(p));
+    const rest = this.offense_().filter((p) => this.isRouteRunner(p) && !listed.includes(p));
+    return [...listed, ...rest];
   }
 
   /** Seconds until the closest unaccounted-for rusher could reach the QB. */
@@ -930,10 +967,11 @@ export class PlaySim {
       const path = this.offPlay.rbPath ?? [];
       while (p.routeIdx < path.length) {
         const spot = vec(this.los + path[p.routeIdx].dx, path[p.routeIdx].y);
-        if (dist(p.pos, spot) > 0.8) return this.steer(p, spot);
+        // He runs through his spots at speed rather than pulling up at each one.
+        if (dist(p.pos, spot) > 0.8) return this.steer(p, spot, 1, false);
         p.routeIdx++;
       }
-      if (this.offPlay.handoff && this.handoffT < 0) return this.steer(p, this.meshPoint());
+      if (this.offPlay.handoff && this.handoffT < 0) return this.steer(p, this.meshPoint(), 1, false);
       return this.steer(p, vec(this.los - 1, this.offPlay.runLaneY ?? FIELD.center));
     }
     if (runner && runner !== p && this.passCompleted) {
@@ -1036,7 +1074,10 @@ export class PlaySim {
       const r = this.liveRunner();
       return r ? this.steer(p, add(r.pos, vec(4, 0)), 0.7) : this.steer(p, add(p.pos, vec(1, 0)), 0.5);
     }
-    return this.steer(p, vec(this.los - 1.5, p.pos.y), 0.4);
+    if (p.slot === 'C' || p.slot === 'LG' || p.slot === 'RG') return this.steer(p, vec(this.los - 1.5, p.pos.y), 0.4);
+    // A back or receiver in protection sets up beside the QB, on the side he started.
+    const side = p.start.y < qb.pos.y ? -1 : 1;
+    return this.steer(p, add(qb.pos, vec(1, side * 1.6)), 0.6);
   }
 
   /**
@@ -1459,7 +1500,7 @@ export class PlaySim {
     const leftDir = vec(0, -1);
     const lateral = goal.pos.y - d.pos.y;
     const inTrenches = b.slot === 'C' || b.slot === 'LG' || b.slot === 'RG';
-    const base = inTrenches ? (run ? SHED_RUN : SHED_PASS) : SHED_SPACE;
+    const base = !run ? SHED_PASS : inTrenches ? SHED_RUN : SHED_SPACE;
     const runnerNear = !!c && !(run && c.slot === 'QB') && dist(c.pos, d.pos) < 2.5;
 
     const sideSkill = d.s.blockShedding * 0.6 + d.s.agility * 0.4;

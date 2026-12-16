@@ -1,0 +1,188 @@
+import { describe, expect, it } from 'vitest';
+import {
+  blockCall,
+  DEFENSIVE_PLAYS,
+  diagramReadOrder,
+  emptyDiagram,
+  findDefense,
+  findOffense,
+  makeDefense,
+  makeOffense,
+  OFFENSIVE_PLAYS,
+  OffensivePlay,
+  parsePlay,
+  PlayDiagram,
+  simulatePlay,
+  toDiagram,
+  toPlay,
+  toTypeScript,
+  validate,
+} from '../src/sim';
+
+const offense = makeOffense('HOME');
+const defense = makeDefense('AWAY');
+const plain = <T>(x: T): T => JSON.parse(JSON.stringify(x));
+
+function slantGo(): PlayDiagram {
+  const d = emptyDiagram('Slant Go');
+  d.lines.X = { kind: 'route', pts: [{ dx: 3, y: 6 }, { dx: 9, y: 14 }] };
+  d.lines.Z = { kind: 'route', pts: [{ dx: 30, y: 34 }] };
+  d.lines.RB = { kind: 'block', pts: [{ dx: -3.5, y: 23.5 }] };
+  d.reads = ['Z', 'X'];
+  return d;
+}
+
+function powerLeft(): PlayDiagram {
+  const d = emptyDiagram('Power Left');
+  d.formation.QB = { dx: -1.5, y: 20 };
+  d.formation.RB = { dx: -5.5, y: 20 };
+  d.lines.RB = { kind: 'run', pts: [{ dx: -4.5, y: 18 }, { dx: -1, y: 15 }, { dx: 3, y: 14 }] };
+  d.lines.RG = { kind: 'block', pts: [{ dx: -2, y: 21 }, { dx: -2, y: 15 }, { dx: 0.5, y: 14.5 }] };
+  d.lines.LG = { kind: 'block', pts: [{ dx: 1.5, y: 15.5 }] };
+  d.lines.C = { kind: 'block', pts: [{ dx: 1.5, y: 18 }] };
+  d.lines.Z = { kind: 'route', pts: [{ dx: 12, y: 34 }, { dx: 16, y: 30 }] };
+  return d;
+}
+
+describe('play designer: converting drawings to playbook plays', () => {
+  it('every playbook play round-trips through the designer unchanged', () => {
+    for (const p of OFFENSIVE_PLAYS) {
+      const d = toDiagram(p);
+      expect(validate(d)).toEqual([]);
+      expect(plain(toPlay(d))).toEqual(plain(p));
+    }
+  });
+
+  it('a drawn pass play becomes routes, reads, drop and read timing', () => {
+    const play = toPlay(slantGo());
+    expect(play.type).toBe('pass');
+    expect(play.id).toBe('slant-go');
+    // "in" is toward the middle of the field: X (left side) moves +y, Z (right side) would move -y.
+    expect(play.routes!.X).toEqual([{ dx: 3, in: 0 }, { dx: 9, in: 8 }]);
+    expect(play.routes!.Z).toEqual([{ dx: 30, in: 0 }]);
+    expect(play.routes!.RB).toBeUndefined();
+    expect(play.progression).toEqual(['Z', 'X']);
+    expect(play.dropDx).toBe(-7.5); // first read is deep
+    expect(play.readStart).toBe(2); // go route: no break, so the latest read start
+    expect(play.angleBlocks).toEqual({ RB: 'right' });
+  });
+
+  it('unmarked route runners are read after the marked ones', () => {
+    const d = slantGo();
+    d.reads = ['X'];
+    expect(diagramReadOrder(d)).toEqual(['X', 'Z']);
+    d.reads = [];
+    expect(diagramReadOrder(d)).toEqual(['X', 'Z']);
+  });
+
+  it('a drawn run becomes a run lane, backfield path, pulls, angle blocks and decoy routes', () => {
+    const play = toPlay(powerLeft());
+    expect(play.type).toBe('run');
+    expect(play.runLaneY).toBeCloseTo(14.8, 1);
+    expect(play.rbPath).toEqual([{ dx: -4.5, y: 18 }]);
+    expect(play.pullers).toEqual(['RG']);
+    expect(play.angleBlocks).toEqual({ C: 'left', LG: 'left' });
+    expect(Object.keys(play.routes!)).toEqual(['Z']);
+    expect(play.progression).toBeUndefined();
+  });
+
+  it('designed plays round-trip too', () => {
+    for (const d of [slantGo(), powerLeft()]) {
+      const once = toPlay(d);
+      expect(plain(toPlay(toDiagram(once)))).toEqual(plain(once));
+    }
+  });
+
+  it('reads block arrows as straight, angled or pulls', () => {
+    const st = { dx: -0.6, y: 20 };
+    expect(blockCall(st, [{ dx: 1.4, y: 20 }])).toBe('straight');
+    expect(blockCall(st, [{ dx: 1.4, y: 18 }])).toBe('left');
+    expect(blockCall(st, [{ dx: 1.4, y: 22 }])).toBe('right');
+    expect(blockCall(st, [{ dx: -2, y: 19 }, { dx: -2, y: 14 }, { dx: 1, y: 14 }])).toBe('pull');
+  });
+
+  it('flags drawings that cannot be run', () => {
+    expect(validate(emptyDiagram())).toContain('Draw at least one pass route, or a run line for the back.');
+    const behind = emptyDiagram();
+    behind.lines.RB = { kind: 'run', pts: [{ dx: -3, y: 15 }] };
+    expect(validate(behind)).toContain("The back's run line has to reach the line of scrimmage.");
+    const stacked = slantGo();
+    stacked.formation.RB = { ...stacked.formation.QB };
+    expect(validate(stacked).some((m) => m.includes('on top of each other'))).toBe(true);
+    const offside = slantGo();
+    offside.formation.X.dx = 1;
+    expect(validate(offside)).toContain('X has to line up behind the line of scrimmage.');
+    const lineman = slantGo();
+    lineman.lines.C = { kind: 'route', pts: [{ dx: 5, y: 20 }] };
+    expect(validate(lineman)).toContain("C can't have a route line.");
+  });
+
+  it('exports as TypeScript and JSON that import back to the same play', () => {
+    const play = toPlay(slantGo());
+    const ts = toTypeScript(play);
+    expect(ts).toContain("type: 'pass'");
+    expect(ts).toContain("progression: ['Z', 'X']");
+    // The TypeScript is a valid object literal.
+    const evaluated = new Function(`return ${ts.replace(/,\s*$/, '')}`)() as OffensivePlay;
+    expect(plain(evaluated)).toEqual(plain(play));
+    expect(plain(parsePlay(JSON.parse(JSON.stringify(play))))).toEqual(plain(play));
+    expect(() => parsePlay({ name: 'x', type: 'kick' })).toThrow();
+  });
+});
+
+describe('play designer: drawn plays in the simulation', () => {
+  it('drawn plays run against every defense to sane, deterministic results', () => {
+    for (const d of [slantGo(), powerLeft()]) {
+      const play = toPlay(d);
+      for (const def of DEFENSIVE_PLAYS) {
+        for (let seed = 1; seed <= 25; seed++) {
+          const r = simulatePlay(offense, defense, play, def, { seed, record: true });
+          expect(Number.isFinite(r.yards)).toBe(true);
+          if (play.type === 'run') expect(r.passAttempted).toBe(false);
+          if (r.target) expect(['X', 'Z']).toContain(r.target);
+          expect(r).toEqual(simulatePlay(offense, defense, play, def, { seed, record: true }));
+        }
+      }
+    }
+  });
+
+  it('the QB throws to the read order the drawing marks', () => {
+    const d = slantGo();
+    const throwsTo = (slot: 'X' | 'Z', reads: PlayDiagram['reads']) => {
+      const play = toPlay({ ...d, reads });
+      let n = 0;
+      for (let seed = 1; seed <= 150; seed++) if (simulatePlay(offense, defense, play, findDefense('cover-1'), { seed }).target === slot) n++;
+      return n;
+    };
+    // A receiver gets more of the throws when he is read first than when he is read second.
+    expect(throwsTo('X', ['X', 'Z'])).toBeGreaterThan(throwsTo('X', ['Z', 'X']) + 10);
+    expect(throwsTo('Z', ['Z', 'X'])).toBeGreaterThan(throwsTo('Z', ['X', 'Z']));
+  });
+
+  it('a back who stays in to block cuts sacks against the blitz', () => {
+    const deep = findOffense('deep-shot');
+    const { RB: _, ...rest } = deep.routes!;
+    const maxProtect: OffensivePlay = { ...deep, routes: rest, progression: ['Z', 'X'] };
+    const sacks = (play: OffensivePlay) => {
+      let n = 0;
+      for (let seed = 1; seed <= 250; seed++) if (simulatePlay(offense, defense, play, findDefense('blitz'), { seed }).kind === 'sack') n++;
+      return n;
+    };
+    expect(sacks(maxProtect)).toBeLessThan(sacks(deep) * 0.7);
+  });
+
+  it('receivers with a route on a run play run it instead of blocking', () => {
+    const play = toPlay(powerLeft());
+    for (let seed = 1; seed <= 10; seed++) {
+      const r = simulatePlay(offense, defense, play, findDefense('cover-3'), { seed, record: true });
+      const z = r.frames!.map((f) => f.players.find((p) => p.slot === 'Z')!);
+      // Z heads straight downfield on his decoy route (he starts at x = 24.4, ball on the 25)
+      // and never locks onto a defender to block.
+      const t = Math.min(z.length - 1, 30); // 1.5 s in
+      expect(z[t].x - z[0].x).toBeGreaterThan(5);
+      expect(Math.abs(z[t].y - z[0].y)).toBeLessThan(1);
+      expect(z.some((p) => p.engaged)).toBe(false);
+      expect(r.passAttempted).toBe(false);
+    }
+  });
+});
