@@ -134,6 +134,8 @@ interface SimPlayer {
   /** Coverage defenders: last route break they reacted to, and how long they're fooled by it. */
   cutHandled: number;
   fooledUntil: number;
+  /** Run plays: how long a defender flows the wrong way after reading run (0 = he doesn't). */
+  runWrongFor: number;
   /** Man coverage: when the defender finished turning his hips to run with the receiver (Infinity = still backpedalling). */
   hipsTurnedAt: number;
   fooledVel: Vec;
@@ -166,11 +168,19 @@ interface ThrowOption {
 // ---- Stat → physical value conversions (all in yards and seconds) ----
 /** Run-read timing in seconds (see runReadTime). */
 const RUN_READ = {
-  box: 0.4,
-  secondary: 0.8,
-  insight: 0.6,
-  deep: 0.6,
-  motion: 0.4,
+  /** Read time of a perfect-Insight defender, plus how much slower the worst one is on average. */
+  fast: 0.2,
+  slowest: 1.8,
+  /** >1 keeps average defenders closer to the fast end. */
+  curve: 1.4,
+  /** Extra randomness (s, standard deviation) for the lowest Insight. */
+  spread: 0.45,
+  /** Chances, for the lowest Insight, of guessing run at the snap / flowing the wrong way first. */
+  guess: 0.25,
+  wrongWay: 0.5,
+  secondary: 0.25,
+  deep: 0.5,
+  motion: 0.3,
   boxDepth: 6,
 };
 const topSpeed = (s: Attributes) => 7 + ((clamp(s.speed, 1, 99) - 1) / 98) * 5; // 1 speed = 7 yd/s, 99 speed = 12 yd/s
@@ -304,6 +314,7 @@ export class PlaySim {
       cutAt: -1,
       cutHandled: -1,
       fooledUntil: -1,
+      runWrongFor: 0,
       hipsTurnedAt: Infinity,
       fooledVel: vec(0, 0),
       getOff: clamp(this.rng.normal(0.2 - p01(attrs.awareness) * 0.15, 0.07), 0, 0.4),
@@ -315,18 +326,27 @@ export class PlaySim {
   }
 
   /**
-   * Run plays: how long a defender takes to diagnose run and attack the ball. Defensive Insight
-   * does most of the work (Awareness a little). Box defenders see it first; defenders in the
-   * secondary have pass to respect, and deep zone players hold their zone a beat longer.
-   * Pre-snap motion makes everyone's read slower, low-Insight defenders most of all.
+   * Run plays: when a defender diagnoses run and attacks the ball. Defensive Insight drives it
+   * (Awareness a little): a 95 Insight linebacker is on it in about 0.2 s, every time; a 15
+   * Insight one takes about 2 s on average, and all over the place. Low-Insight defenders also
+   * sometimes guess (jumping the run at the snap: a great play if it's there) or flow the wrong
+   * way for a moment once they do read it (a boneheaded one). Defenders in the secondary have
+   * pass to respect and deep zone players hold their zone longer. Motion slows everyone down.
    */
   private runReadTime(d: SimPlayer, deep: boolean, los: number): number {
-    const slow = 0.75 * (1 - p01(d.s.defensiveInsight)) + 0.25 * (1 - p01(d.s.awareness));
+    const x = 0.85 * clamp((95 - d.s.defensiveInsight) / 80, 0, 1) + 0.15 * (1 - p01(d.s.awareness));
+    let t: number;
+    if (this.rng.chance(RUN_READ.guess * x)) {
+      t = this.rng.range(0.05, 0.25); // guesses run at the snap
+    } else {
+      t = Math.max(0.15, RUN_READ.fast + RUN_READ.slowest * Math.pow(x, RUN_READ.curve) + this.rng.normal(0, 0.04 + RUN_READ.spread * x));
+      if (this.rng.chance(RUN_READ.wrongWay * x)) d.runWrongFor = this.rng.range(0.4, 0.9);
+    }
     const box = d.pos.x - los < RUN_READ.boxDepth;
-    let t = (box ? RUN_READ.box : RUN_READ.secondary) + RUN_READ.insight * slow;
+    if (!box) t += RUN_READ.secondary;
     if (deep) t += RUN_READ.deep;
-    if (this.offPlay.motion) t += RUN_READ.motion * (0.4 + slow);
-    return t + this.rng.normal(0, 0.05);
+    if (this.offPlay.motion) t += RUN_READ.motion * (0.3 + x);
+    return t;
   }
 
   private setup() {
@@ -1379,9 +1399,26 @@ export class PlaySim {
       // Once a defender reads run, everyone attacks the back (blockers permitting).
       if (this.t >= d.readAt || d.assignment?.kind === 'rush') {
         const back = runner ?? this.p(this.runSlot);
+        // A bad read: he flows to the wrong side for a moment before he finds the ball.
+        if (d.assignment?.kind !== 'rush' && this.t < d.readAt + d.runWrongFor) {
+          const lane = this.offPlay.runLaneY ?? FIELD.center;
+          const going = Math.abs(back.vel.y) > 0.5 ? Math.sign(back.vel.y) : Math.sign(lane - back.pos.y) || 1;
+          return this.steer(d, vec(Math.max(this.los + 1, d.pos.x - 1), clamp(back.pos.y - going * 6, 2, FIELD.width - 2)), 1, false);
+        }
         // Back still behind the line: attack downhill and fill the hole instead of waiting.
         if (back.pos.x < this.los + 1 && d.pos.x > this.los + 1.5) {
-          return this.steer(d, vec(this.los + 1, back.pos.y + back.vel.y * 0.3), 1, false);
+          // Where to fill: a smart defender leads the back to the spot he can actually beat him
+          // to (so a slow one still gets in front of him); others aim just ahead of him.
+          let lead = 0.3;
+          if (this.rng.chance(optimalChance(d.s.defensiveInsight))) {
+            for (let k = 0.2; k <= 2; k += 0.1) {
+              lead = k;
+              const spot = vec(this.los + 1, back.pos.y + back.vel.y * k);
+              if (dist(d.pos, spot) <= d.maxSpeed * k * 0.85) break;
+            }
+          }
+          const y = clamp(back.pos.y + back.vel.y * lead, 1, FIELD.width - 1);
+          return this.steer(d, vec(this.los + 1, y), 1, false);
         }
         return this.pursue(d, back);
       }
