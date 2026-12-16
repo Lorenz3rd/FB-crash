@@ -435,7 +435,7 @@ export class PlaySim {
     const inside = [...rushers].sort((a, b) => dist(a.pos, qb.pos) - dist(b.pos, qb.pos));
     const picked = inside.slice(0, blockers.length).sort((a, b) => a.pos.y - b.pos.y);
     // Backs or receivers who stay in to block pick up the rushers the line leaves free, nearest first.
-    const extras = this.offense_().filter((p) => this.isBlocker(p) && !blockers.includes(p));
+    const extras = this.offense_().filter((p) => this.isBlocker(p) && !blockers.includes(p) && !this.blockPath(p));
     const leftover = inside.slice(blockers.length);
     for (const d of leftover) {
       const free = extras.filter((e) => !e.blockTarget);
@@ -779,7 +779,6 @@ export class PlaySim {
 
   /** Run plays: this blocker's drawn block path as field spots, or null. */
   private blockPath(b: SimPlayer): Vec[] | null {
-    if (this.offPlay.type !== 'run') return null;
     const path = this.offPlay.blockPaths?.[b.slot as OffSlot];
     return path?.length ? path.map((p) => vec(this.los + p.dx, p.y)) : null;
   }
@@ -1331,7 +1330,7 @@ export class PlaySim {
   private blockerBehavior(p: SimPlayer): Vec {
     if (this.t < p.stunnedUntil) return vec(0, 0);
     const run = this.runMode();
-    if (run && this.blockPath(p)) return this.pathBlockerBehavior(p, this.blockPath(p)!);
+    if (this.blockPath(p)) return this.pathBlockerBehavior(p, this.blockPath(p)!);
     if (this.offPlay.type === 'run' && this.offPlay.pullers?.includes(p.slot as OffSlot)) return this.pullerBehavior(p);
     const qb = this.p('QB');
     const free = this.defenders().filter((d) => !d.engagedWith);
@@ -1383,25 +1382,59 @@ export class PlaySim {
    * him the way the last leg of the line points.
    */
   private pathBlockerBehavior(p: SimPlayer, path: Vec[]): Vec {
-    while (p.routeIdx < path.length - 1 && dist(p.pos, path[p.routeIdx]) < 0.9) p.routeIdx++;
+    // Move on to the next spot once he reaches it or runs past it (a motion man arriving at
+    // speed, or a body in the way, shouldn't send him circling back for a spot he overran).
+    while (p.routeIdx < path.length - 1) {
+      const wp = path[p.routeIdx];
+      if (dist(p.pos, wp) >= 0.9 && dot(sub(p.pos, wp), this.pathLeg(p, path)) < 0) break;
+      p.routeIdx++;
+    }
     const end = path[path.length - 1];
     if (!p.pullArrived && p.routeIdx === path.length - 1) {
       // There, or close to it with a defender arriving at his spot: time to block.
       const meets = this.defenders().some((d) => !d.engagedWith && dist(d.pos, p.pos) < 1.8 && dist(d.pos, end) < 4);
-      if (dist(p.pos, end) < 1.2 || meets) p.pullArrived = true;
+      if (dist(p.pos, end) < 1.2 || meets || dot(sub(p.pos, end), this.pathLeg(p, path)) > 0) p.pullArrived = true;
     }
     if (!p.pullArrived) {
       const last = p.routeIdx === path.length - 1;
       return this.steer(p, path[p.routeIdx], 1, last);
     }
-    // At his spot: step to a defender who comes within reach, from the side that lets him drive
-    // him the drawn way; otherwise hold the spot.
-    const reach = this.defenders()
-      .filter((d) => !d.engagedWith && this.t >= d.shedImmuneUntil && dist(d.pos, p.pos) < 2.5)
-      .sort((a, b) => dist(a.pos, p.pos) - dist(b.pos, p.pos))[0];
-    if (reach) return this.steer(p, sub(reach.pos, scale(this.driveDir(p), 0.8)));
+    // At the end of his line: find someone to block. The nearest free defender around him,
+    // favoring ones closer to the ball; he takes him on from the side that lets him drive him
+    // the drawn way if he can, otherwise just gets between him and the ball.
+    // On a pass he protects the QB and only picks up rushers.
+    const protecting = this.offPlay.type === 'pass' && !this.qbRunning();
+    const runner = protecting ? this.p('QB') : this.liveRunner() ?? this.p(this.runSlot);
+    let target: SimPlayer | null = null;
+    let best = Infinity;
+    for (const d of this.defenders()) {
+      if (d.engagedWith || this.t < d.shedImmuneUntil || (protecting && !this.isRusher(d))) continue;
+      const dd = dist(d.pos, p.pos);
+      if (dd > 7) continue;
+      const score = dd + 0.3 * dist(d.pos, runner.pos);
+      if (score < best) {
+        best = score;
+        target = d;
+      }
+    }
+    if (target) {
+      const dd = dist(target.pos, p.pos);
+      if (dd < 2.5) return this.steer(p, sub(target.pos, scale(this.driveDir(p), 0.8)));
+      return this.steer(p, add(target.pos, scale(norm(sub(runner.pos, target.pos)), 0.8)));
+    }
+    // Nobody near: lead the runner downfield once he's through, otherwise hold the spot.
+    if (!protecting && runner.pos.x > this.los) return this.steer(p, add(runner.pos, vec(4, 0)), 0.7);
     return this.steer(p, end, 0.6);
   }
+
+  /** Direction of the leg of a drawn line he's on now. */
+  private pathLeg(p: SimPlayer, path: Vec[]): Vec {
+    const i = Math.min(p.routeIdx, path.length - 1);
+    const from = i > 0 ? path[i - 1] : p.start;
+    const leg = sub(path[i], from);
+    return len(leg) > 0.1 ? norm(leg) : norm(sub(path[i], p.pos));
+  }
+
 
   /**
    * Pulling lineman: drops off the line, runs behind it to the hole, then kicks out
@@ -1800,17 +1833,25 @@ export class PlaySim {
       // A pulling lineman slips past the line and only blocks once he gets to the hole.
       if (this.offPlay.type === 'run' && !b.pullArrived && this.offPlay.pullers?.includes(b.slot as OffSlot)) continue;
       // A drawn block runs his whole line before he blocks anyone.
-      const path = run ? this.blockPath(b) : null;
+      const path = this.blockPath(b);
       for (const d of this.defenders()) {
         if (d.engagedWith || d.shedMove || this.t < d.shedImmuneUntil) continue;
         if (!run && !this.isRusher(d)) continue;
         if (!this.onBlockSide(b, d)) continue;
-        // On his way he slips past defenders; at the end he takes on whoever is in front of him.
-        if (path && (!b.pullArrived || dot(norm(sub(d.pos, b.pos)), this.driveDir(b)) < -0.6)) continue;
+        // On his way he takes on anyone standing in his path (ahead of him on the line he's
+        // running) that nobody else has; at the end he takes on whoever he can reach.
+        // A man a teammate is assigned to is left to him: he slips by on his way.
+        if (
+          path &&
+          !b.pullArrived &&
+          (dot(norm(sub(d.pos, b.pos)), this.pathLeg(b, path)) < 0.5 || this.players.some((o) => o !== b && o.blockTarget === d && this.isBlocker(o)))
+        )
+          continue;
         // In pass pro a blocker stays on his man rather than grabbing whoever is closest.
         const mine = b.blockTarget;
-        if (!run && mine && d !== mine && !mine.engagedWith && this.isRusher(mine)) continue;
+        if (!run && !path && mine && d !== mine && !mine.engagedWith && this.isRusher(mine)) continue;
         if (dist(b.pos, d.pos) < 1.1) {
+          if (path) b.pullArrived = true; // blocked someone in his way: that's his block now
           b.engagedWith = d;
           d.engagedWith = b;
           d.engagedAt = this.t;
@@ -1852,8 +1893,15 @@ export class PlaySim {
       d.pos = add(d.pos, scale(d.vel, this.dt));
       b.vel = d.vel;
       // Pass pro: blocker sits between rusher and QB. Run blocking: blocker is square in
-      // front of the defender (offense side) and moves with him as he drives him.
-      b.pos = run ? add(d.pos, vec(-0.9, 0)) : add(d.pos, scale(dir, 0.9));
+      // front of the defender (offense side), or behind him the way a drawn block drives him,
+      // and moves with him as he drives him. He works around to that side over a few ticks
+      // rather than jumping there.
+      const want = run ? (this.blockPath(b) ? scale(this.driveDir(b), -1) : vec(-1, 0)) : dir;
+      const cur = sub(b.pos, d.pos);
+      const curDir = len(cur) > 1e-3 ? norm(cur) : want;
+      let side = add(curDir, scale(sub(want, curDir), Math.min(1, 5 * this.dt)));
+      if (len(side) < 0.2) side = add(curDir, vec(-curDir.y, curDir.x)); // directly opposite: go around one way
+      b.pos = add(d.pos, scale(norm(side), 0.9));
     }
   }
 
@@ -1965,7 +2013,11 @@ export class PlaySim {
       if (!m || m.kind !== 'bull') continue;
       const b = m.blocker;
       if (this.t >= m.driveUntil) continue;
-      const pushed = add(d.pos, scale(m.past, BODY.width));
+      // He stays in front of the rusher, swinging around to square up with him over a few ticks.
+      const cur = sub(b.pos, d.pos);
+      const curDir = len(cur) > 1e-3 ? norm(cur) : m.past;
+      const swing = add(curDir, scale(sub(m.past, curDir), Math.min(1, 5 * this.dt)));
+      const pushed = add(d.pos, scale(len(swing) > 0.2 ? norm(swing) : curDir, BODY.width));
       // Driven back into someone else: the drive stalls there.
       const stalled = this.players.some((o) => o !== b && o !== d && dist(o.pos, pushed) < BODY.width);
       if (!stalled) {
