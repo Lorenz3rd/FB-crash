@@ -189,7 +189,7 @@ const CONTEST = 1.8; // yards: a defender this close to the catch point contests
 const PLACEMENT = 0.8; // yards an accurate QB leads the receiver away from his defender
 const FORCED_PULL = 0.85; // how far a forced throw drifts toward the covering defender
 const SHED_PASS = 0.04; // base chance per move for a rusher vs a lineman in pass pro
-const SHED_RUN = 0.08; // ... vs a run blocker
+const SHED_RUN = 0.15; // ... vs a run blocker
 const SHED_SPACE = 0.25; // ... vs a receiver blocking in space
 const SHED_COOLDOWN = 0.9; // seconds to reset after a failed move (less for agile defenders) // seconds: when the free rusher is this close, the hot read has to come out
 const blitzRecognition = (insight: number) => 0.03 + 0.95 * Math.pow(insight / 100, 1.8);
@@ -1414,10 +1414,10 @@ export class PlaySim {
       driveUntil: bull ? this.t + 0.3 + (1 - p01(d.s.strength)) * 0.15 : this.t,
       until: this.t + 1.5,
     };
-    this.release(d, b, bull ? 0.6 : 0.4);
+    this.release(d, b, bull ? 0.6 : 0.5);
     // The first step of the move: a rip/swim to the side, or a lunge into the blocker's chest.
-    d.vel = bull ? scale(toGoal, 2) : add(scale(side, 2 + p01(d.s.agility) * 1.5), scale(toGoal, 0.5));
-    if (!bull) b.vel = scale(side, -0.8); // the blocker is turned the wrong way
+    d.vel = bull ? scale(toGoal, 3) : add(scale(side, 3 + p01(d.s.agility) * 2), scale(toGoal, 1));
+    if (!bull) b.vel = scale(side, -1.5); // the blocker is turned the wrong way
     if (this.qbInPocket() || (c && dist(c.pos, d.pos) < 5)) {
       const how = move.name === 'bull' ? `bull-rushes through ${this.label(b)}` : `slips past ${this.label(b)} on the ${move.name}`;
       this.log(`${this.label(d)} ${how}`);
@@ -1445,8 +1445,8 @@ export class PlaySim {
       d.shedMove = null;
       return null;
     }
-    if (this.t < m.driveUntil) return scale(m.past, 3); // walking the blocker back
-    const speed = d.maxSpeed * (0.55 + 0.25 * p01(d.s.agility));
+    if (this.t < m.driveUntil) return scale(m.past, 4); // walking the blocker back
+    const speed = d.maxSpeed * (0.8 + 0.2 * p01(d.s.agility));
     // First get his shoulder beside the blocker, then turn the corner past his hip.
     const target =
       lat < 0.85
