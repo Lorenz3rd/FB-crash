@@ -220,6 +220,24 @@ function play() {
 }
 
 $('play').onclick = play;
+
+// ---------------------------------------------------------------- 3D replay
+// The 3D viewer only reads the recorded frames of the current play. It is loaded
+// on first use so the 2D page stays fast.
+$('view3d').onclick = async () => {
+  if (!current) return;
+  playing = false;
+  const btn = $<HTMLButtonElement>('view3d');
+  btn.disabled = true;
+  try {
+    const { open3DReplay } = await import('./replay3d');
+    open3DReplay(current, describe);
+  } catch (err) {
+    alert(`Could not open the 3D view: ${(err as Error).message}`);
+  } finally {
+    btn.disabled = false;
+  }
+};
 $('restart').onclick = () => {
   frame = 0;
   acc = 0;

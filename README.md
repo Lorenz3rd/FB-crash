@@ -13,9 +13,11 @@ This repo currently holds **step 1: the play simulation**. Each snap is simulate
 
 ## Test page
 
-Try plays in the browser at **https://lorenz3rd.github.io/FB-crash/**. Pick an offense, a defensive formation and coverage, edit any player's nine stats, then run one play (with a replay) or 100 plays (with a summary). Every push to main rebuilds the page through GitHub Actions (`.github/workflows/pages.yml`).
+Try plays in the browser at **https://lorenz3rd.github.io/FB-crash/**. Pick an offense, a defensive formation and coverage, edit any player's nine stats, then run one play (with a replay) or 100 plays (with a summary). **Watch in 3D** opens the current play in a Three.js 3D view with broadcast, behind-offense, follow-ball and overhead cameras. Every push to main rebuilds the page through GitHub Actions (`.github/workflows/pages.yml`).
 
-To build it locally: `npm run build:web`, then open `site/index.html`.
+To build it locally: `npm run build:web`, then serve the folder (for example `npx serve site`) and open it. The page uses ES modules, so opening `site/index.html` straight from disk won't load it.
+
+The 3D view (`web/replay3d.ts`) only reads a finished play's recorded `frames` and `events`. It never calls the simulation, so `src/sim` can be tuned on its own: rerun the play and the 3D view shows the new result. Characters are placeholder humanoids for now.
 
 ## Quick start
 
@@ -169,7 +171,7 @@ src/sim/
   engine.ts      the tick-by-tick simulation
   stats.ts       run a matchup many times and summarize it
 scripts/      command-line tools (matchups, single play + replay, stat impact)
-web/          browser test page (built into site/)
+web/          browser test page (built into site/); replay3d.ts is the 3D viewer
 tests/        vitest tests
 docs/         generated results
 ```

@@ -39,3 +39,17 @@ table input.changed { border-color: #e0b040; }
 #plays button.boom { border-color: #3f9a4c; background: #1d3a22; }
 #plays button.sack { border-color: #b05030; background: #3a1d14; }
 #plays button.active { outline: 2px solid #f4d03f; }
+
+/* ---- 3D replay overlay */
+body.r3-open { overflow: hidden; }
+.replay3d { position: fixed; inset: 0; z-index: 50; background: #000; display: flex; flex-direction: column; }
+.r3-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 8px 12px; background: #1c2b1c; border-bottom: 1px solid #2c412c; }
+.r3-bar label { flex-direction: row; align-items: center; gap: 6px; }
+.r3-bar input[type=range] { flex: 1; min-width: 140px; width: auto; padding: 0; }
+.r3-clock { font-variant-numeric: tabular-nums; color: #9fb39f; min-width: 70px; }
+.r3-result { font-weight: 600; }
+.r3-close { margin-left: auto; }
+.r3-stage { flex: 1; min-height: 0; position: relative; }
+.r3-stage canvas { width: 100%; height: 100%; border-radius: 0; background: none; }
+.r3-log { position: absolute; left: 12px; bottom: 12px; max-width: min(560px, 90vw); font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; background: rgba(15, 24, 15, .78); padding: 8px 10px; border-radius: 6px; pointer-events: none; }
+.r3-log:empty { display: none; }
