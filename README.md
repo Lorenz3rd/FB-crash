@@ -90,10 +90,10 @@ Offensive Insight tests (`npm run insight-test`, 1,000 plays per row, full table
 
 | Running back (Inside Run vs Cover 3) | Avg | Middle 50% | Stuffed (≤1 yd) | Runs into a teammate |
 | --- | --- | --- | --- | --- |
-| Low stats, high Insight | 2.5 | 1.7 to 2.9 | 11% | 12% |
+| Low stats, high Insight | 2.6 | 1.7 to 2.9 | 10% | 12% |
 | Low stats, low Insight | 1.5 | 1 to 2 | 26% | 19% |
-| High stats, high Insight | 7.6 | 2.9 to 6.6 | 5% | 13% |
-| High stats, low Insight | 3.2 | 1.9 to 3.5 | 8% | 25% |
+| High stats, high Insight | 10.2 | 3 to 7.1 | 5% | 13% |
+| High stats, low Insight | 3.2 | 1.9 to 3.6 | 8% | 25% |
 
 | QB Insight (Quick Slants vs Cover 1) | Forced into coverage | Completion % | Interception % |
 | --- | --- | --- | --- |
@@ -138,7 +138,7 @@ Plays are plain data in `src/sim/plays.ts`, so new ones can be added without tou
 2. **Move.** Every player picks a target based on their job: route, block, rush, man or zone coverage, pursuit, or running with the ball. Speed, acceleration and agility limit how they get there.
 3. **Block.** On passes the line counts the rushers before the snap and each blocker takes one man, sliding to the rushers with the shortest path to the QB. With four rushers, the one coming from farthest away is left for the QB's hot read. With two, the center doubles the more dangerous one. Blockers and defenders lock up. Each tick the defender may shed the block, with odds from blocking/strength vs shedding/strength. The winner of the rep also gains ground.
 4. **Ball.** Throws travel at the QB's ball speed and land near the aim point (accuracy). Defenders under the flight path can bat or pick it. At arrival, the nearest receiver and defender contest it using catching and coverage.
-5. **Tackle.** Any defender close to the ball carrier tries a tackle (tackling vs agility/strength/carrying, with help from nearby teammates). Misses slow the runner briefly. Tackled runners fall forward based on strength.
+5. **Tackle.** When a free defender reaches the ball carrier, the runner either jukes (agility) or tries to run through him (strength), rolled against the defender's tackling. The angle matters: a defender flying in from the front or side can be juked, a runner with momentum can run through an arm tackle from the side or behind, nobody jukes a man chasing from behind, and a big head-on hit is the hardest to survive. Offensive Insight decides how often the runner picks the better move. Nearby defenders help the tackler. Tackled runners fall forward based on strength. Blocked defenders can still try an arm tackle as the runner squeezes by.
 
 Every play uses a seeded random generator, so the same seed always gives the same play.
 

@@ -1320,37 +1320,82 @@ export class PlaySim {
   private checkTackles() {
     const c = this.carrier();
     if (!c) return;
-    const evade = c.s.agility * 0.45 + c.s.strength * 0.35 + c.s.carrying * 0.2;
     for (const d of this.defenders()) {
       if (this.t < d.stunnedUntil) continue;
       const gap = dist(d.pos, c.pos);
-      const tackle = d.s.tackling * 0.65 + d.s.strength * 0.2 + d.s.speed * 0.15;
       if (d.engagedWith) {
         // A blocked defender can still reach out for an arm tackle as the runner squeezes by.
         if (gap > 1.0 || d.armTackleTried) continue;
         d.armTackleTried = true;
         c.slowUntil = this.t + 0.2; // traffic slows the runner
-        if (this.rng.chance(clamp(0.12 + (tackle - evade) / 200, 0.03, 0.4))) return this.tackled(c, d);
+        const arm = d.s.tackling * 0.65 + d.s.strength * 0.35;
+        const slip = c.s.strength * 0.5 + c.s.agility * 0.3 + c.s.carrying * 0.2;
+        if (this.rng.chance(clamp(0.12 + (arm - slip) / 200, 0.03, 0.4))) return this.tackled(c, d);
         continue;
       }
       if (gap > TACKLE_RANGE) continue;
-      // Contact gets a little worse the further the defender has to dive.
-      const reachPenalty = Math.max(0, gap - 1.3) * 0.2;
-      let help = 0;
-      for (const o of this.defenders()) if (o !== d && !o.engagedWith && dist(o.pos, c.pos) < 2.5) help += 0.08;
-      // QBs in the pocket are slippery to bring down cleanly (they can twist away and still throw).
-      const base = c.slot === 'QB' && this.offPlay.type === 'pass' ? 0.7 : 0.9;
-      const pTackle = clamp(base + (tackle - evade) / 100 + help - reachPenalty, 0.15, 0.97);
-      if (this.rng.chance(pTackle)) return this.tackled(c, d);
-      this.brokenTackles++;
-      if (c.slot === 'QB') this.pressureNoticed = true; // he definitely feels it now
-      d.stunnedUntil = this.t + 0.45;
-      c.slowUntil = this.t + 0.3;
-      this.log(`${this.label(c)} breaks a tackle by ${this.label(d)}`);
+      this.contact(c, d, gap);
+      if (this.result) return;
     }
   }
 
-  private tackled(c: SimPlayer, d: SimPlayer) {
+  /**
+   * A free defender gets to the ball carrier. The runner either jukes (agility) or tries
+   * to run through him (strength), and the defender's tackling decides if it works. The
+   * angle matters: a defender flying in head-on or from the side can be juked, a runner
+   * with a head of steam can run through an arm tackle, and nobody jukes a man chasing
+   * from behind.
+   */
+  private contact(c: SimPlayer, d: SimPlayer, gap: number) {
+    const speed = len(c.vel);
+    const runDir = speed > 1 ? scale(c.vel, 1 / speed) : vec(1, 0);
+    const toD = norm(sub(d.pos, c.pos));
+    const front = runDir.x * toD.x + runDir.y * toD.y; // 1 = right in front, -1 = from behind
+    const side = Math.sqrt(Math.max(0, 1 - front * front));
+    const closing = clamp((d.vel.x * -toD.x + d.vel.y * -toD.y) / d.maxSpeed, 0, 1); // how hard he's flying in
+    const momentum = clamp(speed / c.maxSpeed, 0, 1);
+
+    // Juke: best against a defender closing fast from the front or side (he over-commits).
+    const mirror = d.s.tackling * 0.7 + d.s.agility * 0.3;
+    const jukeAngle = front < -0.3 ? 0 : 0.5 + 0.5 * Math.max(side, front);
+    const pJuke = jukeAngle === 0 ? 0 : (0.08 + (c.s.agility - mirror) / 70 + 0.12 * closing) * jukeAngle * (0.6 + 0.4 * momentum);
+    // Break: a strong runner with momentum runs through hits, arm tackles from the side or
+    // behind are easier to shed, and a big hit head-on is the hardest to survive.
+    const hit = d.s.tackling * 0.6 + d.s.strength * 0.4 + 12 * closing * Math.max(0, front);
+    const pBreak = 0.03 + (c.s.strength + 8 * momentum - hit) / 110 + (front < 0 ? 0.06 : 0.04 * side);
+
+    // Help from nearby defenders and a long dive both change the odds.
+    let help = 0;
+    for (const o of this.defenders()) if (o !== d && !o.engagedWith && dist(o.pos, c.pos) < 2.5) help += 0.05;
+    const reach = Math.max(0, gap - 1.3) * 0.15;
+    // QBs in the pocket are slippery to bring down cleanly (they can twist away and still throw).
+    const pocket = c.slot === 'QB' && this.offPlay.type === 'pass' && !this.passAttempted ? 0.15 : 0;
+    const odds = (p: number) => clamp(p - help + reach + pocket, 0.02, 0.7);
+
+    // Picking the right move is a decision: Offensive Insight sets how often it's the better one.
+    const better = odds(pJuke) >= odds(pBreak) ? 'juke' : 'break';
+    const move = this.rng.chance(optimalChance(c.s.offensiveInsight)) ? better : better === 'juke' ? 'break' : 'juke';
+    const pEscape = odds(move === 'juke' ? pJuke : pBreak);
+    if (!this.rng.chance(pEscape)) return this.tackled(c, d, move);
+
+    this.brokenTackles++;
+    if (c.slot === 'QB') this.pressureNoticed = true; // he definitely feels it now
+    if (move === 'juke') {
+      // The defender whiffs and needs a moment to turn around; the runner barely slows.
+      d.stunnedUntil = this.t + 0.6;
+      d.vel = scale(d.vel, 0.3);
+      c.slowUntil = this.t + 0.12;
+      this.log(`${this.label(c)} jukes ${this.label(d)}`);
+    } else {
+      // Running through contact costs the runner some speed.
+      d.stunnedUntil = this.t + 0.45;
+      c.vel = scale(c.vel, 0.7);
+      c.slowUntil = this.t + 0.3;
+      this.log(`${this.label(c)} runs through ${this.label(d)}'s tackle`);
+    }
+  }
+
+  private tackled(c: SimPlayer, d: SimPlayer, tried?: 'juke' | 'break') {
     const sack = c.slot === 'QB' && this.offPlay.type === 'pass' && !this.passAttempted;
     if (!sack) {
       const pFumble = 0.012 * (1.8 - p01(c.s.carrying)) * (0.5 + p01(d.s.strength));
@@ -1364,10 +1409,11 @@ export class PlaySim {
     const fall = c.vel.x > 2 ? clamp(0.8 + (c.s.strength - d.s.strength) / 60, 0.2, 2) : 0;
     const endX = c.pos.x + fall;
     if (sack) {
-      this.log(`SACK by ${this.label(d)}`);
+      this.log(`SACK by ${this.label(d)}${tried === 'juke' ? ' (QB tried to spin away)' : ''}`);
       return this.finish('sack', endX - this.los);
     }
-    this.log(`${this.label(c)} tackled by ${this.label(d)}`);
+    const how = tried === 'juke' ? ' after a juke attempt' : tried === 'break' ? ' trying to run through him' : '';
+    this.log(`${this.label(c)} tackled by ${this.label(d)}${how}`);
     this.finish(this.passCompleted ? 'complete' : 'run', Math.min(endX, FIELD.length) - this.los);
   }
 

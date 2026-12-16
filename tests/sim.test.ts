@@ -94,11 +94,15 @@ describe('offensive insight', () => {
   const carry = (stats: object) => carryAll(stats).summary;
 
   it('a low-stat, high-Insight back is more consistent than a high-stat, low-Insight back', () => {
-    const steady = carry({ ...physical(68), offensiveInsight: 95 });
-    const wild = carry({ ...physical(92), offensiveInsight: 15 });
+    const steadyAll = carryAll({ ...physical(68), offensiveInsight: 95 });
+    const wildAll = carryAll({ ...physical(92), offensiveInsight: 15 });
+    const steady = steadyAll.summary;
+    const wild = wildAll.summary;
     expect(steady.stdDevYards).toBeLessThan(wild.stdDevYards);
     expect(steady.p75Yards - steady.p25Yards).toBeLessThan(wild.p75Yards - wild.p25Yards);
-    expect(wild.explosiveRate).toBeGreaterThan(steady.explosiveRate);
+    // The talented but reckless back breaks more big gains (8+ yards).
+    const big = (r: typeof steadyAll) => r.results.filter((p) => p.yards >= 8).length;
+    expect(big(wildAll)).toBeGreaterThan(big(steadyAll));
   });
 
   it('low-Insight backs run into their own players far more often and gain less', () => {
