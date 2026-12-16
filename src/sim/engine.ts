@@ -1,4 +1,4 @@
-import { DefAssignment, DefensivePlay, OffensivePlay } from './plays';
+import { DefAssignment, DefensivePlay, OffensivePlay, readOrder } from './plays';
 import { Rng } from './rng';
 import { BODY, DEF_SLOTS, DefenseLineup, DefSlot, FIELD, OFF_SLOTS, OffenseLineup, OffSlot, PlayerDef, Attributes } from './types';
 import { deriveAttributes } from './attributes';
@@ -678,7 +678,7 @@ export class PlaySim {
     if (this.hotRead) {
       // Hot mode: get it out on time to whoever the blitz left open, preferring a receiver
       // past the line and taking the best available option if nobody downfield is open.
-      const reads = (this.offPlay.progression ?? []).map((s) => this.p(s));
+      const reads = readOrder(this.offPlay).map((s) => this.p(s));
       const options = reads.map((r) => this.evaluateThrow(qb, r)).filter((o) => o.separation > -90);
       // Prefer a receiver past the line (into the space the blitzers vacated) over a dump-off behind it.
       const value = (o: ThrowOption) => 2 * Math.min(o.separation, 3) + 0.25 * Math.max(0, o.aim.x - this.los) - (o.aim.x < this.los + 1 ? 1 : 0);
@@ -698,7 +698,7 @@ export class PlaySim {
     // Before the reads start, only a free rusher in the QB's face forces an early (hot) throw.
     if (this.t < readStart && !(pressured && this.t > 0.5)) return;
 
-    const reads = (this.offPlay.progression ?? []).map((s) => this.p(s));
+    const reads = readOrder(this.offPlay).map((s) => this.p(s));
     const readTime = 0.75 - p01(qb.s.awareness) * 0.35;
     const readIdx = this.t < readStart ? -1 : Math.floor((this.t - readStart) / readTime);
 

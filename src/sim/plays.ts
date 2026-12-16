@@ -29,8 +29,8 @@ export interface OffensivePlay {
   formation: Record<OffSlot, Spot>;
   /** Pass plays: who runs which route. Slots without a route block. */
   routes?: Partial<Record<OffSlot, RoutePoint[]>>;
-  /** Pass plays: order the QB reads targets. */
-  progression?: OffSlot[];
+  /** Pass plays: which read each receiver is for the QB (1 = first look, 2 = second, 3 = checkdown). */
+  reads?: Partial<Record<OffSlot, number>>;
   /** Pass plays: QB's drop spot (dx from line of scrimmage). */
   dropDx?: number;
   /** Pass plays: seconds after the snap the QB starts reading. */
@@ -91,7 +91,7 @@ export const OFFENSIVE_PLAYS: OffensivePlay[] = [
       Z: [{ dx: 2.5, in: 0 }, { dx: 6, in: 5 }, { dx: 9, in: 10 }],
       RB: [{ dx: -2, in: -6 }, { dx: 2, in: -14 }, { dx: 5, in: -16 }],
     },
-    progression: ['X', 'Z', 'RB'],
+    reads: { X: 1, Z: 2, RB: 3 },
     dropDx: -5.5,
     readStart: 0.5,
   },
@@ -106,7 +106,7 @@ export const OFFENSIVE_PLAYS: OffensivePlay[] = [
       Z: [{ dx: 11, in: 0 }, { dx: 35, in: 11 }],
       RB: [{ dx: -1, in: 2 }, { dx: 3, in: 3 }, { dx: 4, in: 3 }],
     },
-    progression: ['Z', 'X', 'RB'],
+    reads: { Z: 1, X: 2, RB: 3 },
     dropDx: -7.5,
     readStart: 1.9,
   },
@@ -139,7 +139,7 @@ export const OFFENSIVE_PLAYS: OffensivePlay[] = [
       Z: [{ dx: 4, in: 0 }, { dx: 5, in: 8 }, { dx: 5.5, in: 20 }, { dx: 6, in: 28 }],
       RB: [{ dx: -2, in: -6 }, { dx: 2, in: -14 }, { dx: 5, in: -16 }],
     },
-    progression: ['X', 'Z', 'RB'],
+    reads: { X: 1, Z: 2, RB: 3 },
     dropDx: -5.5,
     readStart: 0.9,
   },
@@ -154,24 +154,24 @@ export const OFFENSIVE_PLAYS: OffensivePlay[] = [
       Z: [{ dx: 10, in: 1 }, { dx: 8, in: 3 }],
       RB: [{ dx: -2, in: -6 }, { dx: 2, in: -14 }, { dx: 4, in: -16 }],
     },
-    progression: ['X', 'Z', 'RB'],
+    reads: { X: 1, Z: 2, RB: 3 },
     dropDx: -6.5,
     readStart: 1.8,
   },
   {
     id: 'flood',
     name: 'Flood',
-    description: 'Three levels to the right side. Z runs deep to clear the corner, X crosses the field to 12 yards, the back runs to the flat underneath. QB reads X, then the back, then Z.',
+    description: 'Three levels to the right side. X crosses flat, climbs to 12 yards and settles inside Z on the right side (read 1). Z runs deep down the right sideline (read 2). The back runs to the flat as the checkdown (read 3).',
     type: 'pass',
     formation: { ...LINE, ...WIDE, QB: { dx: -4.5, y: 20 }, RB: { dx: -5, y: 21.8 } },
     routes: {
-      X: [{ dx: 6, in: 0 }, { dx: 11, in: 12 }, { dx: 13, in: 24 }, { dx: 14, in: 28 }],
+      X: [{ dx: 3, in: 0 }, { dx: 8, in: 13 }, { dx: 12, in: 22 }, { dx: 13, in: 25 }],
       Z: [{ dx: 40, in: 0 }],
       RB: [{ dx: -2, in: -6 }, { dx: 2, in: -12 }, { dx: 4, in: -14 }],
     },
-    progression: ['X', 'RB', 'Z'],
+    reads: { X: 1, Z: 2, RB: 3 },
     dropDx: -7,
-    readStart: 1.6,
+    readStart: 1.4,
   },
 ];
 
@@ -231,6 +231,10 @@ export const DEFENSIVE_PLAYS: DefensivePlay[] = [
     },
   },
 ];
+
+/** Receivers in the order the QB reads them (read 1 first). */
+export const readOrder = (play: OffensivePlay): OffSlot[] =>
+  (Object.entries(play.reads ?? {}) as [OffSlot, number][]).sort((a, b) => a[1] - b[1]).map(([slot]) => slot);
 
 export const findOffense = (id: string) => {
   const p = OFFENSIVE_PLAYS.find((x) => x.id === id);
