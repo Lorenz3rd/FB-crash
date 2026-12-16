@@ -199,6 +199,10 @@ const BACKPEDAL = 0.5;
 /** Extra time (s) a trailing defender needs to get around the receiver to a ball thrown in front of him. */
 const TRAIL = 0.3;
 const BRAKE = 1.5;
+/** How mobile a QB is (0..1): speed and agility. */
+const qbMobility = (s: Attributes) => p01(s.speed) * 0.6 + p01(s.agility) * 0.4;
+/** Chance a QB who feels the rush breaks the pocket (checked every 0.4 s under pressure). */
+const scrambleChance = (s: Attributes) => 0.04 + 0.8 * qbMobility(s) ** 3;
 const accelRate = (s: Attributes) => ACCEL_SCALE * (5 + (s.acceleration / 100) * 7) * (topSpeed(s) / 9.5);
 const ballSpeed = (s: Attributes) => 15 + (s.throwPower / 100) * 11;
 const maxThrow = (s: Attributes) => 35 + (s.throwPower / 100) * 30;
@@ -258,6 +262,12 @@ export class PlaySim {
   /** Run plays: when the ball carrier finished his drawn backfield path. */
   private pathDoneT = -1;
   private pressureNoticed = false;
+  /** QB scramble: where he's escaping to once he breaks the pocket. */
+  private scramble: { dir: -1 | 1; spot: Vec; since: number } | null = null;
+  /** Next time the QB weighs breaking the pocket / tucking it and running. */
+  private scrambleLookAt = 0;
+  /** The QB has tucked the ball and is running with it: everyone else blocks for him. */
+  private qbRun = false;
 
   constructor(
     readonly offense: OffenseLineup,
@@ -641,23 +651,41 @@ export class PlaySim {
     return p.route.length > 0;
   }
 
-  /** QB still holding the ball in the pocket on a pass play. */
+  /** QB still holding the ball as a passer on a pass play (in the pocket or scrambling to throw). */
   private qbInPocket() {
     const c = this.carrier();
-    return !!c && c.slot === 'QB' && this.offPlay.type === 'pass';
+    return !!c && c.slot === 'QB' && this.offPlay.type === 'pass' && !this.qbRun;
+  }
+
+  /** The QB took off with the ball on a pass play. */
+  private qbRunning() {
+    const c = this.carrier();
+    return this.qbRun && !!c && c.slot === 'QB';
+  }
+
+  /** Blocking for a runner: a run play, or a pass play the QB turned into a run. */
+  private runMode() {
+    return this.offPlay.type === 'run' || this.qbRunning();
+  }
+
+  /** A QB tackled (or forced out) as a passer is sacked; once he takes off it's a run. */
+  private sackable(c: SimPlayer) {
+    return c.slot === 'QB' && this.offPlay.type === 'pass' && !this.passAttempted && !this.qbRun;
   }
 
   /** A ball carrier the whole defense should chase. */
   private liveRunner(): SimPlayer | null {
     const c = this.carrier();
     if (!c) return null;
-    if (c.slot === 'QB') return null;
+    if (c.slot === 'QB' && !this.qbRun) return null;
     return c;
   }
 
   private isBlocker(p: SimPlayer) {
     // (No ball yet while the play is being set up: nobody is carrying.)
     if (p.side !== 'off' || (this.ball && p === this.carrier())) return false;
+    // The QB took off: every teammate turns and blocks for him.
+    if (this.ball && this.qbRunning()) return true;
     if (p.slot === 'C' || p.slot === 'LG' || p.slot === 'RG') return true;
     // Everyone else without a route blocks: receivers on run plays, and on pass plays any
     // back or receiver who stays in to protect. The QB never blocks, nor the back on a run.
@@ -782,7 +810,7 @@ export class PlaySim {
     if (side === 'right') return norm(vec(1, 1));
     // No call: drive him downfield and away from the hole.
     const d = b.engagedWith ?? b.blockTarget;
-    const laneY = this.offPlay.runLaneY ?? FIELD.center;
+    const laneY = this.qbRunning() ? this.p('QB').pos.y : this.offPlay.runLaneY ?? FIELD.center;
     if (!d || Math.abs(d.pos.y - laneY) < 0.5) return vec(1, 0);
     return norm(vec(1, Math.sign(d.pos.y - laneY)));
   }
@@ -859,7 +887,7 @@ export class PlaySim {
 
   private thinkPass() {
     const qb = this.p('QB');
-    if (this.ball.state !== 'held' || this.ball.carrier !== qb) return;
+    if (this.ball.state !== 'held' || this.ball.carrier !== qb || this.qbRun) return;
     // A QB who missed the blitz hesitates before starting his reads, the less Insight
     // the longer.
     const rattled = this.hotRead === false ? 1 - p01(qb.s.offensiveInsight) : 0;
@@ -903,6 +931,12 @@ export class PlaySim {
       }
       // With the rusher closing, he doesn't drift back into a long progression.
       if (options.length && eta < HOT_ETA && this.t < 1.6) return;
+    }
+    if (this.scramble) return this.thinkScramble(qb);
+    // Feeling the rush, a mobile QB may break the pocket instead of standing in and throwing.
+    if ((pressured || pressure < 0.8) && this.t > 0.6 && this.t >= this.scrambleLookAt) {
+      this.scrambleLookAt = this.t + 0.4;
+      if (this.rng.chance(scrambleChance(qb.s))) return this.startScramble(qb);
     }
     // Before the reads start, only a free rusher in the QB's face forces an early (hot) throw.
     if (this.t < readStart && !(pressured && this.t > 0.5)) return;
@@ -977,6 +1011,76 @@ export class PlaySim {
     const listed = readOrder(this.offPlay).map((s) => this.p(s)).filter((p) => this.isRouteRunner(p));
     const rest = this.offense_().filter((p) => this.isRouteRunner(p) && !listed.includes(p));
     return [...listed, ...rest];
+  }
+
+  /**
+   * Break the pocket: run laterally toward the side with less traffic. Offensive Insight
+   * decides how often he picks the right side.
+   */
+  private startScramble(qb: SimPlayer) {
+    const danger = (dir: -1 | 1) => {
+      const probe = vec(qb.pos.x, qb.pos.y + dir * 4);
+      let sum = 0;
+      for (const d of this.defenders()) if (!d.engagedWith) sum += Math.max(0, 7 - dist(d.pos, probe));
+      // Running toward a nearby sideline leaves him nowhere to go.
+      const room = dir < 0 ? qb.pos.y : FIELD.width - qb.pos.y;
+      return sum + Math.max(0, 8 - room);
+    };
+    const better: -1 | 1 = danger(-1) <= danger(1) ? -1 : 1;
+    const dir = this.rng.chance(optimalChance(qb.s.offensiveInsight)) ? better : (-better as -1 | 1);
+    const spot = vec(clamp(qb.pos.x + 1, this.los - 9, this.los - 1), clamp(qb.pos.y + dir * 11, 2.5, FIELD.width - 2.5));
+    this.scramble = { dir, spot, since: this.t };
+    this.scrambleLookAt = this.t + 0.25;
+    this.log('QB scrambles out of the pocket');
+  }
+
+  /**
+   * On the move: throw to anyone who comes open (less accurate on the run), tuck it and run
+   * when there's room in front of him, or get rid of it before he runs out of field.
+   */
+  private thinkScramble(qb: SimPlayer) {
+    // Across the line he can't throw any more: he's a runner.
+    if (qb.pos.x > this.los - 0.3) return this.takeOff(qb);
+    const options = this.readOrder()
+      .map((r) => this.evaluateThrow(qb, r))
+      .filter((o) => o.separation > -90 && o.aim.x > this.los);
+    const perceived = (o: ThrowOption) => o.separation + this.misread(o.receiver);
+    const wanted = (o: ThrowOption) => 0.9 + Math.max(0, o.airDist - 12) * 0.03;
+    const open = options.filter((o) => perceived(o) >= wanted(o));
+    // He needs a moment to get his eyes back downfield after escaping.
+    if (open.length && this.t > this.scramble!.since + 0.35) {
+      const best = open.reduce((a, b) => (perceived(b) > perceived(a) ? b : a));
+      this.log('QB throws on the run');
+      return this.throwBall(qb, best, true);
+    }
+    if (this.t < this.scrambleLookAt) return;
+    this.scrambleLookAt = this.t + 0.25;
+    const mobility = qbMobility(qb.s);
+    // Room to run: how far the nearest free defender is from his path upfield.
+    const ahead = vec(this.los + 4, qb.pos.y + this.scramble!.dir * 2);
+    let room = Infinity;
+    for (const d of this.defenders()) {
+      if (d.engagedWith || this.t < d.stunnedUntil) continue;
+      room = Math.min(room, distToSegment(d.pos, qb.pos, ahead).d);
+    }
+    const out = this.t - this.scramble!.since;
+    if (room > 3 && this.rng.chance(0.15 + 0.6 * mobility + 0.1 * out)) return this.takeOff(qb);
+    // Running out of field (or time) with nothing open.
+    const nearEdge = dist(qb.pos, this.scramble!.spot) < 1.5;
+    if (nearEdge || out > 2.5) {
+      if (this.rng.chance(0.3 + 0.5 * mobility)) return this.takeOff(qb);
+      if (this.rng.chance(optimalChance(qb.s.offensiveInsight))) return this.throwAway(qb);
+    }
+  }
+
+  /** Tuck it and run: the QB becomes the ball carrier and everyone blocks for him. */
+  private takeOff(qb: SimPlayer) {
+    this.qbRun = true;
+    this.scramble = null;
+    this.log('QB tucks it and runs');
+    qb.pathUntil = -1;
+    // The defense sees it and comes up to tackle him.
+    for (const d of this.defenders()) d.reactAt = Math.min(d.reactAt, this.t + this.reaction(d) + 0.1);
   }
 
   /** Seconds until the closest unaccounted-for rusher could reach the QB. */
@@ -1208,6 +1312,14 @@ export class PlaySim {
       const sp = Math.min(p.maxSpeed, Math.sqrt(vCut * vCut + 2 * p.accel * BRAKE * 0.8 * Math.max(0, len(d) - 0.7)));
       return scale(dir, sp);
     }
+    // Scramble drill: once his route is run, he works back toward the side the QB is
+    // scrambling to and stays past the line, so the QB has someone to find on the run.
+    if (this.scramble && this.qbInPocket()) {
+      const qb = this.p('QB');
+      const wantY = clamp(qb.pos.y + this.scramble.dir * 5, 3, FIELD.width - 3);
+      const spot = vec(Math.max(this.los + 3, st.pos.x - 1), st.pos.y + clamp(wantY - st.pos.y, -6, 6));
+      return this.steerFrom(p, st.pos, spot, 0.85);
+    }
     // Short routes (checkdowns, flats) settle and wait; longer routes keep running.
     const last = p.route[p.route.length - 1];
     if (last.x - this.los < 6) return this.steerFrom(p, st.pos, vec(last.x, last.y), 0.4);
@@ -1218,9 +1330,9 @@ export class PlaySim {
 
   private blockerBehavior(p: SimPlayer): Vec {
     if (this.t < p.stunnedUntil) return vec(0, 0);
-    const run = this.offPlay.type === 'run';
+    const run = this.runMode();
     if (run && this.blockPath(p)) return this.pathBlockerBehavior(p, this.blockPath(p)!);
-    if (run && this.offPlay.pullers?.includes(p.slot as OffSlot)) return this.pullerBehavior(p);
+    if (this.offPlay.type === 'run' && this.offPlay.pullers?.includes(p.slot as OffSlot)) return this.pullerBehavior(p);
     const qb = this.p('QB');
     const free = this.defenders().filter((d) => !d.engagedWith);
     let target: SimPlayer | null = null;
@@ -1323,7 +1435,7 @@ export class PlaySim {
   }
 
   private carrierBehavior(p: SimPlayer): Vec {
-    if (p.slot === 'QB' && this.offPlay.type === 'pass') return this.pocketBehavior(p);
+    if (p.slot === 'QB' && this.offPlay.type === 'pass' && !this.qbRun) return this.pocketBehavior(p);
     if (p.slot === 'QB' && this.offPlay.type === 'run' && this.handoffT < 0) {
       return this.steer(p, this.meshPoint(), 0.6); // to the mesh point
     }
@@ -1432,6 +1544,17 @@ export class PlaySim {
 
   /** QB slides away from free rushers but stays behind the line. */
   private pocketBehavior(qb: SimPlayer): Vec {
+    if (this.scramble) {
+      // Escaping: sprint for the spot outside the pocket, bending away from anyone closing in.
+      let desired = this.steer(qb, this.scramble.spot, 1, false);
+      for (const d of this.defenders()) {
+        if (d.engagedWith) continue;
+        const off = sub(qb.pos, d.pos);
+        const dd = len(off);
+        if (dd < 3 && dd > 0.01) desired = add(desired, scale(off, ((3 - dd) / dd) * 2.5));
+      }
+      return clampLen(desired, qb.maxSpeed);
+    }
     const drop = vec(this.los + (this.offPlay.dropDx ?? -5), qb.pos.y);
     if (this.t < (this.offPlay.readStart ?? 1) * 0.9 && qb.pos.x > drop.x + 0.3) return this.steer(qb, drop, 0.85);
     let nearest: SimPlayer | null = null;
@@ -1671,11 +1794,11 @@ export class PlaySim {
   }
 
   private startEngagements() {
-    const run = this.offPlay.type === 'run';
+    const run = this.runMode();
     for (const b of this.players) {
       if (!this.isBlocker(b) || b.engagedWith || this.t < b.stunnedUntil) continue;
       // A pulling lineman slips past the line and only blocks once he gets to the hole.
-      if (run && !b.pullArrived && this.offPlay.pullers?.includes(b.slot as OffSlot)) continue;
+      if (this.offPlay.type === 'run' && !b.pullArrived && this.offPlay.pullers?.includes(b.slot as OffSlot)) continue;
       // A drawn block runs his whole line before he blocks anyone.
       const path = run ? this.blockPath(b) : null;
       for (const d of this.defenders()) {
@@ -1702,19 +1825,19 @@ export class PlaySim {
   }
 
   private resolveEngagements() {
-    const run = this.offPlay.type === 'run';
+    const run = this.runMode();
     const c = this.carrier();
     for (const d of this.defenders()) {
       const b = d.engagedWith;
       if (!b) continue;
       // Once the ball carrier is past him, the defender just peels off and chases.
-      if (c && c !== this.p('QB') && c.pos.x > d.pos.x + 1 && this.rng.chance(1 - Math.exp(-3 * this.dt))) {
+      if (c && (c !== this.p('QB') || this.qbRun) && c.pos.x > d.pos.x + 1 && this.rng.chance(1 - Math.exp(-3 * this.dt))) {
         this.release(d, b, 0.2);
         continue;
       }
       if (this.t >= d.nextShedAt && this.shedAttempt(d, b)) continue;
       const lev = d.s.blockShedding * 0.6 + d.s.strength * 0.4 - (b.s.blocking * 0.6 + b.s.strength * 0.4);
-      const goal = run ? this.p(this.runSlot) : c ?? this.p('QB');
+      const goal = run ? this.liveRunner() ?? this.p(this.runSlot) : c ?? this.p('QB');
       const dir = norm(sub(goal.pos, d.pos));
       const edge = Math.tanh(lev / 35);
       if (run) {
@@ -1742,9 +1865,9 @@ export class PlaySim {
    * blocker; a loss means he has to reset before trying again.
    */
   private shedAttempt(d: SimPlayer, b: SimPlayer): boolean {
-    const run = this.offPlay.type === 'run';
+    const run = this.runMode();
     const c = this.carrier();
-    const goal = run ? this.p(this.runSlot) : c ?? this.p('QB');
+    const goal = run ? this.liveRunner() ?? this.p(this.runSlot) : c ?? this.p('QB');
     const toGoal = norm(sub(goal.pos, d.pos));
     // Facing the offense, "left" and "right" are the two sides of the blocker.
     const facing = vec(-1, 0);
@@ -1752,7 +1875,7 @@ export class PlaySim {
     const lateral = goal.pos.y - d.pos.y;
     const inTrenches = b.slot === 'C' || b.slot === 'LG' || b.slot === 'RG';
     const base = !run ? SHED_PASS : inTrenches ? SHED_RUN : SHED_SPACE;
-    const runnerNear = !!c && !(run && c.slot === 'QB') && dist(c.pos, d.pos) < 2.5;
+    const runnerNear = !!c && !(this.offPlay.type === 'run' && c.slot === 'QB') && dist(c.pos, d.pos) < 2.5;
 
     const sideSkill = d.s.blockShedding * 0.6 + d.s.agility * 0.4;
     const bullSkill = d.s.blockShedding * 0.6 + d.s.strength * 0.4;
@@ -2003,7 +2126,7 @@ export class PlaySim {
     for (const o of this.defenders()) if (o !== d && !o.engagedWith && dist(o.pos, c.pos) < 2.5) help += 0.05;
     const reach = Math.max(0, gap - 1.3) * 0.15;
     // QBs in the pocket are slippery to bring down cleanly (they can twist away and still throw).
-    const pocket = c.slot === 'QB' && this.offPlay.type === 'pass' && !this.passAttempted ? 0.15 : 0;
+    const pocket = this.sackable(c) && !this.scramble ? 0.15 : 0;
     const odds = (p: number) => clamp(p - help + reach + pocket, 0.02, 0.7);
 
     // Picking the right move is a decision: Offensive Insight sets how often it's the better one.
@@ -2030,7 +2153,7 @@ export class PlaySim {
   }
 
   private tackled(c: SimPlayer, d: SimPlayer, tried?: 'juke' | 'break') {
-    const sack = c.slot === 'QB' && this.offPlay.type === 'pass' && !this.passAttempted;
+    const sack = this.sackable(c);
     if (!sack) {
       const pFumble = 0.012 * (1.8 - p01(c.s.carrying)) * (0.5 + p01(d.s.strength));
       if (this.rng.chance(pFumble)) {
@@ -2060,7 +2183,7 @@ export class PlaySim {
     }
     if (c.pos.y < 0 || c.pos.y > FIELD.width) {
       this.log(`${this.label(c)} pushed out of bounds`);
-      const kind: ResultKind = c.slot === 'QB' && !this.passAttempted && this.offPlay.type === 'pass' ? 'sack' : this.passCompleted ? 'complete' : 'run';
+      const kind: ResultKind = this.sackable(c) ? 'sack' : this.passCompleted ? 'complete' : 'run';
       return this.finish(kind, c.pos.x - this.los);
     }
   }
@@ -2068,7 +2191,7 @@ export class PlaySim {
   private endTimeout() {
     const c = this.carrier();
     this.log('Whistle (play ran too long)');
-    if (c && c.slot === 'QB' && !this.passAttempted && this.offPlay.type === 'pass') return this.finish('sack', c.pos.x - this.los);
+    if (c && this.sackable(c)) return this.finish('sack', c.pos.x - this.los);
     if (c) return this.finish(this.passCompleted ? 'complete' : 'run', c.pos.x - this.los);
     this.finish('incomplete', 0);
   }
