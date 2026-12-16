@@ -53,3 +53,30 @@ body.r3-open { overflow: hidden; }
 .r3-stage canvas { width: 100%; height: 100%; border-radius: 0; background: none; }
 .r3-log { position: absolute; left: 12px; bottom: 12px; max-width: min(560px, 90vw); font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; background: rgba(15, 24, 15, .78); padding: 8px 10px; border-radius: 6px; pointer-events: none; }
 .r3-log:empty { display: none; }
+
+/* ---- play designer */
+.dz-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.dz-tools button.active { background: #2f7a3a; border-color: #3f9a4c; }
+.dz-sep { width: 10px; }
+#dz-hint { min-height: 1.3em; }
+#dz-hint.bad { color: #ffb08a; }
+.dz-main { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+.dz-canvas-wrap { flex: 1 1 420px; max-width: 620px; min-width: 260px; }
+.dz-canvas-wrap canvas { touch-action: none; user-select: none; width: 100%; height: auto; }
+.dz-side { flex: 1 1 260px; max-width: 380px; display: flex; flex-direction: column; gap: 10px; }
+.dz-side input[type=text], .dz-side input[type=number], .dz-side select { width: 100%; }
+.dz-check { flex-direction: row; align-items: center; gap: 6px; }
+.dz-row { display: flex; gap: 8px; }
+.dz-row button { flex: 1; }
+.dz-status { font-size: 13px; line-height: 1.5; background: #0f180f; border-radius: 6px; padding: 8px 10px; }
+.dz-status.bad { color: #ffb08a; }
+.dz-side button:disabled { opacity: .45; cursor: not-allowed; }
+.dz-legend { font-size: 12px; color: #9fb39f; display: grid; gap: 4px; }
+.dz-legend div { display: flex; align-items: center; gap: 8px; }
+.dz-legend i { display: inline-block; width: 26px; height: 2px; }
+.dz-read { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; background: #e8443a; color: #fff; font-size: 11px; margin: 0 5px; }
+#designer.collapsed .dz-body { display: none; }
+#dz-dialog { background: #1c2b1c; color: #e8efe8; border: 1px solid #3b553b; border-radius: 8px; width: min(760px, 94vw); }
+#dz-dialog::backdrop { background: rgba(0,0,0,.6); }
+#dz-dialog h3 { margin-top: 0; }
+#dz-text { width: 100%; font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; background: #0f180f; color: #e8efe8; border: 1px solid #3b553b; border-radius: 5px; padding: 8px; margin-bottom: 8px; }
