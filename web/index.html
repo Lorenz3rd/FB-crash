@@ -22,7 +22,7 @@
   <button id="batch">Run 100 plays</button>
 </section>
 
-<section class="panel">
+<section class="panel" id="replay-panel">
   <div class="replay-bar">
     <button id="play">▶ Play</button>
     <button id="restart">⟲ Restart</button>
@@ -33,6 +33,62 @@
   </div>
   <div class="field-wrap"><canvas id="field"></canvas></div>
   <pre id="log"></pre>
+</section>
+
+<section class="panel" id="designer">
+  <h2>Play designer <button id="dz-toggle" class="small">Hide</button></h2>
+  <div class="dz-body">
+    <div class="dz-tools">
+      <button data-tool="move">✋ Move players</button>
+      <button data-tool="route" class="active">➜ Route</button>
+      <button data-tool="run">🏈 Run</button>
+      <button data-tool="block">⊥ Block</button>
+      <button data-tool="motion">↝ Motion</button>
+      <button data-tool="read">① QB reads</button>
+      <button data-tool="erase">⌫ Erase</button>
+      <span class="dz-sep"></span>
+      <button id="dz-undo">↶ Undo</button>
+      <button id="dz-clear">Clear lines</button>
+      <select id="dz-start"></select>
+    </div>
+    <p id="dz-hint" class="hint"></p>
+    <div class="dz-main">
+      <div class="dz-canvas-wrap"><canvas id="dz-field"></canvas></div>
+      <div class="dz-side">
+        <label>Play name <input id="dz-name" type="text" maxlength="40"></label>
+        <label>QB drop <select id="dz-drop"></select></label>
+        <label>Reads start (seconds after snap) <input id="dz-readstart" type="number" min="0.3" max="3" step="0.1"></label>
+        <label class="dz-check"><input id="dz-showdef" type="checkbox" checked> Show the defense picked above</label>
+        <div id="dz-status" class="dz-status"></div>
+        <button id="dz-run" class="primary">▶ Run this play</button>
+        <div class="dz-row">
+          <button id="dz-save">Save to My plays</button>
+          <button id="dz-delete">Delete</button>
+        </div>
+        <div class="dz-row">
+          <button id="dz-export">Export</button>
+          <button id="dz-import">Import</button>
+        </div>
+        <div class="dz-legend">
+          <div><i style="background:#fff"></i>Route</div>
+          <div><i style="background:#ffb020;height:4px"></i>Run</div>
+          <div><i style="background:#ff7a7a"></i>Block (⊥)</div>
+          <div><i style="background:repeating-linear-gradient(90deg,#fff 0 5px,transparent 5px 9px)"></i>Decoy route on a run</div>
+          <div><b class="dz-read">1</b>QB read order</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <dialog id="dz-dialog">
+    <h3 id="dz-dialog-title"></h3>
+    <p id="dz-dialog-help" class="hint"></p>
+    <textarea id="dz-text" rows="18" spellcheck="false"></textarea>
+    <div class="dz-row">
+      <button id="dz-import-go" class="primary">Load play</button>
+      <button id="dz-copy">Copy</button>
+      <button id="dz-close">Close</button>
+    </div>
+  </dialog>
 </section>
 
 <section class="panel" id="batch-panel" hidden>

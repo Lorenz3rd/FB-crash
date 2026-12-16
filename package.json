@@ -14,7 +14,8 @@
     "insight-test": "tsx scripts/insight-test.ts",
     "formations": "tsx scripts/formations.ts",
     "hot-read-test": "tsx scripts/hot-read-test.ts",
-    "build:web": "node scripts/build-web.mjs"
+    "build:web": "node scripts/build-web.mjs",
+    "draw-play": "tsx scripts/draw-play.ts"
   },
   "license": "UNLICENSED",
   "devDependencies": {

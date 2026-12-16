@@ -15,11 +15,13 @@ import {
   OFF_SLOTS,
   OFFENSIVE_PLAYS,
   OffenseLineup,
+  OffensivePlay,
   PlayResult,
   simulatePlay,
   STAT_KEYS,
   StatKey,
 } from '../src/sim';
+import { initDesigner } from './designer';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -43,7 +45,16 @@ const coverageSel = $<HTMLSelectElement>('coverage');
 const seedInput = $<HTMLInputElement>('seed');
 
 const option = (value: string, text: string) => Object.assign(document.createElement('option'), { value, textContent: text });
-for (const p of OFFENSIVE_PLAYS) offenseSel.append(option(p.id, p.name));
+// Plays from the designer: the one being drawn ("draft") and the ones saved to My plays.
+const DRAFT_ID = 'designer:draft';
+const custom = new Map<string, OffensivePlay>();
+const bookGroup = Object.assign(document.createElement('optgroup'), { label: 'Playbook' });
+const mineGroup = Object.assign(document.createElement('optgroup'), { label: 'My plays' });
+const draftGroup = Object.assign(document.createElement('optgroup'), { label: 'Play designer' });
+for (const p of OFFENSIVE_PLAYS) bookGroup.append(option(p.id, p.name));
+draftGroup.hidden = true;
+offenseSel.append(bookGroup, mineGroup, draftGroup);
+const getOffense = (id: string) => custom.get(id) ?? findOffense(id);
 formationSel.append(option('', 'Coverage default'));
 for (const f of DEFENSIVE_FORMATIONS) formationSel.append(option(f.id, f.name));
 for (const p of DEFENSIVE_PLAYS) coverageSel.append(option(p.id, p.name));
@@ -98,7 +109,7 @@ function defensiveCall() {
 }
 
 function simulate(seed: number, record: boolean): PlayResult {
-  return simulatePlay(offense, defense, findOffense(offenseSel.value), defensiveCall(), { seed, record });
+  return simulatePlay(offense, defense, getOffense(offenseSel.value), defensiveCall(), { seed, record });
 }
 
 const describe = (r: PlayResult) => {
@@ -293,5 +304,38 @@ $('batch').onclick = () => {
   }
   $('batch-panel').hidden = false;
 };
+
+// ---------------------------------------------------------------- play designer
+
+const designer = initDesigner({
+  playbook: OFFENSIVE_PLAYS,
+  defense: defensiveCall,
+  run(play) {
+    custom.set(DRAFT_ID, play);
+    draftGroup.replaceChildren(option(DRAFT_ID, `✏ ${play.name}`));
+    draftGroup.hidden = false;
+    offenseSel.value = DRAFT_ID;
+    runSeed(Math.max(1, Math.floor(Number(seedInput.value) || 1)));
+    $('replay-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  },
+  savedChanged(plays) {
+    const keep = offenseSel.value;
+    for (const id of [...custom.keys()]) if (id.startsWith('mine:')) custom.delete(id);
+    mineGroup.replaceChildren();
+    for (const p of plays) {
+      custom.set(`mine:${p.id}`, p);
+      mineGroup.append(option(`mine:${p.id}`, p.name));
+    }
+    mineGroup.hidden = !plays.length;
+    offenseSel.value = custom.has(keep) || OFFENSIVE_PLAYS.some((p) => p.id === keep) ? keep : 'deep-shot';
+  },
+});
+formationSel.addEventListener('change', designer.redraw);
+coverageSel.addEventListener('change', designer.redraw);
+$('dz-toggle').onclick = () => {
+  const hide = !$('designer').classList.toggle('collapsed');
+  $('dz-toggle').textContent = hide ? 'Hide' : 'Show';
+};
+(window as unknown as { fbDesigner: typeof designer }).fbDesigner = designer;
 
 runSeed(1);

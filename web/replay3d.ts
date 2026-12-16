@@ -14,6 +14,7 @@
 import * as THREE from 'three';
 import type { Frame, FramePlayer, PlayResult } from '../src/sim';
 import { BODY, FIELD } from '../src/sim';
+import { Action, choreograph, ragdollAt } from './anim';
 
 // ---------------------------------------------------------------- look & feel
 
@@ -140,6 +141,8 @@ interface Character {
   armL: THREE.Object3D;
   armR: THREE.Object3D;
   ring: THREE.Mesh;
+  /** Point in the right hand where a carried ball sits. */
+  ballAnchor: THREE.Object3D;
   phase: number;
   heading: number;
 }
@@ -206,6 +209,9 @@ function buildCharacter(p: FramePlayer, index: number): Character {
   };
   const armL = arm(-W * 0.5);
   const armR = arm(W * 0.5);
+  const ballAnchor = new THREE.Object3D();
+  ballAnchor.position.set(W * 0.12, -H * 0.25, -W * 0.08);
+  armR.add(ballAnchor);
 
   // Big cartoon head with a helmet and face.
   const head = new THREE.Group();
@@ -240,7 +246,7 @@ function buildCharacter(p: FramePlayer, index: number): Character {
 
   const heading = p.side === 'off' ? 0 : Math.PI;
   root.rotation.y = heading;
-  return { root, body, legL, legR, armL, armR, ring, phase: Math.random() * Math.PI * 2, heading };
+  return { root, body, legL, legR, armL, armR, ring, ballAnchor, phase: (index * 1.7) % (Math.PI * 2), heading };
 }
 
 function buildBall() {
@@ -256,7 +262,7 @@ function buildBall() {
 
 // ---------------------------------------------------------------- viewer
 
-type CameraMode = 'broadcast' | 'behind' | 'follow' | 'overhead';
+type CameraMode = 'broadcast' | 'behind' | 'follow' | 'closeup' | 'overhead';
 
 export interface Replay3D {
   close(): void;
@@ -279,6 +285,11 @@ export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => st
   if (frames.length === 0) throw new Error('This play has no recorded frames.');
   const dt = frames.length > 1 ? frames[1].t - frames[0].t : 0.05;
   const duration = frames[frames.length - 1].t;
+  // What each player does and when (throws, catches, jukes, the tackle...), worked out once up front.
+  const plan = choreograph(result);
+  const total = plan.total;
+  const actionsFor = new Map<string, Action[]>();
+  for (const a of plan.actions) actionsFor.set(a.id, [...(actionsFor.get(a.id) ?? []), a]);
 
   // ---- DOM overlay
   const overlay = document.createElement('div');
@@ -292,9 +303,10 @@ export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => st
         <option value="broadcast">Broadcast</option>
         <option value="behind">Behind offense</option>
         <option value="follow">Follow ball</option>
+        <option value="closeup">Close-up</option>
         <option value="overhead">Overhead</option>
       </select></label>
-      <input data-a="scrub" type="range" min="0" max="${duration}" step="0.01" value="0">
+      <input data-a="scrub" type="range" min="0" max="${total}" step="0.01" value="0">
       <span class="r3-clock"></span>
       <span class="r3-result"></span>
       <button data-a="close" class="r3-close" title="Close (Esc)">✕ Close</button>
@@ -373,67 +385,217 @@ export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => st
     return { i, f, a: frames[i], b: frames[Math.min(i + 1, frames.length - 1)] };
   }
 
-  /** Who holds the ball: the sim puts a held ball at the carrier's spot, 1 yard up. */
-  function carrierAt(fr: Frame): FramePlayer | undefined {
-    if (Math.abs(fr.ball.z - 1) > 0.01) return undefined;
-    return fr.players.find((p) => Math.abs(p.x - fr.ball.x) < 0.02 && Math.abs(p.y - fr.ball.y) < 0.02);
+  /** Joint angles for one character. lean < 0 tips forward; arm/leg > 0 swings forward; armLx/armRx raise the arm out sideways. */
+  interface Pose {
+    lean: number;
+    roll: number;
+    twist: number;
+    lift: number;
+    armL: number;
+    armR: number;
+    armLx: number;
+    armRx: number;
+    legL: number;
+    legR: number;
   }
 
+  const smooth = (e0: number, e1: number, x: number) => {
+    const k = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+    return k * k * (3 - 2 * k);
+  };
+  const ease = (x: number) => 1 - (1 - Math.max(0, Math.min(1, x))) ** 3;
+
+  /** Target pose for an action at progress u (0-1), or null if nothing to change. */
+  function actionPose(a: Action, u: number, time: number): Partial<Pose> {
+    const arc = Math.sin(Math.PI * u);
+    switch (a.kind) {
+      case 'throw': {
+        if (u < 0.6) {
+          const k = ease(u / 0.6);
+          return { armR: lerp(0.3, -2.6, k), armRx: 0.5 * k, armL: 1.2, twist: 0.6 * k, lean: 0.12 * k };
+        }
+        const k = (u - 0.6) / 0.4;
+        return { armR: lerp(-2.6, 1.5, ease(k * 2.2)), armRx: 0.5 * (1 - k), armL: lerp(1.2, 0.3, k), twist: lerp(0.6, -0.4, ease(k * 2)), lean: lerp(0.12, -0.35, ease(k * 2)) };
+      }
+      case 'handoff':
+        return { armR: 1.35, armL: 0.9, lean: -0.15 };
+      case 'catch':
+      case 'reach':
+        return { armL: 2.7, armR: 2.7, armLx: 0.25, armRx: 0.25, lean: 0.05, lift: a.kind === 'reach' ? 0.25 * arc : 0.1 * arc };
+      case 'swat':
+        return { armR: 3.0, armRx: 0.3, armL: 1.0, lift: 0.3 * arc };
+      case 'juke':
+        return { roll: a.dir * 0.55 * arc, twist: a.dir * 0.7 * Math.sin(2 * Math.PI * u), armLx: 0.7 * arc, armRx: 0.4 * arc, legL: 0.5 * a.dir * arc, legR: -0.5 * a.dir * arc, lift: 0.12 * arc };
+      case 'whiff': {
+        const dive = Math.sin(Math.PI * Math.min(1, u * 1.5));
+        return { lean: -1.05 * dive, armL: 1.7, armR: 1.7, roll: -a.dir * 0.35 * arc, legL: -0.6 * dive, legR: 0.2 * dive };
+      }
+      case 'truck':
+        return { lean: -0.65, armL: 1.6, armLx: 0.1, roll: 0.25 * arc, lift: 0.05 };
+      case 'trucked':
+        return { lean: 0.8 * arc, armL: -0.6, armR: -0.6, armLx: 1.3 * arc, armRx: 1.3 * arc, legL: 0.5 * arc, legR: -0.35 * arc };
+      case 'swim': {
+        const up = a.dir > 0 ? 'R' : 'L';
+        const over = { [`arm${up}`]: 1.2 + 1.9 * arc, [`arm${up}x`]: 0.6 * arc } as Partial<Pose>;
+        return { lean: -0.45, armL: 1.2, armR: 1.2, roll: a.dir * 0.35 * arc, twist: -a.dir * 0.4 * arc, ...over };
+      }
+      case 'bull':
+        return { lean: -0.6, armL: 1.5, armR: 1.5, legL: 0.5, legR: -0.4 };
+      case 'swimStuffed': {
+        // Chop the blocker's hands and try to get the arm over; it gets caught and pulled back down.
+        const up = a.dir > 0 ? 'R' : 'L';
+        const lift = Math.sin(Math.PI * Math.min(1, u * 1.6));
+        const over = { [`arm${up}`]: 1.3 + 1.2 * lift, [`arm${up}x`]: 0.5 * lift } as Partial<Pose>;
+        return { lean: -0.45, armL: 1.1, armR: 1.1, roll: a.dir * 0.22 * arc, twist: -a.dir * 0.3 * arc, ...over };
+      }
+      case 'bullStuffed':
+        // Two-hand punch into the chest, then rocked back a little.
+        return { lean: lerp(-0.65, -0.3, u), armL: 1.6 - 0.4 * u, armR: 1.6 - 0.4 * u, legL: 0.5, legR: -0.4 };
+      case 'anchor':
+        // Sit down, widen the base and re-fit the hands.
+        return { lean: -0.32, armL: 1.45 + 0.2 * arc, armR: 1.45 - 0.2 * arc, legL: 0.45, legR: -0.45, roll: a.dir * 0.1 * arc };
+      case 'beaten':
+        return { twist: a.dir * 0.9 * arc, lean: 0.35 * arc, armL: 1.2, armR: 0.7, roll: a.dir * 0.2 * arc };
+      case 'celebrate': {
+        const s = time - a.t0;
+        return { armL: 3.0, armR: 3.0, armLx: 0.45, armRx: 0.45, lift: Math.abs(Math.sin(s * 7)) * 0.5, twist: Math.sin(s * 3) * 0.4, lean: 0.1 };
+      }
+    }
+  }
+
+  function envelope(a: Action, u: number) {
+    if (a.kind === 'celebrate') return smooth(0, 0.08, u);
+    return smooth(0, 0.18, u) * (1 - smooth(0.78, 1, u));
+  }
+
+  function applyPose(c: Character, p: Pose) {
+    c.body.rotation.set(p.roll, p.twist, p.lean);
+    c.body.position.y = p.lift;
+    c.armL.rotation.set(p.armLx, 0, p.armL);
+    c.armR.rotation.set(-p.armRx, 0, p.armR);
+    c.legL.rotation.set(0, 0, p.legL);
+    c.legR.rotation.set(0, 0, p.legR);
+  }
+
+  const lastIdx = frames.length - 1;
+  const COAST = 2.2; // how fast players pull up after the whistle (1/s)
+
   function update(time: number, realDt: number) {
-    const { i, f, a, b } = sample(time);
+    const { i, f, a, b } = sample(Math.min(time, duration));
+    const post = Math.max(0, time - duration); // seconds after the whistle
     const ma = frameMaps[i];
-    const mb = frameMaps[Math.min(i + 1, frames.length - 1)];
-    const ahead = frameMaps[Math.min(i + 3, frames.length - 1)];
+    const mb = frameMaps[Math.min(i + 1, lastIdx)];
+    const ahead = frameMaps[Math.min(i + 3, lastIdx)];
     const behind = frameMaps[Math.max(i - 1, 0)];
-    const carrier = carrierAt(f < 0.5 ? a : b);
+    const carrierId = post > 0 ? plan.carriers[lastIdx] : plan.carriers[f < 0.5 ? i : Math.min(i + 1, lastIdx)];
 
     for (const id of ids) {
       const c = chars.get(id)!;
       const pa = ma.get(id)!;
       const pb = mb.get(id) ?? pa;
-      const x = lerp(pa.x, pb.x, f);
-      const y = lerp(pa.y, pb.y, f);
+      const rag = plan.ragdolls.get(id);
+
+      // ---- tackled / diving: the pre-computed fall takes over completely
+      if (rag && time >= rag.t0) {
+        const r = ragdollAt(rag, time);
+        c.root.position.set(r.x, 0, r.y);
+        c.root.rotation.y = rag.heading;
+        c.heading = rag.heading;
+        applyPose(c, {
+          lean: rag.forward ? -r.tilt : r.tilt,
+          roll: 0,
+          twist: 0,
+          lift: Math.sin(r.tilt) * 0.3,
+          armL: r.armL,
+          armR: r.armR,
+          armLx: r.spread,
+          armRx: r.spread,
+          legL: r.legL,
+          legR: r.legR,
+        });
+        (c.ring.material as THREE.MeshBasicMaterial).opacity = 0;
+        continue;
+      }
+
+      // ---- position and velocity: recorded frames, then coasting to a stop after the whistle
+      let x: number;
+      let y: number;
+      let vx: number;
+      let vy: number;
+      if (post > 0) {
+        const v = plan.endVel.get(id)!;
+        const end = frameMaps[lastIdx].get(id)!;
+        const decay = Math.exp(-COAST * post);
+        x = end.x + (v.vx * (1 - decay)) / COAST;
+        y = end.y + (v.vy * (1 - decay)) / COAST;
+        vx = v.vx * decay;
+        vy = v.vy * decay;
+      } else {
+        x = lerp(pa.x, pb.x, f);
+        y = lerp(pa.y, pb.y, f);
+        const pn = ahead.get(id) ?? pb;
+        const pp = behind.get(id) ?? pa;
+        const span = Math.max(dt, (Math.min(i + 3, lastIdx) - Math.max(i - 1, 0)) * dt);
+        vx = (pn.x - pp.x) / span;
+        vy = (pn.y - pp.y) / span;
+      }
       c.root.position.set(x, 0, y);
-
-      // Velocity from neighbouring frames, for facing and the run cycle.
-      const pn = ahead.get(id) ?? pb;
-      const pp = behind.get(id) ?? pa;
-      const span = Math.max(dt, (Math.min(i + 3, frames.length - 1) - Math.max(i - 1, 0)) * dt);
-      const vx = (pn.x - pp.x) / span;
-      const vy = (pn.y - pp.y) / span;
+      const engaged = pa.engaged && post < 0.5;
       const speed = Math.hypot(vx, vy);
-      if (speed > 0.8) c.heading = Math.atan2(-vy, vx);
-      else if (pa.engaged) c.heading = pa.side === 'off' ? 0 : Math.PI;
-      c.root.rotation.y = angleLerp(c.root.rotation.y, c.heading, Math.min(1, realDt * 12));
+      // Face where they're running, except when backpedalling (QB drop-backs, defenders in coverage).
+      const natural = pa.side === 'off' ? 0 : Math.PI;
+      const backwards = (pa.side === 'off' ? vx : -vx) < -0.3 * speed;
+      if (speed > 0.8) c.heading = backwards && speed < 6.5 ? natural + Math.atan2(-vy, Math.abs(vx)) * (pa.side === 'off' ? 0.3 : -0.3) : Math.atan2(-vy, vx);
+      else if (engaged) c.heading = natural;
+      const aiming = (actionsFor.get(id) ?? []).find((act) => act.aim !== undefined && time >= act.t0 && time <= act.t1);
+      if (aiming) c.heading = aiming.aim!;
+      c.root.rotation.y = realDt === 0 ? c.heading : angleLerp(c.root.rotation.y, c.heading, Math.min(1, realDt * 12));
 
-      // Run cycle: stride rate grows with speed.
+      // ---- base pose: run cycle, blocking stance, carrying the ball
       c.phase += realDt * (4 + speed * 1.1) * (speed > 0.4 ? 1 : 0);
       const swing = Math.min(1, speed / 7) * 0.9;
-      c.legL.rotation.z = Math.sin(c.phase) * swing;
-      c.legR.rotation.z = -Math.sin(c.phase) * swing;
-      c.armL.rotation.z = -Math.sin(c.phase) * swing * 0.9;
-      c.armR.rotation.z = Math.sin(c.phase) * swing * 0.9;
-      c.body.position.y = Math.abs(Math.sin(c.phase)) * 0.08 * Math.min(1, speed / 4);
-      // Lean into blocks and sprints.
-      const lean = pa.engaged ? -0.35 : -Math.min(0.25, speed * 0.025);
-      c.body.rotation.z = lerp(c.body.rotation.z, lean, Math.min(1, realDt * 8));
-      if (pa.engaged) {
-        c.armL.rotation.z = c.armR.rotation.z = 1.3;
+      const s = Math.sin(c.phase);
+      const pose: Pose = {
+        lean: -Math.min(0.25, speed * 0.025),
+        roll: 0,
+        twist: 0,
+        lift: Math.abs(s) * 0.08 * Math.min(1, speed / 4),
+        armL: -s * swing * 0.9,
+        armR: s * swing * 0.9,
+        armLx: 0.08,
+        armRx: 0.08,
+        legL: s * swing,
+        legR: -s * swing,
+      };
+      if (engaged) {
+        // Blocking (or being blocked): low, wide, hands into the chest, jostling.
+        const jostle = Math.sin(time * 9 + c.phase) * 0.12;
+        Object.assign(pose, { lean: -0.42 + jostle * 0.3, armL: 1.35 + jostle, armR: 1.35 - jostle, armLx: 0.15, armRx: 0.15, legL: 0.38, legR: -0.32, lift: 0 });
       }
-      // Ball carrier tucks the ball under the right arm.
-      if (carrier && carrier.id === id) c.armR.rotation.z = 0.6;
+      if (carrierId === id) Object.assign(pose, { armR: 0.55, armRx: -0.15 });
 
-      const ringMat = c.ring.material as THREE.MeshBasicMaterial;
-      ringMat.opacity = pa.engaged ? 0.9 : carrier?.id === id ? 0.0 : 0;
+      // ---- actions layered on top, each faded in and out
+      for (const act of actionsFor.get(id) ?? []) {
+        if (time < act.t0 || time > act.t1) continue;
+        const u = (time - act.t0) / (act.t1 - act.t0);
+        const w = envelope(act, u);
+        const target = actionPose(act, u, time);
+        for (const k of Object.keys(target) as (keyof Pose)[]) pose[k] = lerp(pose[k], target[k]!, w);
+      }
+      applyPose(c, pose);
+      (c.ring.material as THREE.MeshBasicMaterial).opacity = engaged ? 0.9 : 0;
     }
 
-    // Ball: tucked with the carrier, otherwise the recorded flight.
-    if (carrier) {
-      const c = chars.get(carrier.id)!;
-      const h = c.root.rotation.y;
-      const side = 0.45;
-      ball.position.set(c.root.position.x + Math.cos(h) * 0.2 + Math.sin(h) * side, 1.05, c.root.position.z - Math.sin(h) * 0.2 + Math.cos(h) * side);
-      ball.rotation.set(0, h, 0.4);
+    separateBodies(time);
+
+    // Ball: in the carrier's hand, otherwise the recorded flight.
+    if (carrierId) {
+      const c = chars.get(carrierId)!;
+      c.root.updateMatrixWorld(true);
+      c.ballAnchor.getWorldPosition(ball.position);
+      c.ballAnchor.getWorldQuaternion(ball.quaternion);
+      ball.rotateZ(Math.PI / 2);
+      ball.position.y = Math.max(0.17, ball.position.y);
     } else {
       const bx = lerp(a.ball.x, b.ball.x, f);
       const by = lerp(a.ball.y, b.ball.y, f);
@@ -442,18 +604,103 @@ export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => st
       const dx = b.ball.x - a.ball.x;
       const dy = b.ball.y - a.ball.y;
       if (Math.hypot(dx, dy) > 0.01) ball.rotation.set(time * 25, Math.atan2(-dy, dx), 0, 'YXZ');
+      else ball.rotation.set(0, ball.rotation.y, 0);
     }
     ballShadow.position.set(ball.position.x, 0.02, ball.position.z);
 
     // HUD.
-    const cur = frames[Math.min(frames.length - 1, Math.round(time / dt))];
-    clock.textContent = `t = ${cur.t.toFixed(2)}s`;
+    const cur = frames[Math.min(lastIdx, Math.round(Math.min(time, duration) / dt))];
+    clock.textContent = post > 0 ? `+${post.toFixed(1)}s after whistle` : `t = ${cur.t.toFixed(2)}s`;
     scrub.value = String(time);
-    const done = time >= duration - 1e-6;
-    resultEl.textContent = done ? describe(result) : '';
+    resultEl.textContent = time >= duration - 1e-6 ? describe(result) : '';
     playBtn.textContent = playing ? '⏸ Pause' : '▶ Play';
     const lines = result.events.filter((e) => e.t <= time + 1e-6).slice(-4);
     logEl.textContent = lines.map((e) => `${e.t.toFixed(2)}s  ${e.text}`).join('\n');
+  }
+
+  // ---------------------------------------------------------------- body spacing
+  // The sim keeps bodies apart, but in 3D they still clip: frames are blended,
+  // bodies lean and dive past their feet, and after the whistle everyone coasts.
+  // Each body is treated as a flat capsule from its feet to where its torso is
+  // tipped over, and overlapping capsules are nudged apart. This only moves the
+  // drawn models; the recorded play is unchanged.
+  const BODY_R = 0.34; // a little under half a yard, so some contact still shows
+  const TORSO = 1.35; // feet to shoulders, in yards
+  const segs = new Map<string, { ax: number; az: number; bx: number; bz: number; w: number }>();
+
+  function closest(ax: number, az: number, bx: number, bz: number, px: number, pz: number) {
+    const dx = bx - ax;
+    const dz = bz - az;
+    const l2 = dx * dx + dz * dz;
+    const k = l2 > 1e-6 ? Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / l2)) : 0;
+    return { x: ax + dx * k, z: az + dz * k };
+  }
+
+  /** Closest points between two 2D segments (checks the four end points, plenty for short bodies). */
+  function segGap(a: { ax: number; az: number; bx: number; bz: number }, b: { ax: number; az: number; bx: number; bz: number }) {
+    let best = { d: Infinity, pa: { x: 0, z: 0 }, pb: { x: 0, z: 0 } };
+    const tryPair = (pa: { x: number; z: number }, pb: { x: number; z: number }) => {
+      const d = Math.hypot(pa.x - pb.x, pa.z - pb.z);
+      if (d < best.d) best = { d, pa, pb };
+    };
+    for (const [px, pz] of [[a.ax, a.az], [a.bx, a.bz]]) tryPair({ x: px, z: pz }, closest(b.ax, b.az, b.bx, b.bz, px, pz));
+    for (const [px, pz] of [[b.ax, b.az], [b.bx, b.bz]]) tryPair(closest(a.ax, a.az, a.bx, a.bz, px, pz), { x: px, z: pz });
+    return best;
+  }
+
+  function separateBodies(time: number) {
+    segs.clear();
+    const skip = (overlay as unknown as { noSpacing?: boolean }).noSpacing;
+    for (const id of ids) {
+      const c = chars.get(id)!;
+      const h = c.root.rotation.y;
+      // body.rotation.z < 0 tips forward, > 0 tips back.
+      const reach = -Math.sin(c.body.rotation.z) * TORSO;
+      const rag = plan.ragdolls.get(id);
+      // A tackled player on the ground stays put; the tackler and everyone else make room.
+      const w = rag && time >= rag.t0 && rag.role === 'down' ? 0.05 : 1;
+      const ax = c.root.position.x;
+      const az = c.root.position.z;
+      segs.set(id, { ax, az, bx: ax + Math.cos(h) * reach, bz: az - Math.sin(h) * reach, w });
+    }
+    for (let pass = 0; pass < (skip ? 0 : 5); pass++) {
+      for (let i = 0; i < ids.length; i++) {
+        for (let j = i + 1; j < ids.length; j++) {
+          const A = segs.get(ids[i])!;
+          const B = segs.get(ids[j])!;
+          if (Math.abs(A.ax - B.ax) > 4 || Math.abs(A.az - B.az) > 4) continue;
+          const g = segGap(A, B);
+          const overlap = BODY_R * 2 - g.d;
+          if (overlap <= 0) continue;
+          let nx = g.pa.x - g.pb.x;
+          let nz = g.pa.z - g.pb.z;
+          if (g.d < 1e-4) {
+            // Exactly on top of each other: split along the line between their feet, or sideways.
+            nx = A.ax - B.ax;
+            nz = A.az - B.az;
+            const l = Math.hypot(nx, nz);
+            if (l < 1e-4) [nx, nz] = [0, i % 2 ? 1 : -1];
+            else [nx, nz] = [nx / l, nz / l];
+          } else {
+            nx /= g.d;
+            nz /= g.d;
+          }
+          const total = A.w + B.w;
+          const ma = (overlap * A.w) / total;
+          const mb = (overlap * B.w) / total;
+          for (const [S, m, sgn] of [[A, ma, 1], [B, mb, -1]] as const) {
+            S.ax += nx * m * sgn;
+            S.az += nz * m * sgn;
+            S.bx += nx * m * sgn;
+            S.bz += nz * m * sgn;
+          }
+        }
+      }
+    }
+    for (const id of ids) {
+      const S = segs.get(id)!;
+      chars.get(id)!.root.position.set(S.ax, 0, S.az);
+    }
   }
 
   function updateCamera(realDt: number, snap: boolean) {
@@ -473,6 +720,10 @@ export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => st
       case 'follow':
         look.set(focus.x + 2, 1, focus.z);
         pos.set(focus.x - 9, 5, focus.z + 6);
+        break;
+      case 'closeup':
+        look.set(focus.x, 0.9, focus.z);
+        pos.set(focus.x - 3, 5.5, focus.z + 10);
         break;
       case 'overhead':
         look.set(focus.x + 4, 0, FIELD.width / 2);
@@ -502,9 +753,10 @@ export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => st
     camera.updateProjectionMatrix();
   }
 
-  function render(realDt: number, snapCam = false) {
-    update(t, realDt);
-    updateCamera(realDt, snapCam);
+  /** animDt drives run cycles and turning (0 while paused); camDt eases the camera. */
+  function render(animDt: number, snapCam = false, camDt = animDt) {
+    update(t, animDt);
+    updateCamera(camDt, snapCam);
     renderer.render(scene, camera);
   }
 
@@ -513,18 +765,18 @@ export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => st
     last = now;
     if (playing) {
       t += realDt * Number(speedSel.value);
-      if (t >= duration) {
-        t = duration;
+      if (t >= total) {
+        t = total;
         playing = false;
       }
     }
-    render(playing ? realDt : realDt * 0.5);
+    render(playing ? realDt * Number(speedSel.value) : 0, false, realDt);
     raf = requestAnimationFrame(loop);
   }
 
   // ---- controls
   playBtn.onclick = () => {
-    if (!playing && t >= duration) t = 0;
+    if (!playing && t >= total) t = 0;
     playing = !playing;
   };
   q<HTMLButtonElement>('[data-a=restart]').onclick = () => {
@@ -573,11 +825,13 @@ export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => st
   render(0, true);
   last = performance.now();
   raf = requestAnimationFrame(loop);
+  // Exposed for automated checks: body capsules after spacing, as [id, segment] pairs.
+  (overlay as unknown as { bodies: () => unknown }).bodies = () => [...segs.entries()];
   // Exposed for automated screenshots: jump to a time and draw once.
   (overlay as unknown as { seek: (s: number) => void }).seek = (s: number) => {
-    t = Math.min(duration, Math.max(0, s));
+    t = Math.min(total, Math.max(0, s));
     playing = false;
-    render(0.05, true);
+    render(0, true);
   };
   return api;
 }
