@@ -155,6 +155,8 @@ interface Ball {
   /** How far the throw missed the spot the QB aimed for. */
   miss?: number;
   target: SimPlayer | null;
+  /** A toss: a short, low pitch to the ball carrier on a run play (not a pass). */
+  pitch?: boolean;
 }
 
 interface ThrowOption {
@@ -211,6 +213,8 @@ const TACKLE_RANGE = 1.7;
 
 /** Reading a blitz is a harder read than most: great QBs almost always see it, poor ones rarely do. */
 const HOT_ETA = 1.0;
+const PITCH_AT = 0.2; // seconds after the QB gets the snap that he pitches on a toss
+const PITCH_SPEED = 12; // yards per second
 const ROUTE_READ = 0.5; // how much a 100 Defensive Insight defender plays the route instead of the receiver
 const CONTEST = 1.8; // yards: a defender this close to the catch point contests it
 const PLACEMENT = 0.8; // yards an accurate QB leads the receiver away from his defender
@@ -237,6 +241,8 @@ export class PlaySim {
   private passCompleted = false;
   private brokenTackles = 0;
   private handoffT = -1;
+  /** Toss plays: the QB has pitched the ball (it may still be in the air). */
+  private pitched = false;
   /** Seconds of pre-snap motion (play clock starts at the snap). */
   private snapT = 0;
   private qbMisread = new Map<SimPlayer, number>();
@@ -781,8 +787,12 @@ export class PlaySim {
     return norm(vec(1, Math.sign(d.pos.y - laneY)));
   }
 
-  /** Where the QB meets the back for the handoff. */
+  /** Where the QB meets the back for the handoff. On a toss he just opens up a step and pitches. */
   private meshPoint(): Vec {
+    if (this.offPlay.toss) {
+      const qb = this.p('QB');
+      return vec(qb.start.x - 0.8, qb.start.y);
+    }
     const h = this.offPlay.handoff;
     return h ? vec(this.los + h.dx, h.y) : vec(this.los - 2.1, this.offPlay.runLaneY ?? FIELD.center);
   }
@@ -791,11 +801,60 @@ export class PlaySim {
     if (this.handoffT >= 0) return;
     const qb = this.p('QB');
     const rb = this.p(this.runSlot);
+    if (this.offPlay.toss) {
+      // Once he has the snap and the carrier is on his way, the QB pitches it out to him.
+      if (!this.pitched && this.t >= qb.getOff + PITCH_AT) this.pitchTo(qb, rb);
+      return;
+    }
     if (dist(qb.pos, rb.pos) < 1.3 || this.t > (this.offPlay.rbPath || this.offPlay.handoff || this.offPlay.carrier ? 1.8 : 1.1)) {
       this.ball.carrier = rb;
       this.handoffT = this.t;
       this.log(`Handoff to ${rb.slot}`);
     }
+  }
+
+  /** Toss: a soft, low pitch led to where the carrier will be when it gets there. */
+  private pitchTo(qb: SimPlayer, r: SimPlayer) {
+    const next = this.carrierHeading(r);
+    let aim = r.pos;
+    let T = 0;
+    for (let i = 0; i < 3; i++) {
+      T = dist(qb.pos, aim) / PITCH_SPEED + 0.05;
+      const speed = Math.min(r.maxSpeed, len(r.vel) + r.accel * T * 0.5);
+      aim = add(r.pos, scale(next, speed * T));
+    }
+    this.ball = { state: 'air', carrier: null, from: { ...qb.pos }, to: aim, launchT: this.t, arriveT: this.t + T, peak: 0.1, target: r, pitch: true };
+    this.pitched = true;
+    this.log(`QB pitches to ${r.slot}`);
+  }
+
+  /** Which way the ball carrier is headed on his drawn path (or toward the hole). */
+  private carrierHeading(r: SimPlayer): Vec {
+    const path = this.offPlay.rbPath ?? [];
+    let i = r.routeIdx;
+    while (i < path.length && dist(r.pos, vec(this.los + path[i].dx, path[i].y)) <= 0.8) i++;
+    const target = i < path.length ? vec(this.los + path[i].dx, path[i].y) : vec(this.los - 1, this.offPlay.runLaneY ?? FIELD.center);
+    const d = sub(target, r.pos);
+    return len(d) > 0.05 ? norm(d) : len(r.vel) > 0.5 ? norm(r.vel) : vec(1, 0);
+  }
+
+  /** The toss arrives: the carrier gathers it in, or now and then muffs it. */
+  private resolvePitch() {
+    const b = this.ball;
+    const r = b.target!;
+    const reach = dist(r.pos, b.to);
+    const muff = 0.005 + 0.02 * (1 - p01(r.s.catching)) + Math.max(0, reach - 1.5) * 0.3;
+    this.ball = { ...b, state: 'held', carrier: r, pitch: false };
+    this.handoffT = this.t; // he has the ball now: from here it plays like a handoff
+    if (this.rng.chance(muff)) {
+      const lost = this.rng.chance(0.4);
+      this.log(`${this.label(r)} muffs the pitch: FUMBLE, ${lost ? 'defense recovers' : `${this.label(r)} falls on it`}`);
+      if (lost) return this.finish('fumble', b.to.x - this.los);
+      r.vel = scale(r.vel, 0.15);
+      r.slowUntil = this.t + 0.8;
+      return;
+    }
+    this.log(`${this.label(r)} catches the pitch`);
   }
 
   private thinkPass() {
@@ -1280,8 +1339,15 @@ export class PlaySim {
       }
     }
 
+    // After a toss he catches it deep: he keeps running his line out toward the hole, as he
+    // would have before a handoff, and only picks his gap once he gets up near the line.
+    if (this.offPlay.toss && this.offPlay.type === 'run' && p.slot === this.runSlot && p.pos.x < this.los - 1.6 && this.holeY === null) {
+      return this.steer(p, vec(this.los - 1, this.offPlay.runLaneY ?? FIELD.center), 1, false);
+    }
+
     // At the line: hit the hole picked at the handoff (or once the drawn path is run).
-    if (this.offPlay.type === 'run' && p.slot === this.runSlot && p.pos.x < this.los - 0.5 && this.t < Math.max(this.handoffT, this.pathDoneT) + 0.4) {
+    if (this.offPlay.type === 'run' && p.slot === this.runSlot && p.pos.x < this.los - 0.5 && (this.offPlay.toss || this.t < Math.max(this.handoffT, this.pathDoneT) + 0.4)) {
+      // (After a toss he catches it deep, so he keeps heading for his hole until he's across the line.)
       if (this.holeY === null) this.holeY = this.pickHole(p);
       return this.steer(p, vec(this.los + 3, this.holeY));
     }
@@ -1798,6 +1864,10 @@ export class PlaySim {
     const b = this.ball;
     if (b.state !== 'air') return;
     const f = (this.t - b.launchT) / (b.arriveT - b.launchT);
+    if (b.pitch) {
+      if (f >= 1) this.resolvePitch();
+      return;
+    }
     if (f >= 1) return this.resolveCatch();
     if (f < 0.12 || f > 0.92) return;
     const ground = lerp(b.from, b.to, f);
