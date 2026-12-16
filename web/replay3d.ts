@@ -441,6 +441,19 @@ export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => st
       }
       case 'bull':
         return { lean: -0.6, armL: 1.5, armR: 1.5, legL: 0.5, legR: -0.4 };
+      case 'swimStuffed': {
+        // Chop the blocker's hands and try to get the arm over; it gets caught and pulled back down.
+        const up = a.dir > 0 ? 'R' : 'L';
+        const lift = Math.sin(Math.PI * Math.min(1, u * 1.6));
+        const over = { [`arm${up}`]: 1.3 + 1.2 * lift, [`arm${up}x`]: 0.5 * lift } as Partial<Pose>;
+        return { lean: -0.45, armL: 1.1, armR: 1.1, roll: a.dir * 0.22 * arc, twist: -a.dir * 0.3 * arc, ...over };
+      }
+      case 'bullStuffed':
+        // Two-hand punch into the chest, then rocked back a little.
+        return { lean: lerp(-0.65, -0.3, u), armL: 1.6 - 0.4 * u, armR: 1.6 - 0.4 * u, legL: 0.5, legR: -0.4 };
+      case 'anchor':
+        // Sit down, widen the base and re-fit the hands.
+        return { lean: -0.32, armL: 1.45 + 0.2 * arc, armR: 1.45 - 0.2 * arc, legL: 0.45, legR: -0.45, roll: a.dir * 0.1 * arc };
       case 'beaten':
         return { twist: a.dir * 0.9 * arc, lean: 0.35 * arc, armL: 1.2, armR: 0.7, roll: a.dir * 0.2 * arc };
       case 'celebrate': {

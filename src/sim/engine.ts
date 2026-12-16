@@ -37,6 +37,8 @@ export interface FramePlayer {
   x: number;
   y: number;
   engaged: boolean;
+  /** Set on the tick a blocked defender tries to shed: which move, and whether it worked. For replays only. */
+  shed?: { move: 'left' | 'right' | 'bull'; won: boolean };
 }
 
 export interface Frame {
@@ -108,6 +110,8 @@ interface SimPlayer {
   shedImmuneUntil: number;
   /** A won block shed in progress: the defender is physically working around (or driving through) his blocker. */
   shedMove: ShedMove | null;
+  /** Shed attempt made since the last recorded frame (replay data only, never read by the sim). */
+  shedTry: { move: 'left' | 'right' | 'bull'; won: boolean } | null;
   slowUntil: number;
   /** When a defender notices a throw / catch and reacts to it. */
   reactAt: number;
@@ -273,6 +277,7 @@ export class PlaySim {
       stunnedUntil: 0,
       shedImmuneUntil: 0,
       shedMove: null,
+      shedTry: null,
       slowUntil: 0,
       reactAt: Infinity,
       readAt: 0,
@@ -541,9 +546,11 @@ export class PlaySim {
         x: round2(p.pos.x),
         y: round2(p.pos.y),
         engaged: !!p.engagedWith,
+        ...(p.shedTry ? { shed: p.shedTry } : {}),
       })),
       ball: { x: round2(b.x), y: round2(b.y), z: round2(b.z) },
     });
+    for (const p of this.players) p.shedTry = null;
   }
 
   private ballPos(): { x: number; y: number; z: number } {
@@ -1621,7 +1628,9 @@ export class PlaySim {
     moves.sort((x, y) => y.p - x.p);
     const move = this.rng.chance(optimalChance(d.s.defensiveInsight)) ? moves[0] : this.rng.pick(moves.slice(1));
 
-    if (!this.rng.chance(move.p)) {
+    const won = this.rng.chance(move.p);
+    d.shedTry = { move: move.name, won };
+    if (!won) {
       // Stuffed: reset hands before the next move. Agile defenders reset faster.
       d.nextShedAt = this.t + SHED_COOLDOWN - p01(d.s.agility) * 0.25;
       return false;

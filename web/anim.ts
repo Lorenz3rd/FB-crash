@@ -29,6 +29,9 @@ export type ActionKind =
   | 'swim' // pass rusher swims past a blocker
   | 'bull' // pass rusher drives straight through a blocker
   | 'beaten' // blocker who lost the rep
+  | 'swimStuffed' // rusher tries to rip or swim, the blocker stops it
+  | 'bullStuffed' // rusher tries to bull rush, the blocker holds
+  | 'anchor' // blocker absorbing a shed attempt
   | 'celebrate'; // touchdown
 
 export interface Action {
@@ -153,34 +156,66 @@ export function choreograph(result: PlayResult): Choreography {
     }
   }
 
-  // ---- blocks ending: the defender won the rep (from the frames)
+  // ---- block sheds
+  // Newer sims mark every shed attempt on the frame it happens (FramePlayer.shed), win or
+  // lose. Older results only show a block ending, so fall back to that.
+  const hasShedData = frames.some((f) => f.players.some((p) => p.shed));
+  /** The offensive player a defender is tied up with: nearest engaged one (on either frame). */
+  const blockerOf = (d: FramePlayer, i: number, endedNow: boolean) => {
+    let blocker: FramePlayer | undefined;
+    let best = Infinity;
+    for (const o of frames[i].players) {
+      if (o.side !== 'off') continue;
+      const wasEngaged = maps[i - 1]?.get(o.id)?.engaged;
+      if (endedNow ? o.engaged || !wasEngaged : !(o.engaged || wasEngaged)) continue;
+      const dd = Math.hypot(o.x - d.x, o.y - d.y);
+      if (dd < best && dd < 3) {
+        best = dd;
+        blocker = o;
+      }
+    }
+    return blocker;
+  };
+  // Defender facing the offense: his right hand is on the sim's "left" (low y) side.
+  const moveDir = (move: string) => (move === 'left' ? 1 : -1);
   for (let i = 1; i <= last; i++) {
     for (const d of frames[i].players) {
-      if (d.side !== 'def' || d.engaged) continue;
-      const before = maps[i - 1].get(d.id);
-      if (!before?.engaged) continue;
+      if (d.side !== 'def') continue;
+      const before = maps[i - 1].get(d.id)!;
       const t = frames[i].t;
+      if (hasShedData) {
+        if (!d.shed) continue;
+        const blocker = blockerOf(before, i, d.shed.won);
+        // A press jam on a receiver isn't a block shed.
+        if (blocker && (blocker.slot === 'X' || blocker.slot === 'Z')) continue;
+        const dir = moveDir(d.shed.move);
+        if (d.shed.won) {
+          if (d.shed.move === 'bull') {
+            add(d.id, 'bull', t - 0.15, t + 0.4);
+            add(blocker?.id, 'trucked', t, t + 0.8);
+          } else {
+            add(d.id, 'swim', t - 0.15, t + 0.4, dir);
+            add(blocker?.id, 'beaten', t + 0.05, t + 0.65, -dir);
+          }
+        } else {
+          // Stuffed: hands fight, he stays locked up and resets before trying again.
+          add(d.id, d.shed.move === 'bull' ? 'bullStuffed' : 'swimStuffed', t - 0.1, t + 0.45, dir);
+          add(blocker?.id, 'anchor', t - 0.05, t + 0.4, -dir);
+        }
+        continue;
+      }
+      // Fallback for results without shed data: a block that ended means the defender won.
+      if (d.engaged || !before.engaged) continue;
       const ev = result.events.find((e) => Math.abs(e.t - t) < 0.08 && e.text.startsWith(d.slot + ' '));
       const bull = ev && EVENT_PATTERNS.bull.exec(ev.text);
       const slip = ev && EVENT_PATTERNS.slip.exec(ev.text);
-      // The blocker: an offensive player whose block ended on the same tick, nearest the defender.
-      let blocker: FramePlayer | undefined;
-      let best = Infinity;
-      for (const o of frames[i].players) {
-        if (o.side !== 'off' || o.engaged || !maps[i - 1].get(o.id)?.engaged) continue;
-        const dd = Math.hypot(o.x - before.x, o.y - before.y);
-        if (dd < best && dd < 3) {
-          best = dd;
-          blocker = o;
-        }
-      }
-      // A press jam on a receiver ending isn't a block shed.
+      const blocker = blockerOf(before, i, true);
       if (blocker && (blocker.slot === 'X' || blocker.slot === 'Z')) continue;
       if (bull) {
         add(d.id, 'bull', t - 0.25, t + 0.3);
         add(blocker?.id ?? idOf(bull[2]), 'trucked', t, t + 0.8);
       } else {
-        const dir = slip ? (slip[3] === 'left' ? -1 : 1) : Math.sign(d.y - before.y) || 1;
+        const dir = slip ? moveDir(slip[3]) : 1;
         add(d.id, 'swim', t - 0.2, t + 0.35, dir);
         add(blocker?.id ?? idOf(slip?.[2]), 'beaten', t, t + 0.6, -dir);
       }
