@@ -226,6 +226,8 @@ export class PlaySim {
   /** When a poor-decision QB will force a throw (null = he reads the play properly). */
   private forceThrowAt: number | null | undefined = undefined;
   private holeY: number | null = null;
+  /** Run plays: when the ball carrier finished his drawn backfield path. */
+  private pathDoneT = -1;
   private pressureNoticed = false;
 
   constructor(
@@ -1216,8 +1218,19 @@ export class PlaySim {
       return this.steer(p, this.meshPoint(), 0.6); // to the mesh point
     }
 
-    // At the line: hit the hole picked at the handoff.
-    if (this.offPlay.type === 'run' && p.slot === this.runSlot && p.pos.x < this.los - 0.5 && this.t < this.handoffT + 0.4) {
+    // Still behind the line with drawn backfield spots left (a sweep or counter path): keep running them.
+    if (this.offPlay.type === 'run' && p.slot === this.runSlot && p.pos.x < this.los - 0.5) {
+      const path = this.offPlay.rbPath ?? [];
+      while (p.routeIdx < path.length) {
+        const spot = vec(this.los + path[p.routeIdx].dx, path[p.routeIdx].y);
+        if (dist(p.pos, spot) > 0.8) return this.steer(p, spot, 1, false);
+        p.routeIdx++;
+        this.pathDoneT = this.t;
+      }
+    }
+
+    // At the line: hit the hole picked at the handoff (or once the drawn path is run).
+    if (this.offPlay.type === 'run' && p.slot === this.runSlot && p.pos.x < this.los - 0.5 && this.t < Math.max(this.handoffT, this.pathDoneT) + 0.4) {
       if (this.holeY === null) this.holeY = this.pickHole(p);
       return this.steer(p, vec(this.los + 3, this.holeY));
     }
