@@ -45,6 +45,8 @@ export interface PlayDiagram {
   readStart: number | null;
   /** Run plays: a set handoff spot, kept from a playbook play (not drawn; the sim picks one otherwise). */
   handoff?: Spot;
+  /** Run plays: QB tosses the ball instead of handing off. Left out = decided by the drawing (see isToss). */
+  toss?: boolean;
   /** Pre-snap motion: one player jogs through these spots before the snap. His other line starts where it ends. */
   motion?: { slot: OffSlot; pts: Spot[] };
 }
@@ -58,6 +60,37 @@ export function lineStart(d: PlayDiagram, slot: OffSlot): Spot {
 /** Run plays: who carries the ball (the player with the run line). */
 export function carrierOf(d: PlayDiagram): OffSlot | null {
   return OFF_SLOTS.find((s) => d.lines[s]?.kind === 'run') ?? null;
+}
+
+/** How far (yards) the ball carrier's run line can pass from the QB and still be a handoff. Farther = a toss. */
+export const TOSS_DISTANCE = 3.5;
+
+/**
+ * Run plays: does the QB toss it? Yes when the carrier's run line never comes within
+ * TOSS_DISTANCE of where the QB lines up (behind the line), unless the diagram says otherwise.
+ */
+export function isToss(d: PlayDiagram): boolean {
+  const c = carrierOf(d);
+  if (!c) return false;
+  if (d.toss !== undefined) return d.toss;
+  return closestToQb(d, c) > TOSS_DISTANCE;
+}
+
+/** Closest the carrier's run line (behind the line of scrimmage) comes to the QB's spot. */
+export function closestToQb(d: PlayDiagram, c: OffSlot): number {
+  const qb = d.formation.QB;
+  let prev = lineStart(d, c);
+  let best = Infinity;
+  for (const p of d.lines[c]!.pts) {
+    for (let k = 0; k <= 20; k++) {
+      const q = { dx: prev.dx + ((p.dx - prev.dx) * k) / 20, y: prev.y + ((p.y - prev.y) * k) / 20 };
+      if (q.dx > 0) break;
+      best = Math.min(best, Math.hypot(q.dx - qb.dx, q.y - qb.y));
+    }
+    if (p.dx > 0) break;
+    prev = p;
+  }
+  return best;
 }
 
 /** Players who can go in motion. */
@@ -265,7 +298,8 @@ export function toPlay(d: PlayDiagram): OffensivePlay {
     // He runs through those, then heads for the hole; the QB meets him on the way (the
     // sim's default handoff, timed so the back hits the hole at speed).
     if (behind.length) play.rbPath = behind;
-    if (d.handoff) play.handoff = { ...d.handoff };
+    if (isToss(d)) play.toss = true;
+    else if (d.handoff) play.handoff = { ...d.handoff };
     else if (carrier !== 'RB') {
       // A receiver takes it as he comes past the QB: hand off where his path passes closest to him.
       const qb = formation.QB;
@@ -320,7 +354,7 @@ export function describe(d: PlayDiagram): string {
     const c = carrierOf(d)!;
     const lane = laneCrossing(lineStart(d, c), d.lines[c]!.pts) ?? 20;
     const who = c === 'RB' ? 'the back' : c;
-    parts.push(`Run: ${who} hits the line at ${lane < 18 ? 'the left side' : lane > 22 ? 'the right side' : 'the middle'}.`);
+    parts.push(`Run: ${isToss(d) ? `QB tosses it to ${who}, who` : who} hits the line at ${lane < 18 ? 'the left side' : lane > 22 ? 'the right side' : 'the middle'}.`);
   } else {
     parts.push(`Pass: QB reads ${diagramReadOrder(d).join(', then ')}.`);
   }
@@ -352,6 +386,7 @@ export function toDiagram(play: OffensivePlay): PlayDiagram {
   }
   const draft: PlayDiagram = { id: play.id, handoff: play.handoff, name: play.name, description: play.description, formation, lines, reads: [], drop: 'auto', readStart: null };
   if (motion) draft.motion = motion;
+  if (run) draft.toss = !!play.toss;
   // A receiver's handoff spot is worked out from his path, so it isn't kept as a set spot.
   if (run && carrier !== 'RB') delete draft.handoff;
   for (const s of impliedBlockers(draft)) {
@@ -403,6 +438,7 @@ export function toTypeScript(play: OffensivePlay): string {
   if (play.rbPath) L.push(`  rbPath: [${play.rbPath.map(spot).join(', ')}],`);
   if (play.handoff) L.push(`  handoff: ${spot(play.handoff)},`);
   if (play.carrier) L.push(`  carrier: '${play.carrier}',`);
+  if (play.toss) L.push('  toss: true,');
   if (play.motion) L.push(`  motion: { slot: '${play.motion.slot}', path: [${play.motion.path.map(spot).join(', ')}] },`);
   if (play.pullers) L.push(`  pullers: [${play.pullers.map((s) => `'${s}'`).join(', ')}],`);
   if (play.blockPaths) {
