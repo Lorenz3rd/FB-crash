@@ -189,11 +189,11 @@ export const DEFENSIVE_FORMATIONS: DefensiveFormation[] = [
   {
     id: 'press',
     name: 'Press',
-    description: 'Corners right on the receivers. Both linemen and one linebacker on the line. The other linebacker and the safety 7 yards back.',
+    description: 'Corners right on the receivers. Both linemen and one linebacker on the line. The other linebacker 4 yards back and the safety 7 yards back.',
     alignment: {
       ...ON_LINE,
       LB1: { dx: 0.8, y: 15.4 },
-      LB2: { dx: 7, y: 23 },
+      LB2: { dx: 4, y: 23 },
       S: { dx: 7, y: 17 },
       CB1: { dx: 1, over: 'X' },
       CB2: { dx: 1, over: 'Z' },
@@ -202,12 +202,12 @@ export const DEFENSIVE_FORMATIONS: DefensiveFormation[] = [
   {
     id: 'base',
     name: 'Base',
-    description: 'Corners 3 yards off the receivers, linemen on the line, linebackers 7 yards back, safety 15 yards back.',
+    description: 'Corners 3 yards off the receivers, linemen on the line, linebackers 4 yards back, safety 10 yards back.',
     alignment: {
       ...ON_LINE,
-      LB1: { dx: 7, y: 15 },
-      LB2: { dx: 7, y: 25 },
-      S: { dx: 15, y: 20 },
+      LB1: { dx: 4, y: 15 },
+      LB2: { dx: 4, y: 25 },
+      S: { dx: 10, y: 20 },
       CB1: { dx: 3, over: 'X' },
       CB2: { dx: 3, over: 'Z' },
     },
@@ -215,12 +215,12 @@ export const DEFENSIVE_FORMATIONS: DefensiveFormation[] = [
   {
     id: 'prevent',
     name: 'Prevent',
-    description: 'Corners 10 yards off, linemen on the line, one linebacker 7 yards back, the other linebacker and the safety 15 yards back.',
+    description: 'Corners 10 yards off, linemen on the line, one linebacker 4 yards back, the other linebacker 15 yards back, safety 10 yards back.',
     alignment: {
       ...ON_LINE,
-      LB1: { dx: 7, y: 20 },
+      LB1: { dx: 4, y: 20 },
       LB2: { dx: 15, y: 13 },
-      S: { dx: 15, y: 27 },
+      S: { dx: 10, y: 27 },
       CB1: { dx: 10, over: 'X' },
       CB2: { dx: 10, over: 'Z' },
     },
