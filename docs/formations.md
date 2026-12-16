@@ -52,24 +52,24 @@ Corners 3 yards off the receivers, linemen on the line, linebackers 4 yards back
 
 ## Prevent
 
-Corners 10 yards off, linemen on the line, one linebacker 4 yards back, the other linebacker 15 yards back, safety 10 yards back.
+Corners 7 yards off, linemen on the line, one linebacker 4 yards back, the other linebacker and the safety 10 yards back.
 
 | Offense | Coverage | Avg yds | Fail % | Boom % |
 | --- | --- | --- | --- | --- |
-| Inside Run | Cover 1 Man | 3.8 | 23% | 0% |
-| Inside Run | Cover 3 Zone | 4.1 | 22% | 2% |
-| Inside Run | Linebacker Blitz | 2.4 | 27% | 0% |
-| Quick Slants | Cover 1 Man | 6.2 | 36% | 23% |
-| Quick Slants | Cover 3 Zone | 5.8 | 34% | 16% |
-| Quick Slants | Linebacker Blitz | 7.2 | 37% | 45% |
-| Deep Shot | Cover 1 Man | -0.1 | 91% | 1% |
-| Deep Shot | Cover 3 Zone | 4.6 | 49% | 7% |
-| Deep Shot | Linebacker Blitz | 4.3 | 61% | 33% |
+| Inside Run | Cover 1 Man | 3.4 | 23% | 2% |
+| Inside Run | Cover 3 Zone | 4.3 | 22% | 4% |
+| Inside Run | Linebacker Blitz | 2.2 | 32% | 0% |
+| Quick Slants | Cover 1 Man | 4.3 | 46% | 8% |
+| Quick Slants | Cover 3 Zone | 5.3 | 42% | 14% |
+| Quick Slants | Linebacker Blitz | 5.0 | 41% | 12% |
+| Deep Shot | Cover 1 Man | 0.3 | 91% | 2% |
+| Deep Shot | Cover 3 Zone | 4.0 | 51% | 5% |
+| Deep Shot | Linebacker Blitz | 4.6 | 59% | 38% |
 
 **Prevent, all three coverages combined**
 
 | Offense | Avg yds | Fail % | Boom % |
 | --- | --- | --- | --- |
-| Inside Run | 3.4 | 24% | 1% |
-| Quick Slants | 6.4 | 36% | 28% |
-| Deep Shot | 2.9 | 67% | 14% |
+| Inside Run | 3.3 | 26% | 2% |
+| Quick Slants | 4.9 | 43% | 11% |
+| Deep Shot | 3.0 | 67% | 15% |

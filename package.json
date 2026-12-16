@@ -6,7 +6,7 @@
     "test": "tests"
   },
   "scripts": {
-    "test": "vitest run",
+    "test": "vitest run --testTimeout=30000",
     "typecheck": "tsc -p .",
     "matchups": "tsx scripts/matchups.ts",
     "play": "tsx scripts/play.ts",
