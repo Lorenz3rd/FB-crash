@@ -573,6 +573,8 @@ export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => st
       (c.ring.material as THREE.MeshBasicMaterial).opacity = engaged ? 0.9 : 0;
     }
 
+    separateBodies(time);
+
     // Ball: in the carrier's hand, otherwise the recorded flight.
     if (carrierId) {
       const c = chars.get(carrierId)!;
@@ -601,6 +603,91 @@ export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => st
     playBtn.textContent = playing ? '⏸ Pause' : '▶ Play';
     const lines = result.events.filter((e) => e.t <= time + 1e-6).slice(-4);
     logEl.textContent = lines.map((e) => `${e.t.toFixed(2)}s  ${e.text}`).join('\n');
+  }
+
+  // ---------------------------------------------------------------- body spacing
+  // The sim keeps bodies apart, but in 3D they still clip: frames are blended,
+  // bodies lean and dive past their feet, and after the whistle everyone coasts.
+  // Each body is treated as a flat capsule from its feet to where its torso is
+  // tipped over, and overlapping capsules are nudged apart. This only moves the
+  // drawn models; the recorded play is unchanged.
+  const BODY_R = 0.34; // a little under half a yard, so some contact still shows
+  const TORSO = 1.35; // feet to shoulders, in yards
+  const segs = new Map<string, { ax: number; az: number; bx: number; bz: number; w: number }>();
+
+  function closest(ax: number, az: number, bx: number, bz: number, px: number, pz: number) {
+    const dx = bx - ax;
+    const dz = bz - az;
+    const l2 = dx * dx + dz * dz;
+    const k = l2 > 1e-6 ? Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / l2)) : 0;
+    return { x: ax + dx * k, z: az + dz * k };
+  }
+
+  /** Closest points between two 2D segments (checks the four end points, plenty for short bodies). */
+  function segGap(a: { ax: number; az: number; bx: number; bz: number }, b: { ax: number; az: number; bx: number; bz: number }) {
+    let best = { d: Infinity, pa: { x: 0, z: 0 }, pb: { x: 0, z: 0 } };
+    const tryPair = (pa: { x: number; z: number }, pb: { x: number; z: number }) => {
+      const d = Math.hypot(pa.x - pb.x, pa.z - pb.z);
+      if (d < best.d) best = { d, pa, pb };
+    };
+    for (const [px, pz] of [[a.ax, a.az], [a.bx, a.bz]]) tryPair({ x: px, z: pz }, closest(b.ax, b.az, b.bx, b.bz, px, pz));
+    for (const [px, pz] of [[b.ax, b.az], [b.bx, b.bz]]) tryPair(closest(a.ax, a.az, a.bx, a.bz, px, pz), { x: px, z: pz });
+    return best;
+  }
+
+  function separateBodies(time: number) {
+    segs.clear();
+    const skip = (overlay as unknown as { noSpacing?: boolean }).noSpacing;
+    for (const id of ids) {
+      const c = chars.get(id)!;
+      const h = c.root.rotation.y;
+      // body.rotation.z < 0 tips forward, > 0 tips back.
+      const reach = -Math.sin(c.body.rotation.z) * TORSO;
+      const rag = plan.ragdolls.get(id);
+      // A tackled player on the ground stays put; the tackler and everyone else make room.
+      const w = rag && time >= rag.t0 && rag.role === 'down' ? 0.05 : 1;
+      const ax = c.root.position.x;
+      const az = c.root.position.z;
+      segs.set(id, { ax, az, bx: ax + Math.cos(h) * reach, bz: az - Math.sin(h) * reach, w });
+    }
+    for (let pass = 0; pass < (skip ? 0 : 5); pass++) {
+      for (let i = 0; i < ids.length; i++) {
+        for (let j = i + 1; j < ids.length; j++) {
+          const A = segs.get(ids[i])!;
+          const B = segs.get(ids[j])!;
+          if (Math.abs(A.ax - B.ax) > 4 || Math.abs(A.az - B.az) > 4) continue;
+          const g = segGap(A, B);
+          const overlap = BODY_R * 2 - g.d;
+          if (overlap <= 0) continue;
+          let nx = g.pa.x - g.pb.x;
+          let nz = g.pa.z - g.pb.z;
+          if (g.d < 1e-4) {
+            // Exactly on top of each other: split along the line between their feet, or sideways.
+            nx = A.ax - B.ax;
+            nz = A.az - B.az;
+            const l = Math.hypot(nx, nz);
+            if (l < 1e-4) [nx, nz] = [0, i % 2 ? 1 : -1];
+            else [nx, nz] = [nx / l, nz / l];
+          } else {
+            nx /= g.d;
+            nz /= g.d;
+          }
+          const total = A.w + B.w;
+          const ma = (overlap * A.w) / total;
+          const mb = (overlap * B.w) / total;
+          for (const [S, m, sgn] of [[A, ma, 1], [B, mb, -1]] as const) {
+            S.ax += nx * m * sgn;
+            S.az += nz * m * sgn;
+            S.bx += nx * m * sgn;
+            S.bz += nz * m * sgn;
+          }
+        }
+      }
+    }
+    for (const id of ids) {
+      const S = segs.get(id)!;
+      chars.get(id)!.root.position.set(S.ax, 0, S.az);
+    }
   }
 
   function updateCamera(realDt: number, snap: boolean) {
@@ -725,6 +812,8 @@ export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => st
   render(0, true);
   last = performance.now();
   raf = requestAnimationFrame(loop);
+  // Exposed for automated checks: body capsules after spacing, as [id, segment] pairs.
+  (overlay as unknown as { bodies: () => unknown }).bodies = () => [...segs.entries()];
   // Exposed for automated screenshots: jump to a time and draw once.
   (overlay as unknown as { seek: (s: number) => void }).seek = (s: number) => {
     t = Math.min(total, Math.max(0, s));

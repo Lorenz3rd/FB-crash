@@ -234,11 +234,19 @@ export function choreograph(result: PlayResult): Choreography {
     const push = 2 + Math.min(4, Math.hypot(tv.vx, tv.vy) * 0.35);
     const v0 = { vx: cv.vx * 0.6 + nx * push, vy: cv.vy * 0.6 + ny * push };
     ragdolls.set(c.id, fall(c, cv, v0, 'down', duration, hash(c.id + result.seed)));
-    // Tackler dives through the carrier's spot.
+    // Tackler dives at the carrier, angled off to one side so the two bodies land
+    // next to each other rather than stacked through one another.
     const tx = c.x - tackler.x;
     const ty = c.y - tackler.y;
     const tl = Math.hypot(tx, ty) || 1;
-    const dv = { vx: (tx / tl) * 3 + v0.vx * 0.6, vy: (ty / tl) * 3 + v0.vy * 0.6 };
+    const vl = Math.hypot(v0.vx, v0.vy) || 1;
+    // Which side of the carrier's fall line the tackler is on; head-on hits pick by hash.
+    const cross = (v0.vx * -ty - v0.vy * -tx) / (vl * tl);
+    const side = Math.abs(cross) > 0.15 ? Math.sign(cross) : hash(tackler.id) & 1 ? 1 : -1;
+    const ang = 0.6 * side; // about 35 degrees
+    const ux = (tx / tl) * Math.cos(ang) - (ty / tl) * Math.sin(ang);
+    const uy = (tx / tl) * Math.sin(ang) + (ty / tl) * Math.cos(ang);
+    const dv = { vx: ux * 2.2 + v0.vx * 0.45, vy: uy * 2.2 + v0.vy * 0.45 };
     ragdolls.set(tackler.id, fall(tackler, dv, dv, 'dive', duration, hash(tackler.id + result.seed)));
   }
 
