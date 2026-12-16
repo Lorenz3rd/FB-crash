@@ -1436,9 +1436,9 @@ export class PlaySim {
       }
       d.pos = add(d.pos, scale(d.vel, this.dt));
       b.vel = d.vel;
-      // Pass pro: blocker sits between rusher and QB. Run blocking: blocker is behind the
-      // defender's shoulder, pushing him the way he's driving him.
-      b.pos = run ? sub(d.pos, scale(this.driveDir(b), 0.9)) : add(d.pos, scale(dir, 0.9));
+      // Pass pro: blocker sits between rusher and QB. Run blocking: blocker is square in
+      // front of the defender (offense side) and moves with him as he drives him.
+      b.pos = run ? add(d.pos, vec(-0.9, 0)) : add(d.pos, scale(dir, 0.9));
     }
   }
 
