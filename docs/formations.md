@@ -8,21 +8,21 @@ Corners right on the receivers. Both linemen and one linebacker on the line. The
 
 | Offense | Coverage | Avg yds | Fail % | Boom % |
 | --- | --- | --- | --- | --- |
-| Inside Run | Cover 1 Man | 3.3 | 27% | 2% |
-| Inside Run | Cover 3 Zone | 3.4 | 22% | 1% |
-| Inside Run | Linebacker Blitz | 1.1 | 78% | 1% |
+| Inside Run | Cover 1 Man | 5.2 | 20% | 16% |
+| Inside Run | Cover 3 Zone | 5.8 | 16% | 16% |
+| Inside Run | Linebacker Blitz | 1.8 | 71% | 1% |
 | Quick Slants | Cover 1 Man | 4.0 | 69% | 16% |
 | Quick Slants | Cover 3 Zone | 4.6 | 47% | 23% |
 | Quick Slants | Linebacker Blitz | 3.3 | 55% | 9% |
 | Deep Shot | Cover 1 Man | 7.4 | 78% | 18% |
 | Deep Shot | Cover 3 Zone | 5.4 | 53% | 7% |
 | Deep Shot | Linebacker Blitz | 2.0 | 49% | 7% |
-| Outside Run | Cover 1 Man | 2.1 | 69% | 7% |
-| Outside Run | Cover 3 Zone | 2.4 | 68% | 4% |
-| Outside Run | Linebacker Blitz | 0.3 | 94% | 1% |
-| Counter | Cover 1 Man | -1.0 | 97% | 0% |
-| Counter | Cover 3 Zone | -0.9 | 92% | 0% |
-| Counter | Linebacker Blitz | -1.2 | 98% | 0% |
+| Outside Run | Cover 1 Man | 3.2 | 67% | 14% |
+| Outside Run | Cover 3 Zone | 6.6 | 27% | 25% |
+| Outside Run | Linebacker Blitz | 0.6 | 84% | 1% |
+| Counter | Cover 1 Man | -0.3 | 95% | 1% |
+| Counter | Cover 3 Zone | 0.6 | 81% | 4% |
+| Counter | Linebacker Blitz | -1.3 | 98% | 0% |
 | Mesh | Cover 1 Man | 3.0 | 39% | 2% |
 | Mesh | Cover 3 Zone | 4.0 | 34% | 4% |
 | Mesh | Linebacker Blitz | 4.3 | 21% | 9% |
@@ -37,11 +37,11 @@ Corners right on the receivers. Both linemen and one linebacker on the line. The
 
 | Offense | Avg yds | Fail % | Boom % |
 | --- | --- | --- | --- |
-| Inside Run | 2.6 | 43% | 2% |
+| Inside Run | 4.2 | 36% | 11% |
 | Quick Slants | 3.9 | 57% | 16% |
 | Deep Shot | 5.0 | 60% | 11% |
-| Outside Run | 1.6 | 77% | 4% |
-| Counter | -1.0 | 96% | 0% |
+| Outside Run | 3.4 | 59% | 14% |
+| Counter | -0.3 | 91% | 2% |
 | Mesh | 3.8 | 31% | 5% |
 | Curl-Flat | 3.3 | 30% | 2% |
 | Flood | 5.6 | 58% | 19% |
@@ -52,21 +52,21 @@ Corners 3 yards off the receivers, linemen on the line, linebackers 4 yards back
 
 | Offense | Coverage | Avg yds | Fail % | Boom % |
 | --- | --- | --- | --- | --- |
-| Inside Run | Cover 1 Man | 2.5 | 36% | 1% |
-| Inside Run | Cover 3 Zone | 2.9 | 26% | 2% |
-| Inside Run | Linebacker Blitz | 1.3 | 84% | 1% |
+| Inside Run | Cover 1 Man | 3.3 | 29% | 5% |
+| Inside Run | Cover 3 Zone | 5.6 | 16% | 19% |
+| Inside Run | Linebacker Blitz | 1.8 | 83% | 2% |
 | Quick Slants | Cover 1 Man | 5.0 | 61% | 21% |
 | Quick Slants | Cover 3 Zone | 5.5 | 43% | 37% |
 | Quick Slants | Linebacker Blitz | 3.5 | 56% | 9% |
 | Deep Shot | Cover 1 Man | 7.7 | 78% | 19% |
 | Deep Shot | Cover 3 Zone | 5.4 | 46% | 5% |
 | Deep Shot | Linebacker Blitz | 3.2 | 44% | 10% |
-| Outside Run | Cover 1 Man | 2.2 | 65% | 2% |
-| Outside Run | Cover 3 Zone | 1.5 | 78% | 1% |
-| Outside Run | Linebacker Blitz | 1.0 | 77% | 1% |
-| Counter | Cover 1 Man | 0.9 | 81% | 0% |
-| Counter | Cover 3 Zone | 1.3 | 73% | 0% |
-| Counter | Linebacker Blitz | 1.2 | 66% | 1% |
+| Outside Run | Cover 1 Man | 4.3 | 46% | 18% |
+| Outside Run | Cover 3 Zone | 3.7 | 56% | 16% |
+| Outside Run | Linebacker Blitz | 1.5 | 67% | 1% |
+| Counter | Cover 1 Man | 1.3 | 78% | 2% |
+| Counter | Cover 3 Zone | 2.1 | 71% | 6% |
+| Counter | Linebacker Blitz | 1.6 | 67% | 1% |
 | Mesh | Cover 1 Man | 2.8 | 28% | 1% |
 | Mesh | Cover 3 Zone | 5.6 | 21% | 6% |
 | Mesh | Linebacker Blitz | 3.1 | 37% | 3% |
@@ -81,11 +81,11 @@ Corners 3 yards off the receivers, linemen on the line, linebackers 4 yards back
 
 | Offense | Avg yds | Fail % | Boom % |
 | --- | --- | --- | --- |
-| Inside Run | 2.3 | 49% | 1% |
+| Inside Run | 3.6 | 43% | 9% |
 | Quick Slants | 4.7 | 53% | 22% |
 | Deep Shot | 5.4 | 56% | 12% |
-| Outside Run | 1.6 | 73% | 1% |
-| Counter | 1.1 | 73% | 0% |
+| Outside Run | 3.2 | 56% | 12% |
+| Counter | 1.7 | 72% | 3% |
 | Mesh | 3.8 | 28% | 3% |
 | Curl-Flat | 3.3 | 32% | 2% |
 | Flood | 6.1 | 56% | 24% |
@@ -96,21 +96,21 @@ Corners 7 yards off, linemen on the line, one linebacker 4 yards back, the other
 
 | Offense | Coverage | Avg yds | Fail % | Boom % |
 | --- | --- | --- | --- | --- |
-| Inside Run | Cover 1 Man | 3.2 | 20% | 0% |
-| Inside Run | Cover 3 Zone | 3.7 | 19% | 1% |
-| Inside Run | Linebacker Blitz | 2.2 | 36% | 0% |
+| Inside Run | Cover 1 Man | 6.0 | 17% | 13% |
+| Inside Run | Cover 3 Zone | 6.3 | 19% | 19% |
+| Inside Run | Linebacker Blitz | 3.1 | 33% | 1% |
 | Quick Slants | Cover 1 Man | 3.4 | 37% | 4% |
 | Quick Slants | Cover 3 Zone | 4.0 | 39% | 2% |
 | Quick Slants | Linebacker Blitz | 3.5 | 35% | 4% |
 | Deep Shot | Cover 1 Man | 4.6 | 83% | 12% |
 | Deep Shot | Cover 3 Zone | 2.8 | 65% | 2% |
 | Deep Shot | Linebacker Blitz | 5.3 | 46% | 18% |
-| Outside Run | Cover 1 Man | 1.9 | 67% | 1% |
-| Outside Run | Cover 3 Zone | 1.8 | 65% | 1% |
-| Outside Run | Linebacker Blitz | 1.4 | 79% | 1% |
-| Counter | Cover 1 Man | 1.4 | 64% | 0% |
-| Counter | Cover 3 Zone | 1.5 | 64% | 1% |
-| Counter | Linebacker Blitz | 0.7 | 92% | 0% |
+| Outside Run | Cover 1 Man | 5.6 | 18% | 12% |
+| Outside Run | Cover 3 Zone | 6.2 | 17% | 13% |
+| Outside Run | Linebacker Blitz | 2.6 | 66% | 3% |
+| Counter | Cover 1 Man | 4.2 | 35% | 4% |
+| Counter | Cover 3 Zone | 3.6 | 36% | 3% |
+| Counter | Linebacker Blitz | 0.9 | 88% | 0% |
 | Mesh | Cover 1 Man | 4.1 | 15% | 1% |
 | Mesh | Cover 3 Zone | 4.7 | 31% | 3% |
 | Mesh | Linebacker Blitz | 5.1 | 24% | 9% |
@@ -125,11 +125,11 @@ Corners 7 yards off, linemen on the line, one linebacker 4 yards back, the other
 
 | Offense | Avg yds | Fail % | Boom % |
 | --- | --- | --- | --- |
-| Inside Run | 3.1 | 25% | 1% |
+| Inside Run | 5.1 | 23% | 11% |
 | Quick Slants | 3.6 | 37% | 3% |
 | Deep Shot | 4.2 | 65% | 11% |
-| Outside Run | 1.7 | 70% | 1% |
-| Counter | 1.2 | 73% | 0% |
+| Outside Run | 4.8 | 33% | 9% |
+| Counter | 2.9 | 53% | 3% |
 | Mesh | 4.6 | 23% | 4% |
 | Curl-Flat | 3.7 | 26% | 1% |
 | Flood | 5.4 | 49% | 14% |

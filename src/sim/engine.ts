@@ -160,6 +160,15 @@ interface ThrowOption {
 }
 
 // ---- Stat → physical value conversions (all in yards and seconds) ----
+/** Run-read timing in seconds (see runReadTime). */
+const RUN_READ = {
+  box: 0.4,
+  secondary: 0.8,
+  insight: 0.6,
+  deep: 0.6,
+  motion: 0.4,
+  boxDepth: 6,
+};
 const topSpeed = (s: Attributes) => 7 + ((clamp(s.speed, 1, 99) - 1) / 98) * 5; // 1 speed = 7 yd/s, 99 speed = 12 yd/s
 // Faster players also get going and change direction harder, so speed doesn't make them clumsy.
 /** Snappier than real life on purpose: players hit top speed in well under a second. */
@@ -300,6 +309,21 @@ export class PlaySim {
     return sp;
   }
 
+  /**
+   * Run plays: how long a defender takes to diagnose run and attack the ball. Defensive Insight
+   * does most of the work (Awareness a little). Box defenders see it first; defenders in the
+   * secondary have pass to respect, and deep zone players hold their zone a beat longer.
+   * Pre-snap motion makes everyone's read slower, low-Insight defenders most of all.
+   */
+  private runReadTime(d: SimPlayer, deep: boolean, los: number): number {
+    const slow = 0.75 * (1 - p01(d.s.defensiveInsight)) + 0.25 * (1 - p01(d.s.awareness));
+    const box = d.pos.x - los < RUN_READ.boxDepth;
+    let t = (box ? RUN_READ.box : RUN_READ.secondary) + RUN_READ.insight * slow;
+    if (deep) t += RUN_READ.deep;
+    if (this.offPlay.motion) t += RUN_READ.motion * (0.4 + slow);
+    return t + this.rng.normal(0, 0.05);
+  }
+
   private setup() {
     const { los } = this;
     for (const slot of OFF_SLOTS) {
@@ -321,7 +345,7 @@ export class PlaySim {
       const sp = this.makePlayer(slot, 'def', this.defense[slot], vec(los + Math.max(0.6, a.dx + jitter.x), y + jitter.y));
       sp.assignment = this.defPlay.assignments[slot];
       const deep = sp.assignment.kind === 'zone' && sp.assignment.deep;
-      sp.readAt = 0.2 + (1 - p01(sp.s.awareness)) * 0.6 + (deep ? 0.35 : 0);
+      sp.readAt = this.offPlay.type === 'run' ? this.runReadTime(sp, !!deep, los) : 0.2 + (1 - p01(sp.s.awareness)) * 0.6 + (deep ? 0.35 : 0);
     }
     if (this.offPlay.type === 'run') this.assignRunBlocks();
     else {

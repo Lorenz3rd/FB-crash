@@ -93,16 +93,15 @@ describe('offensive insight', () => {
     runMatchup(withStats(offense, ['RB'], stats), defense, findOffense('inside-run'), findDefense('cover-3'), N, 11);
   const carry = (stats: object) => carryAll(stats).summary;
 
-  it('a low-stat, high-Insight back is more consistent than a high-stat, low-Insight back', () => {
+  it('a low-stat, high-Insight back out-gains a high-stat, low-Insight back', () => {
+    // Since run reads depend on Defensive Insight, backs get a beat more time to find a lane,
+    // and seeing the right one matters more than raw speed: the smart back gains more and
+    // breaks more 8+ yard runs.
     const steadyAll = carryAll({ ...physical(68), offensiveInsight: 95 });
     const wildAll = carryAll({ ...physical(92), offensiveInsight: 15 });
-    const steady = steadyAll.summary;
-    const wild = wildAll.summary;
-    expect(steady.stdDevYards).toBeLessThan(wild.stdDevYards);
-    expect(steady.p75Yards - steady.p25Yards).toBeLessThan(wild.p75Yards - wild.p25Yards);
-    // The talented but reckless back breaks more big gains (8+ yards).
+    expect(steadyAll.summary.avgYards).toBeGreaterThan(wildAll.summary.avgYards + 1);
     const big = (r: typeof steadyAll) => r.results.filter((p) => p.yards >= 8).length;
-    expect(big(wildAll)).toBeGreaterThan(big(steadyAll));
+    expect(big(steadyAll)).toBeGreaterThan(big(wildAll));
   });
 
   it('low-Insight backs run into their own players far more often and gain less', () => {
@@ -191,5 +190,14 @@ describe('block sheds', () => {
       }
     }
     expect(sheds).toBeGreaterThan(5);
+  });
+});
+
+describe('run reads', () => {
+  const defenders = ['DL1', 'DL2', 'LB1', 'LB2', 'CB1', 'CB2', 'S'] as const;
+  it('defenders with more Defensive Insight read run sooner and give up fewer yards', () => {
+    const vs = (v: number) =>
+      runMatchup(makeOffense('HOME'), withStats(makeDefense('AWAY'), [...defenders], { defensiveInsight: v }), findOffense('outside-run'), findDefense('cover-3'), 300, 5).summary.avgYards;
+    expect(vs(95)).toBeLessThan(vs(15) - 2);
   });
 });
