@@ -123,6 +123,8 @@ interface Ball {
   launchT: number;
   arriveT: number;
   peak: number;
+  /** How far the throw missed the spot the QB aimed for. */
+  miss?: number;
   target: SimPlayer | null;
 }
 
@@ -151,6 +153,9 @@ const TACKLE_RANGE = 1.7;
 
 /** Reading a blitz is a harder read than most: great QBs almost always see it, poor ones rarely do. */
 const HOT_ETA = 1.0;
+const ROUTE_READ = 0.5; // how much a 100 Defensive Insight defender plays the route instead of the receiver
+const CONTEST = 1.8; // yards: a defender this close to the catch point contests it
+const PLACEMENT = 0.8; // yards an accurate QB leads the receiver away from his defender
 const FORCED_PULL = 0.6; // how far a forced throw drifts toward the covering defender
 const SHED_PASS = 0.04; // base chance per move for a rusher vs a lineman in pass pro
 const SHED_RUN = 0.08; // ... vs a run blocker
@@ -498,7 +503,11 @@ export class PlaySim {
 
   /** Desired velocity toward a point. `arrive` slows down near the point (for settling into spots). */
   private steer(p: SimPlayer, target: Vec, speedFrac = 1, arrive = true): Vec {
-    const d = sub(target, p.pos);
+    return this.steerFrom(p, p.pos, target, speedFrac, arrive);
+  }
+
+  private steerFrom(p: SimPlayer, from: Vec, target: Vec, speedFrac = 1, arrive = true): Vec {
+    const d = sub(target, from);
     const dl = len(d);
     if (dl < 0.05) return vec(0, 0);
     const sp = arrive ? Math.min(p.maxSpeed * speedFrac, dl * 4) : p.maxSpeed * speedFrac;
@@ -510,7 +519,7 @@ export class PlaySim {
     const d = sub(spot, p.pos);
     const l = len(d);
     if (l < 0.05) return vec(0, 0);
-    const speed = Math.min(p.maxSpeed * speedFrac, l / Math.max(timeLeft, 0.1) + 0.5);
+    const speed = Math.min(p.maxSpeed * speedFrac, l / Math.max(timeLeft, 0.1) + 0.5 * Math.min(1, l));
     return scale(d, speed / l);
   }
 
@@ -519,17 +528,22 @@ export class PlaySim {
     return clampLen(add(spotVel, scale(sub(spot, p.pos), 3)), p.maxSpeed);
   }
 
-  private move(p: SimPlayer, desired: Vec) {
-    if (this.t < p.getOff) desired = vec(0, 0);
-    if (this.t < p.stunnedUntil) desired = scale(desired, 0.15);
+  /** One tick of acceleration from vel toward desired. */
+  private accelerate(p: SimPlayer, vel: Vec, desired: Vec): Vec {
     let a = p.accel;
-    const curSpeed = len(p.vel);
+    const curSpeed = len(vel);
     if (curSpeed > 2 && len(desired) > 0.5) {
-      const cos = (p.vel.x * desired.x + p.vel.y * desired.y) / (curSpeed * len(desired));
+      const cos = (vel.x * desired.x + vel.y * desired.y) / (curSpeed * len(desired));
       // Sharp cuts cost more for less agile players.
       if (cos < 0.5) a *= 0.45 + 0.55 * p01(p.s.agility);
     }
-    p.vel = add(p.vel, clampLen(sub(desired, p.vel), a * this.dt));
+    return add(vel, clampLen(sub(desired, vel), a * this.dt));
+  }
+
+  private move(p: SimPlayer, desired: Vec) {
+    if (this.t < p.getOff) desired = vec(0, 0);
+    if (this.t < p.stunnedUntil) desired = scale(desired, 0.15);
+    p.vel = this.accelerate(p, p.vel, desired);
     // Carrying the ball costs a little top speed, so pursuers can run runners down.
     const ballFactor = p === this.carrier() ? 0.93 : 1;
     const cap = (this.t < p.slowUntil ? p.maxSpeed * 0.55 : p.maxSpeed) * ballFactor;
@@ -708,54 +722,20 @@ export class PlaySim {
   /** Where a receiver will be in `t` seconds if he keeps running his route. */
   private predictOnRoute(r: SimPlayer, t: number): Vec {
     if (!this.isRouteRunner(r) || (this.ball.state === 'held' && this.ball.carrier === r)) return add(r.pos, scale(r.vel, t));
-    // Step the receiver along his route: he accelerates toward top speed and loses speed
-    // at each break, the way the movement code does.
-    const step = 0.05;
-    const last = r.route[r.route.length - 1];
-    const short = last.x - this.los < 6;
-    let pos = r.pos;
-    let speed = Math.min(len(r.vel), r.maxSpeed);
-    let idx = r.routeIdx;
-    let dir = r.routeDir;
-    for (let el = 0; el < t - 1e-9; el += step) {
-      speed = Math.min(r.maxSpeed, speed + r.accel * step);
-      if (idx < r.route.length) {
-        // Braking into the next break, as routeBehavior does.
-        const wp = r.route[idx];
-        const settle = idx === r.route.length - 1 && short;
-        const vCut = settle ? 0.5 : this.cutSpeed(r, idx, norm(sub(wp, pos)));
-        speed = Math.min(speed, Math.sqrt(vCut * vCut + 2 * r.accel * 0.8 * Math.max(0, dist(pos, wp) - 0.7)));
-      }
-      let move = speed * step;
-      while (move > 0) {
-        if (idx >= r.route.length) {
-          if (short) return last; // short routes settle at the end
-          pos = add(pos, scale(dir, move));
-          move = 0;
-          break;
-        }
-        const wp = r.route[idx];
-        const leg = dist(pos, wp);
-        if (leg > move) {
-          dir = norm(sub(wp, pos));
-          pos = add(pos, scale(dir, move));
-          move = 0;
-        } else {
-          pos = wp;
-          move -= leg;
-          const vCut = this.cutSpeed(r, idx, dir);
-          idx++;
-          if (idx < r.route.length) {
-            dir = norm(sub(r.route[idx], wp));
-            if (speed > vCut) {
-              move *= vCut / speed;
-              speed = vCut;
-            }
-          }
-        }
-      }
+    // Step the receiver along his route with the same steering and movement rules he
+    // actually runs with (braking into breaks, cut speed, turning), so the QB's timing
+    // throw arrives where he will really be.
+    const step = this.dt;
+    const st = { pos: r.pos, vel: r.vel, idx: r.routeIdx, dir: r.routeDir };
+    let tt = this.t;
+    for (let el = 0; el < t - 1e-9; el += step, tt += step) {
+      if (tt < r.getOff) continue;
+      const desired = this.routeDesired(r, st);
+      st.vel = this.accelerate(r, st.vel, desired);
+      st.vel = clampLen(st.vel, r.maxSpeed);
+      st.pos = add(st.pos, scale(st.vel, step));
     }
-    return pos;
+    return st.pos;
   }
 
   private evaluateThrow(qb: SimPlayer, r: SimPlayer): ThrowOption {
@@ -794,8 +774,15 @@ export class PlaySim {
   }
 
   private throwBall(qb: SimPlayer, o: ThrowOption, pressured: boolean) {
-    const sigma = (0.3 + o.airDist * 0.035) * (2.1 - 1.6 * p01(qb.s.throwAccuracy)) * (pressured ? 1.3 : 1);
-    const landing = vec(o.aim.x + this.rng.normal(0, sigma), clamp(o.aim.y + this.rng.normal(0, sigma), -2, FIELD.width + 2));
+    const acc = p01(qb.s.throwAccuracy);
+    const sigma = (0.3 + o.airDist * 0.035) * (2.1 - 1.6 * acc) * (pressured ? 1.3 : 1);
+    // Ball placement: an accurate QB throws to the side away from the nearest defender.
+    let aim = o.aim;
+    const cover = this.defenders()
+      .filter((d) => !d.engagedWith)
+      .reduce<SimPlayer | null>((a, d) => (!a || dist(d.pos, o.aim) < dist(a.pos, o.aim) ? d : a), null);
+    if (cover && dist(cover.pos, o.aim) < 3) aim = add(o.aim, scale(norm(sub(o.aim, cover.pos)), PLACEMENT * acc * acc));
+    const landing = vec(aim.x + this.rng.normal(0, sigma), clamp(aim.y + this.rng.normal(0, sigma), -2, FIELD.width + 2));
     this.ball = {
       state: 'air',
       carrier: null,
@@ -804,6 +791,7 @@ export class PlaySim {
       launchT: this.t,
       arriveT: this.t + o.flightTime,
       peak: 0.3 + o.airDist * 0.045,
+      miss: dist(landing, aim),
       target: o.receiver,
     };
     this.passAttempted = true;
@@ -866,34 +854,44 @@ export class PlaySim {
   }
 
   private routeBehavior(p: SimPlayer): Vec {
-    while (p.routeIdx < p.route.length && dist(p.pos, p.route[p.routeIdx]) < 0.7) {
-      const prev = p.route[p.routeIdx];
-      const inDir = len(p.vel) > 0.5 ? norm(p.vel) : p.routeDir;
-      const keep = this.cutSpeed(p, p.routeIdx, inDir);
-      p.routeIdx++;
-      if (p.routeIdx < p.route.length) {
-        p.routeDir = norm(sub(p.route[p.routeIdx], prev));
-        p.cutAt = this.t;
+    const st = { pos: p.pos, vel: p.vel, idx: p.routeIdx, dir: p.routeDir };
+    const desired = this.routeDesired(p, st);
+    if (st.idx !== p.routeIdx && st.idx < p.route.length) p.cutAt = this.t;
+    p.routeIdx = st.idx;
+    p.routeDir = st.dir;
+    p.vel = st.vel;
+    return desired;
+  }
+
+  /** Where a route runner wants to go, given a (possibly predicted) position and velocity. Advances past reached waypoints. */
+  private routeDesired(p: SimPlayer, st: { pos: Vec; vel: Vec; idx: number; dir: Vec }): Vec {
+    while (st.idx < p.route.length && dist(st.pos, p.route[st.idx]) < 0.7) {
+      const prev = p.route[st.idx];
+      const inDir = len(st.vel) > 0.5 ? norm(st.vel) : st.dir;
+      const keep = this.cutSpeed(p, st.idx, inDir);
+      st.idx++;
+      if (st.idx < p.route.length) {
+        st.dir = norm(sub(p.route[st.idx], prev));
         // Plant and cut: he drops to his cut speed, then has to turn and re-accelerate.
-        p.vel = scale(p.vel, Math.min(1, keep / Math.max(len(p.vel), 1e-6)));
+        st.vel = scale(st.vel, Math.min(1, keep / Math.max(len(st.vel), 1e-6)));
       }
     }
-    if (p.routeIdx < p.route.length) {
-      const wp = p.route[p.routeIdx];
-      const d = sub(wp, p.pos);
+    if (st.idx < p.route.length) {
+      const wp = p.route[st.idx];
+      const d = sub(wp, st.pos);
       const dir = norm(d);
       // Brake into the break so he can make the cut (and into the last spot on short routes).
-      const settleAtEnd = p.routeIdx === p.route.length - 1 && wp.x - this.los < 6;
-      const vCut = settleAtEnd ? 0.5 : this.cutSpeed(p, p.routeIdx, dir);
+      const settleAtEnd = st.idx === p.route.length - 1 && wp.x - this.los < 6;
+      const vCut = settleAtEnd ? 0.5 : this.cutSpeed(p, st.idx, dir);
       const sp = Math.min(p.maxSpeed, Math.sqrt(vCut * vCut + 2 * p.accel * 0.8 * Math.max(0, len(d) - 0.7)));
       return scale(dir, sp);
     }
     // Short routes (checkdowns, flats) settle and wait; longer routes keep running.
     const last = p.route[p.route.length - 1];
-    if (last.x - this.los < 6) return this.steer(p, vec(last.x, last.y), 0.4);
+    if (last.x - this.los < 6) return this.steerFrom(p, st.pos, vec(last.x, last.y), 0.4);
     // Route finished: keep running the last direction, but stay in bounds.
-    const ahead = add(p.pos, scale(p.routeDir, 5));
-    return this.steer(p, vec(ahead.x, clamp(ahead.y, 2, FIELD.width - 2)));
+    const ahead = add(st.pos, scale(st.dir, 5));
+    return this.steerFrom(p, st.pos, vec(ahead.x, clamp(ahead.y, 2, FIELD.width - 2)));
   }
 
   private blockerBehavior(p: SimPlayer): Vec {
@@ -1123,7 +1121,7 @@ export class PlaySim {
     if (target.cutAt > d.cutHandled) {
       d.cutHandled = target.cutAt;
       if (!this.rng.chance(optimalChance(d.s.defensiveInsight))) {
-        d.fooledUntil = this.t + 0.3;
+        d.fooledUntil = this.t + 0.5;
         d.fooledVel = d.vel;
       }
     }
@@ -1138,7 +1136,13 @@ export class PlaySim {
     const seenVel = this.velAt(target, react);
     // Stay slightly over the top and with inside leverage (take away the slant).
     const inside = target.pos.y < FIELD.center ? 0.6 : -0.6;
-    const spot = add(add(seen, scale(seenVel, react + 0.25)), vec(0.6, inside));
+    let spot = add(add(seen, scale(seenVel, react + 0.25)), vec(0.6, inside));
+    // Reading the route: high Defensive Insight defenders recognise the route and play
+    // where the receiver is going, not just where he has been.
+    if (this.isRouteRunner(target)) {
+      const read = add(this.predictOnRoute(target, 0.35), vec(0.6, inside));
+      spot = lerp(spot, read, ROUTE_READ * p01(d.s.defensiveInsight));
+    }
     // Off coverage: hold your depth rather than come up to meet the receiver, then turn
     // and run with him once he closes to within ~6 yards. Once he's deep, stay on top of him.
     const cushion = d.pos.x - seen.x;
@@ -1404,7 +1408,10 @@ export class PlaySim {
     }
     if (r && rd < 1.6) {
       let pCatch = 0.6 + 0.38 * p01(r.s.catching) - Math.max(0, rd - 0.5) * 0.35;
-      if (d && dd < 1.6) pCatch -= ((1.6 - dd) / 1.6) * (0.18 + 0.4 * p01(d.s.coverage)) * (dd < rd ? 1.2 : 0.8);
+      // An off-target ball makes him adjust and reach (behind him, at his feet, over his head).
+      pCatch -= Math.min(0.45, Math.max(0, (this.ball.miss ?? 0) - 0.5) * 0.3);
+      // A defender in tight contests the catch; the closer and better in coverage, the harder it is.
+      if (d && dd < CONTEST) pCatch -= ((CONTEST - dd) / CONTEST) * (0.05 + 0.6 * p01(d.s.coverage)) * (dd < rd ? 1.2 : 0.85);
       pCatch = clamp(pCatch, 0.03, 0.97);
       if (this.rng.chance(pCatch)) {
         r.pos = vec((r.pos.x + spot.x) / 2, (r.pos.y + spot.y) / 2);

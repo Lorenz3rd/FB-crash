@@ -62,7 +62,7 @@ const experiments: Experiment[] = [
   },
   {
     label: 'Defensive Insight, all defenders (15 vs 95)',
-    offense: 'quick-slants', defense: 'cover-1', metric: 'completionRate',
+    offense: 'deep-shot', defense: 'cover-1', metric: 'avgYards',
     apply: (o, d, l) => [o, withStats(d, ['DL1', 'DL2', 'LB1', 'LB2', 'CB1', 'CB2', 'S'], set(l, ['defensiveInsight'], 15, 95))],
   },
   {

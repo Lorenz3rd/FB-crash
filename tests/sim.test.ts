@@ -133,8 +133,8 @@ describe('defensive insight', () => {
   const vs = (off: string, def: string, v: number) =>
     runMatchup(smartOffense, withStats(defense, [...all], { defensiveInsight: v }), findOffense(off), findDefense(def), 400, 7).summary;
 
-  it('man defenders who bite on route breaks give up more completions', () => {
-    expect(vs('quick-slants', 'cover-1', 15).completionRate!).toBeGreaterThan(vs('quick-slants', 'cover-1', 95).completionRate! + 0.05);
+  it('man defenders who bite on route breaks and misread routes give up more yards', () => {
+    expect(vs('deep-shot', 'cover-1', 15).avgYards).toBeGreaterThan(vs('deep-shot', 'cover-1', 95).avgYards + 3);
   });
 });
 
