@@ -81,6 +81,8 @@ interface SimPlayer {
   assignment?: DefAssignment;
   engagedWith: SimPlayer | null;
   engagedAt: number;
+  /** When an engaged defender makes his next move to get off the block. */
+  nextShedAt: number;
   /** Run plays: the defender this blocker is assigned at the snap. */
   blockTarget: SimPlayer | null;
   stunnedUntil: number;
@@ -147,7 +149,11 @@ export const optimalChance = (insight: number) => 0.25 + 0.73 * Math.pow(p01(ins
 const TACKLE_RANGE = 1.7;
 
 /** Reading a blitz is a harder read than most: great QBs almost always see it, poor ones rarely do. */
-const HOT_ETA = 1.0; // seconds: when the free rusher is this close, the hot read has to come out
+const HOT_ETA = 1.0;
+const SHED_PASS = 0.04; // base chance per move for a rusher vs a lineman in pass pro
+const SHED_RUN = 0.08; // ... vs a run blocker
+const SHED_SPACE = 0.25; // ... vs a receiver blocking in space
+const SHED_COOLDOWN = 0.9; // seconds to reset after a failed move (less for agile defenders) // seconds: when the free rusher is this close, the hot read has to come out
 const blitzRecognition = (insight: number) => 0.03 + 0.95 * Math.pow(insight / 100, 1.8);
 
 export class PlaySim {
@@ -217,6 +223,7 @@ export class PlaySim {
       routeDir: vec(1, 0),
       engagedWith: null,
       engagedAt: 0,
+      nextShedAt: 0,
       blockTarget: null,
       stunnedUntil: 0,
       shedImmuneUntil: 0,
@@ -1178,6 +1185,8 @@ export class PlaySim {
           b.engagedWith = d;
           d.engagedWith = b;
           d.engagedAt = this.t;
+          // A beat to get his hands set before his first move.
+          d.nextShedAt = this.t + 0.15 + (1 - p01(d.s.agility)) * 0.2;
           b.vel = vec(0, 0);
           d.vel = scale(d.vel, 0.2);
           break;
@@ -1192,25 +1201,13 @@ export class PlaySim {
     for (const d of this.defenders()) {
       const b = d.engagedWith;
       if (!b) continue;
-      const attack = d.s.blockShedding * 0.6 + d.s.strength * 0.4;
-      const hold = b.s.blocking * 0.6 + b.s.strength * 0.4;
-      const lev = attack - hold;
-      // Linemen in the trenches hold blocks far longer than receivers blocking in space.
-      const inTrenches = b.slot === 'C' || b.slot === 'LG' || b.slot === 'RG';
-      let rate = (inTrenches ? (run ? 0.45 : 0.12) : 0.45) * Math.exp(lev / 22);
-      const runnerNear = c && !(run && c.slot === 'QB') && dist(c.pos, d.pos) < 2;
-      if (runnerNear) rate *= 2.2; // defender fights off the block to make the tackle
-      if (c && c !== this.p('QB') && c.pos.x > d.pos.x + 1) rate *= 6; // play has gone past: disengage and chase
-      rate *= 1 + (this.t - d.engagedAt) * 0.25; // blocks don't last forever
-      const roll = this.rng.next();
-      if (roll < 1 - Math.exp(-rate * this.dt)) {
-        d.engagedWith = null;
-        b.engagedWith = null;
-        b.stunnedUntil = this.t + 0.35;
-        d.shedImmuneUntil = this.t + 0.4;
-        if (this.qbInPocket() || (c && dist(c.pos, d.pos) < 4)) this.log(`${this.label(d)} beats ${this.label(b)}'s block`);
+      // Once the ball carrier is past him, the defender just peels off and chases.
+      if (c && c !== this.p('QB') && c.pos.x > d.pos.x + 1 && this.rng.chance(1 - Math.exp(-3 * this.dt))) {
+        this.release(d, b, 0.2);
         continue;
       }
+      if (this.t >= d.nextShedAt && this.shedAttempt(d, b)) continue;
+      const lev = d.s.blockShedding * 0.6 + d.s.strength * 0.4 - (b.s.blocking * 0.6 + b.s.strength * 0.4);
       const goal = run ? this.p('RB') : c ?? this.p('QB');
       const dir = norm(sub(goal.pos, d.pos));
       const edge = Math.tanh(lev / 35);
@@ -1231,6 +1228,66 @@ export class PlaySim {
       // front of the defender (offense side), so the hole beside them stays open.
       b.pos = run ? add(d.pos, vec(-0.9, 0)) : add(d.pos, scale(dir, 0.9));
     }
+  }
+
+  /**
+   * An engaged defender makes a move to get off the block: slip by on his left, slip by on
+   * his right, or push straight through the blocker. Defensive Insight picks the right
+   * move (usually the side toward the ball, or a bull rush on a weaker blocker). The move
+   * is rolled against the blocker's Block and Strength. A win puts the defender past the
+   * blocker; a loss means he has to reset before trying again.
+   */
+  private shedAttempt(d: SimPlayer, b: SimPlayer): boolean {
+    const run = this.offPlay.type === 'run';
+    const c = this.carrier();
+    const goal = run ? this.p('RB') : c ?? this.p('QB');
+    const toGoal = norm(sub(goal.pos, d.pos));
+    // Facing the offense, "left" and "right" are the two sides of the blocker.
+    const facing = vec(-1, 0);
+    const leftDir = vec(0, -1);
+    const lateral = goal.pos.y - d.pos.y;
+    const inTrenches = b.slot === 'C' || b.slot === 'LG' || b.slot === 'RG';
+    const base = inTrenches ? (run ? SHED_RUN : SHED_PASS) : SHED_SPACE;
+    const runnerNear = !!c && !(run && c.slot === 'QB') && dist(c.pos, d.pos) < 2.5;
+
+    const sideSkill = d.s.blockShedding * 0.6 + d.s.agility * 0.4;
+    const bullSkill = d.s.blockShedding * 0.6 + d.s.strength * 0.4;
+    const sideHold = b.s.blocking * 0.7 + b.s.strength * 0.3;
+    const bullHold = b.s.blocking * 0.4 + b.s.strength * 0.6;
+    const towardBall = (side: -1 | 1) => (Math.abs(lateral) < 0.6 ? 1 : Math.sign(lateral) === side ? 1.3 : 0.7);
+    const moves = [
+      { name: 'left' as const, p: base * Math.exp((sideSkill - sideHold) / 20) * towardBall(-1) },
+      { name: 'right' as const, p: base * Math.exp((sideSkill - sideHold) / 20) * towardBall(1) },
+      { name: 'bull' as const, p: base * Math.exp((bullSkill - bullHold) / 20) },
+    ];
+    for (const m of moves) m.p = clamp(m.p * (runnerNear ? 2 : 1), 0.02, 0.85);
+    moves.sort((x, y) => y.p - x.p);
+    const move = this.rng.chance(optimalChance(d.s.defensiveInsight)) ? moves[0] : this.rng.pick(moves.slice(1));
+
+    if (!this.rng.chance(move.p)) {
+      // Stuffed: reset hands before the next move. Agile defenders reset faster.
+      d.nextShedAt = this.t + SHED_COOLDOWN - p01(d.s.agility) * 0.25;
+      return false;
+    }
+    // Won the rep: end up past the blocker, on the side he chose or straight through him.
+    const side = move.name === 'left' ? leftDir : move.name === 'right' ? scale(leftDir, -1) : vec(0, 0);
+    const through = move.name === 'bull' ? scale(toGoal, 1.1) : add(scale(side, 1.05), scale(facing, 0.3));
+    d.pos = add(b.pos, through);
+    d.vel = scale(toGoal, d.maxSpeed * 0.4);
+    this.release(d, b, move.name === 'bull' ? 0.5 : 0.35);
+    if (move.name === 'bull') b.pos = sub(b.pos, scale(toGoal, 0.4)); // knocked back
+    if (this.qbInPocket() || (c && dist(c.pos, d.pos) < 5)) {
+      const how = move.name === 'bull' ? `bull-rushes through ${this.label(b)}` : `slips past ${this.label(b)} on the ${move.name}`;
+      this.log(`${this.label(d)} ${how}`);
+    }
+    return true;
+  }
+
+  private release(d: SimPlayer, b: SimPlayer, stun: number) {
+    d.engagedWith = null;
+    b.engagedWith = null;
+    b.stunnedUntil = this.t + stun;
+    d.shedImmuneUntil = this.t + 0.5;
   }
 
   // ------------------------------------------------------------- ball

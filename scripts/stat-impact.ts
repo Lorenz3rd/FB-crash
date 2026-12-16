@@ -76,9 +76,14 @@ const experiments: Experiment[] = [
     apply: (o, d, l) => [o, withStats(d, ['LB1', 'LB2'], set(l, ['speed'], 60, 95))],
   },
   {
-    label: 'D-line vs the run (block, strength: 55 vs 95)',
+    label: 'D-line vs the run (strength, agility, tackle: 55 vs 95)',
     offense: 'inside-run', defense: 'cover-3', metric: 'avgYards',
-    apply: (o, d, l) => [o, withStats(d, ['DL1', 'DL2'], set(l, ['block', 'strength'], 55, 95))],
+    apply: (o, d, l) => [o, withStats(d, ['DL1', 'DL2'], set(l, ['strength', 'agility', 'tackle'], 55, 95))],
+  },
+  {
+    label: 'D-line pass rush (strength, agility, tackle: 55 vs 95)',
+    offense: 'deep-shot', defense: 'cover-3', metric: 'sackRate',
+    apply: (o, d, l) => [o, withStats(d, ['DL1', 'DL2'], set(l, ['strength', 'agility', 'tackle'], 55, 95))],
   },
   {
     label: 'Defensive tackling (all defenders, tackle: 45 vs 95)',
