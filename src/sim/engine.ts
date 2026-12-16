@@ -400,12 +400,7 @@ export class PlaySim {
     };
     const pullers = this.offPlay.pullers ?? [];
     const angles = this.offPlay.angleBlocks ?? {};
-    // Angle blocks: only defenders on the called side of the lineman (or straight over him).
-    const onSide = (b: SimPlayer, d: SimPlayer) => {
-      const side = angles[b.slot as OffSlot];
-      if (!side) return true;
-      return side === 'left' ? d.pos.y <= b.pos.y + 0.5 : d.pos.y >= b.pos.y - 0.5;
-    };
+    const onSide = (b: SimPlayer, d: SimPlayer) => this.onBlockSide(b, d);
     for (const slot of ['LG', 'RG'] as const) {
       if (pullers.includes(slot)) continue;
       const b = this.p(slot);
@@ -611,6 +606,14 @@ export class PlaySim {
   private think() {
     if (this.offPlay.type === 'run') this.thinkRun();
     else this.thinkPass();
+  }
+
+  /** Angle blocks: whether defender d is on the side this lineman is told to block (or straight over him). */
+  private onBlockSide(b: SimPlayer, d: SimPlayer): boolean {
+    if (this.offPlay.type !== 'run') return true;
+    const side = this.offPlay.angleBlocks?.[b.slot as OffSlot];
+    if (!side) return true;
+    return side === 'left' ? d.pos.y <= b.pos.y + 0.5 : d.pos.y >= b.pos.y - 0.5;
   }
 
   /** Where the QB meets the back for the handoff. */
@@ -1002,7 +1005,7 @@ export class PlaySim {
       const dd = dist(d.pos, p.pos);
       if (run) {
         const maxRange = p.slot === 'X' || p.slot === 'Z' ? 12 : 6;
-        if (d.pos.x < p.pos.x - 1.5 || dd > maxRange) continue;
+        if (d.pos.x < p.pos.x - 1.5 || dd > maxRange || !this.onBlockSide(p, d)) continue;
       } else if (!this.isRusher(d) || dd > 7 || d.pos.x < qb.pos.x) continue;
       if (dd < best) {
         best = dd;
@@ -1373,6 +1376,7 @@ export class PlaySim {
       for (const d of this.defenders()) {
         if (d.engagedWith || d.shedMove || this.t < d.shedImmuneUntil) continue;
         if (!run && !this.isRusher(d)) continue;
+        if (!this.onBlockSide(b, d)) continue;
         // In pass pro a blocker stays on his man rather than grabbing whoever is closest.
         const mine = b.blockTarget;
         if (!run && mine && d !== mine && !mine.engagedWith && this.isRusher(mine)) continue;
