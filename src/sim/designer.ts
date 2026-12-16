@@ -294,13 +294,14 @@ export function toPlay(d: PlayDiagram): OffensivePlay {
   for (const s of OFF_SLOTS) {
     const line = d.lines[s];
     if (line?.kind !== 'block') continue;
-    // On runs the block is run as drawn: to the end of the line, then drive that way.
+    // The block is run as drawn: to the end of the line, blocking anyone in the way, then
+    // finding a man there (on passes, a rusher) and driving him the way the line points.
     // (A short straight-ahead mark, the default, keeps the plain drive block on the nearest man.)
     const from = lineStart(d, s);
     const call = blockCall(from, line.pts);
     const last = line.pts[line.pts.length - 1];
     const plain = line.pts.length === 1 && call === 'straight' && last && Math.hypot(last.dx - from.dx, last.y - from.y) < 2.5;
-    if (type === 'run' && line.pts.length && !plain && !line.auto) blockPaths[s] = line.pts.map((p) => ({ dx: r1(p.dx), y: r1(p.y) }));
+    if (line.pts.length && !plain && !line.auto) blockPaths[s] = line.pts.map((p) => ({ dx: r1(p.dx), y: r1(p.y) }));
     if (call === 'pull') {
       if (isLineman(s) && type === 'run') pullers.push(s);
     } else if (call !== 'straight') angleBlocks[s] = call;
@@ -357,7 +358,7 @@ export function toDiagram(play: OffensivePlay): PlayDiagram {
     if (lines[s]) continue;
     const st = startOf(s);
     const angle = play.angleBlocks?.[s];
-    const drawn = run ? play.blockPaths?.[s] : undefined;
+    const drawn = play.blockPaths?.[s];
     if (drawn?.length) {
       lines[s] = { kind: 'block', pts: drawn.map((p) => ({ ...p })) };
     } else if (run && play.pullers?.includes(s)) {
