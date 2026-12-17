@@ -3,111 +3,113 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>FB Crash: play simulator</title>
+<title>FB Crash</title>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="game.css">
 </head>
-<body>
-<header>
-  <h1>FB Crash <span>play simulator</span></h1>
-  <p>Pick a play for each side, adjust any player's stats, and run it. Same seed, same play.</p>
-</header>
+<body class="game">
 
-<section class="panel controls">
-  <label>Offense <select id="offense"></select></label>
-  <label>Formation <select id="formation"></select></label>
-  <label>Coverage <select id="coverage"></select></label>
-  <label>Seed <input id="seed" type="number" value="1" min="1"></label>
-  <button id="dice" title="Random seed">🎲</button>
-  <button id="run" class="primary">Run play</button>
-  <button id="batch">Run 100 plays</button>
-</section>
-
-<section class="panel" id="replay-panel">
-  <div class="replay-bar">
-    <button id="play">▶ Play</button>
-    <button id="restart">⟲ Restart</button>
-    <button id="view3d" class="primary" title="Watch this play in 3D">🎥 Watch in 3D</button>
-    <label>Speed <select id="speed"><option>0.25</option><option>0.5</option><option selected>1</option><option>2</option></select></label>
-    <span id="clock"></span>
-    <span id="result"></span>
+<!-- Home -->
+<section class="screen" id="home">
+  <div class="menu">
+    <h1 class="logo">FB <b>CRASH</b></h1>
+    <p class="tag">7 v 7 football</p>
+    <button class="big primary" data-go="exhibition">🏈 Exhibition Game</button>
+    <a class="big button" href="dev.html">🛠 Developer</a>
   </div>
-  <div class="field-wrap"><canvas id="field"></canvas></div>
-  <pre id="log"></pre>
 </section>
 
-<section class="panel" id="designer">
-  <h2>Play designer <button id="dz-toggle" class="small">Hide</button></h2>
-  <div class="dz-body">
-    <div class="dz-tools">
-      <button data-tool="move">✋ Move players</button>
-      <button data-tool="route" class="active">➜ Route</button>
-      <button data-tool="run">🏈 Run</button>
-      <button data-tool="block">⊥ Block</button>
-      <button data-tool="motion">↝ Motion</button>
-      <button data-tool="read">① QB reads</button>
-      <button data-tool="erase">⌫ Erase</button>
-      <span class="dz-sep"></span>
-      <button id="dz-undo">↶ Undo</button>
-      <button id="dz-clear">Clear lines</button>
-      <select id="dz-start"></select>
+<!-- Exhibition menu -->
+<section class="screen" id="exhibition" hidden>
+  <div class="menu">
+    <h2 class="menu-title">Exhibition Game</h2>
+    <p class="tag">Two drives each, every drive from your own 20. Most points wins.</p>
+    <button class="big primary" id="play-game">▶ Play game</button>
+    <button class="big" data-go="rosters">📋 Customize rosters</button>
+    <button class="back" data-go="home">← Back</button>
+  </div>
+</section>
+
+<!-- Rosters -->
+<section class="screen" id="rosters" hidden>
+  <div class="page">
+    <div class="page-head">
+      <button class="back" data-go="exhibition">← Back</button>
+      <h2>Customize rosters</h2>
     </div>
-    <p id="dz-hint" class="hint"></p>
-    <div class="dz-main">
-      <div class="dz-canvas-wrap"><canvas id="dz-field"></canvas></div>
-      <div class="dz-side">
-        <label>Play name <input id="dz-name" type="text" maxlength="40"></label>
-        <label>QB drop <select id="dz-drop"></select></label>
-        <label>Reads start (seconds after snap) <input id="dz-readstart" type="number" min="0.3" max="3" step="0.1"></label>
-        <label>Ball exchange (run plays) <select id="dz-exchange"><option value="auto">Auto: toss if the run line stays over 3.5 yards from the QB</option><option value="handoff">Handoff</option><option value="toss">Toss</option></select></label>
-        <label class="dz-check"><input id="dz-showdef" type="checkbox" checked> Show the defense picked above</label>
-        <div id="dz-status" class="dz-status"></div>
-        <button id="dz-run" class="primary">▶ Run this play</button>
-        <div class="dz-row">
-          <button id="dz-save">Save to My plays</button>
-          <button id="dz-delete">Delete</button>
-        </div>
-        <div class="dz-row">
-          <button id="dz-export">Export</button>
-          <button id="dz-import">Import</button>
-        </div>
-        <div class="dz-legend">
-          <div><i style="background:#fff"></i>Route</div>
-          <div><i style="background:#ffb020;height:4px"></i>Run</div>
-          <div><i style="background:#ff7a7a"></i>Block (⊥)</div>
-          <div><i style="background:repeating-linear-gradient(90deg,#fff 0 5px,transparent 5px 9px)"></i>Decoy route on a run</div>
-          <div><b class="dz-read">1</b>QB read order</div>
-        </div>
-      </div>
+    <p class="hint">Change any position's stats (0 to 100). Changed values are outlined. The changes stay for every game until you reset them or reload the page.</p>
+    <div class="tabs" id="roster-tabs">
+      <button data-team="home" class="active">Your team</button>
+      <button data-team="away">CPU team</button>
+      <button id="roster-reset" class="small">Reset this team to defaults</button>
+    </div>
+    <h3>Offense</h3>
+    <div class="table-wrap"><table id="roster-off"></table></div>
+    <h3>Defense</h3>
+    <div class="table-wrap"><table id="roster-def"></table></div>
+    <div class="page-foot"><button class="big primary" id="confirm-rosters">✔ Confirm rosters and start</button></div>
+  </div>
+</section>
+
+<!-- Coin toss -->
+<section class="screen" id="toss" hidden>
+  <div class="menu">
+    <h2 class="menu-title">Coin toss</h2>
+    <div class="coin" id="coin"><div class="face heads">H</div><div class="face tails">T</div></div>
+    <p class="tag" id="toss-text">Call it in the air.</p>
+    <div class="row" id="toss-call">
+      <button class="big" data-call="heads">Heads</button>
+      <button class="big" data-call="tails">Tails</button>
+    </div>
+    <div class="row" id="toss-choose" hidden>
+      <button class="big primary" data-choose="receive">Receive (offense first)</button>
+      <button class="big" data-choose="defer">Defer (defense first)</button>
+    </div>
+    <div class="row" id="toss-cpu" hidden>
+      <button class="big primary" id="toss-start">▶ Kick off</button>
     </div>
   </div>
-  <dialog id="dz-dialog">
-    <h3 id="dz-dialog-title"></h3>
-    <p id="dz-dialog-help" class="hint"></p>
-    <textarea id="dz-text" rows="18" spellcheck="false"></textarea>
-    <div class="dz-row">
-      <button id="dz-import-go" class="primary">Load play</button>
-      <button id="dz-copy">Copy</button>
-      <button id="dz-close">Close</button>
+</section>
+
+<!-- Game -->
+<section class="screen" id="game" hidden>
+  <div class="scorebug">
+    <div class="team home"><span class="name">YOU</span><span class="pts" id="score-home">0</span><span class="ball" id="poss-home">🏈</span></div>
+    <div class="mid">
+      <div id="sb-drive"></div>
+      <div class="dd" id="sb-down"></div>
+      <div id="sb-spot"></div>
     </div>
-  </dialog>
+    <div class="team away"><span class="ball" id="poss-away">🏈</span><span class="pts" id="score-away">0</span><span class="name">CPU</span></div>
+  </div>
+  <div class="strip"><canvas id="strip" width="900" height="56"></canvas></div>
+  <div class="game-main">
+    <div class="calls">
+      <h2 id="call-title"></h2>
+      <div class="cards" id="cards"></div>
+    </div>
+    <aside class="feed">
+      <div id="last-play" class="last-play" hidden></div>
+      <h3>Play by play</h3>
+      <ol id="feed"></ol>
+    </aside>
+  </div>
+  <div class="busy" id="busy" hidden>Loading the 3D view…</div>
 </section>
 
-<section class="panel" id="batch-panel" hidden>
-  <h2>100-play summary</h2>
-  <div id="summary"></div>
-  <p class="hint">Click a play to watch it.</p>
-  <div id="plays"></div>
+<!-- Final -->
+<section class="screen" id="final" hidden>
+  <div class="menu">
+    <h2 class="menu-title" id="final-title"></h2>
+    <p class="final-score" id="final-score"></p>
+    <table class="drives" id="final-drives"></table>
+    <div class="row">
+      <button class="big primary" id="again">↻ Play again</button>
+      <button class="big" data-go="home">Home</button>
+    </div>
+  </div>
 </section>
 
-<section class="panel">
-  <h2>Players <button id="reset-stats" class="small">Reset to defaults</button></h2>
-  <p class="hint">Every stat is 0 to 100. Changes apply to the next run.</p>
-  <h3>Offense</h3>
-  <div class="table-wrap"><table id="off-stats"></table></div>
-  <h3>Defense</h3>
-  <div class="table-wrap"><table id="def-stats"></table></div>
-</section>
-
-<script type="module" src="main.js"></script>
+<script type="module" src="game.js"></script>
 </body>
 </html>

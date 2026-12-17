@@ -80,3 +80,4 @@ body.r3-open { overflow: hidden; }
 #dz-dialog::backdrop { background: rgba(0,0,0,.6); }
 #dz-dialog h3 { margin-top: 0; }
 #dz-text { width: 100%; font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; background: #0f180f; color: #e8efe8; border: 1px solid #3b553b; border-radius: 5px; padding: 8px; margin-bottom: 8px; }
+.r3-hud { position: absolute; top: 58px; left: 50%; transform: translateX(-50%); background: rgba(15, 24, 15, .82); padding: 6px 16px; border-radius: 20px; font-weight: 700; font-size: 15px; pointer-events: none; white-space: nowrap; }
