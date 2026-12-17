@@ -102,6 +102,8 @@ interface SimPlayer {
   engagedAt: number;
   /** When an engaged defender makes his next move to get off the block. */
   nextShedAt: number;
+  /** Shed moves tried in this block so far (each one is likelier to work than the last). */
+  shedTries: number;
   /** Run plays: the defender this blocker is assigned at the snap. */
   blockTarget: SimPlayer | null;
   /** Pulling lineman has reached the hole. */
@@ -224,9 +226,17 @@ const CONTEST = 1.8; // yards: a defender this close to the catch point contests
 const PLACEMENT = 0.8; // yards an accurate QB leads the receiver away from his defender
 const FORCED_PULL = 0.85; // how far a forced throw drifts toward the covering defender
 const SHED_PASS = 0.04; // base chance per move for a rusher vs a lineman in pass pro
-const SHED_RUN = 0.15; // ... vs a run blocker
+const SHED_RUN = 0.35; // ... vs a run blocker
 const SHED_SPACE = 0.25; // ... vs a receiver blocking in space
-const SHED_COOLDOWN = 0.9; // seconds to reset after a failed move (less for agile defenders) // seconds: when the free rusher is this close, the hot read has to come out
+/** How much of the way from his first-try chance to SHED_SURE each later try gets (try 1, 2, 3, 4+). */
+const SHED_RAMP = [0, 0.25, 0.6, 1];
+const SHED_SURE = 0.97; // chance on the fourth (and any later) try in the same block
+/**
+ * Seconds between shed moves, 1 to 2: about 1.5 s for an even matchup, quicker when the
+ * defender's shedding and agility beat the blocker's Block and Strength, slower when they don't.
+ */
+const shedInterval = (d: Attributes, b: Attributes) =>
+  clamp(1.5 + (b.blocking * 0.6 + b.strength * 0.4 - (d.blockShedding * 0.6 + d.agility * 0.4)) / 30, 1, 2);
 const blitzRecognition = (insight: number) => 0.03 + 0.95 * Math.pow(insight / 100, 1.8);
 
 export class PlaySim {
@@ -309,6 +319,7 @@ export class PlaySim {
       engagedWith: null,
       engagedAt: 0,
       nextShedAt: 0,
+      shedTries: 0,
       blockTarget: null,
       pullArrived: false,
       stunnedUntil: 0,
@@ -1893,7 +1904,8 @@ export class PlaySim {
           d.engagedWith = b;
           d.engagedAt = this.t;
           // A beat to get his hands set before his first move.
-          d.nextShedAt = this.t + 0.15 + (1 - p01(d.s.agility)) * 0.2;
+          d.shedTries = 0;
+          d.nextShedAt = this.t + shedInterval(d.s, b.s) * 0.5;
           b.vel = vec(0, 0);
           d.vel = scale(d.vel, 0.2);
           break;
@@ -1972,7 +1984,14 @@ export class PlaySim {
       { name: 'right' as const, p: base * Math.exp((sideSkill - sideHold) / 20) * towardBall(1) },
       { name: 'bull' as const, p: base * Math.exp((bullSkill - bullHold) / 20) },
     ];
-    for (const m of moves) m.p = clamp(m.p * (runnerNear ? 2 : 1), 0.02, 0.85);
+    // The longer he's been held up, the likelier the next move works: by the fourth try it
+    // almost always does.
+    const ramp = SHED_RAMP[Math.min(d.shedTries, SHED_RAMP.length - 1)];
+    d.shedTries++;
+    for (const m of moves) {
+      const first = clamp(m.p * (runnerNear ? 2 : 1), 0.02, 0.85);
+      m.p = first + (SHED_SURE - first) * ramp;
+    }
     moves.sort((x, y) => y.p - x.p);
     const move = this.rng.chance(optimalChance(d.s.defensiveInsight)) ? moves[0] : this.rng.pick(moves.slice(1));
 
@@ -1980,7 +1999,7 @@ export class PlaySim {
     d.shedTry = { move: move.name, won };
     if (!won) {
       // Stuffed: reset hands before the next move. Agile defenders reset faster.
-      d.nextShedAt = this.t + SHED_COOLDOWN - p01(d.s.agility) * 0.25;
+      d.nextShedAt = this.t + shedInterval(d.s, b.s);
       return false;
     }
     // Won the rep: he still has to get past the blocker's body. He works around him on the
