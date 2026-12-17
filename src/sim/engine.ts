@@ -204,6 +204,15 @@ const BACKPEDAL = 0.5;
 /** Extra time (s) a trailing defender needs to get around the receiver to a ball thrown in front of him. */
 const TRAIL = 0.3;
 const BRAKE = 1.5;
+/** A turn sharper than this (about 35 degrees) is a planted cut rather than a curve. */
+const CUT_COS = 0.82;
+/**
+ * The fastest a player can be going and still plant and cut at this angle (cos of the turn):
+ * a 45-degree cut keeps a lot of speed, a 90-degree cut much less, a reversal very little.
+ * Agile players can cut at higher speed.
+ */
+const plantSpeed = (p: { maxSpeed: number; s: Attributes }, cos: number) =>
+  p.maxSpeed * clamp(0.3 + 0.7 * cos, 0.15, 1) * (0.6 + 0.4 * p01(p.s.agility));
 /** How mobile a QB is (0..1): speed and agility. */
 const qbMobility = (s: Attributes) => p01(s.speed) * 0.6 + p01(s.agility) * 0.4;
 /** Chance a QB who feels the rush breaks the pocket (checked every 0.4 s under pressure). */
@@ -774,17 +783,30 @@ export class PlaySim {
 
   /** One tick of acceleration from vel toward desired. */
   private accelerate(p: SimPlayer, vel: Vec, desired: Vec): Vec {
-    let a = p.accel;
+    const a = p.accel;
     const curSpeed = len(vel);
-    if (curSpeed > 2 && len(desired) > 0.5) {
+    // (A receiver adjusting to the ball in the air works to it on the run rather than planting.)
+    const adjusting = this.ball?.state === 'air' && this.ball.target === p;
+    if (curSpeed > 2 && len(desired) > 0.5 && !adjusting) {
       const cos = (vel.x * desired.x + vel.y * desired.y) / (curSpeed * len(desired));
-      // Sharp cuts cost more for less agile players.
-      if (cos < 0.5) a *= 0.45 + 0.55 * p01(p.s.agility);
+      if (cos < CUT_COS) {
+        // A real change of direction is a cut, not a curve: he brakes in a straight line to a
+        // speed he can plant at (sharper cuts, and less agile players, need to be slower),
+        // then plants and comes out on the new line, giving up a little more speed.
+        const plant = plantSpeed(p, cos);
+        if (curSpeed > plant + 0.3) desired = scale(vel, plant / curSpeed);
+        else {
+          const out = norm(desired);
+          const keep = curSpeed * (0.8 + 0.15 * p01(p.s.agility));
+          return add(scale(out, keep), clampLen(sub(desired, scale(out, keep)), a * this.dt));
+        }
+      }
     }
+    let acc = a;
     const change = sub(desired, vel);
     // Slowing down (shedding speed along the current direction) is quicker than speeding up.
-    if (curSpeed > 0.5 && change.x * vel.x + change.y * vel.y < 0) a *= BRAKE;
-    return add(vel, clampLen(change, a * this.dt));
+    if (curSpeed > 0.5 && change.x * vel.x + change.y * vel.y < 0) acc *= BRAKE;
+    return add(vel, clampLen(change, acc * this.dt));
   }
 
   private move(p: SimPlayer, desired: Vec) {
@@ -1367,15 +1389,22 @@ export class PlaySim {
 
   /** Where a route runner wants to go, given a (possibly predicted) position and velocity. Advances past reached waypoints. */
   private routeDesired(p: SimPlayer, st: { pos: Vec; vel: Vec; idx: number; dir: Vec }): Vec {
-    while (st.idx < p.route.length && dist(st.pos, p.route[st.idx]) < 0.7) {
+    // At the break (or already past it, so he never circles back for a spot he ran by).
+    const reached = (i: number) => {
+      const wp = p.route[i];
+      if (dist(st.pos, wp) < 0.45) return true;
+      const from = i > 0 ? p.route[i - 1] : p.start;
+      return dot(sub(st.pos, wp), sub(wp, from)) > 0 && dist(st.pos, wp) < 2.5;
+    };
+    while (st.idx < p.route.length && reached(st.idx)) {
       const prev = p.route[st.idx];
       const inDir = len(st.vel) > 0.5 ? norm(st.vel) : st.dir;
       const keep = this.cutSpeed(p, st.idx, inDir);
       st.idx++;
       if (st.idx < p.route.length) {
         st.dir = norm(sub(p.route[st.idx], prev));
-        // Plant and cut: he drops to his cut speed, then has to turn and re-accelerate.
-        st.vel = scale(st.vel, Math.min(1, keep / Math.max(len(st.vel), 1e-6)));
+        // Plant and cut: out of the break on the new line at his cut speed, then he re-accelerates.
+        st.vel = scale(st.dir, Math.min(len(st.vel), keep));
       }
     }
     if (st.idx < p.route.length) {
@@ -1385,8 +1414,8 @@ export class PlaySim {
       // Brake into the break so he can make the cut (and into the last spot on short routes).
       const settleAtEnd = st.idx === p.route.length - 1 && wp.x - this.los < 6;
       const vCut = settleAtEnd ? 0.5 : this.cutSpeed(p, st.idx, dir);
-      const sp = Math.min(p.maxSpeed, Math.sqrt(vCut * vCut + 2 * p.accel * BRAKE * 0.8 * Math.max(0, len(d) - 0.7)));
-      return scale(dir, sp);
+      const sp = Math.min(p.maxSpeed, Math.sqrt(vCut * vCut + 2 * p.accel * BRAKE * 0.8 * Math.max(0, len(d) - 0.45)));
+      return scale(this.slipBy(p, st.pos, dir), sp);
     }
     // Scramble drill: once his route is run, he works back toward the side the QB is
     // scrambling to and stays past the line, so the QB has someone to find on the run.
@@ -1402,6 +1431,26 @@ export class PlaySim {
     // Route finished: keep running the last direction, but stay in bounds.
     const ahead = add(st.pos, scale(st.dir, 5));
     return this.steerFrom(p, st.pos, vec(ahead.x, clamp(ahead.y, 2, FIELD.width - 2)));
+  }
+
+  /**
+   * A route runner doesn't run straight into a defender sitting on his line: he bends just
+   * enough to slip by his shoulder (the side he's already leaning to), then gets back on it.
+   */
+  private slipBy(p: SimPlayer, pos: Vec, dir: Vec): Vec {
+    let best: { ahead: number; side: number } | null = null;
+    for (const d of this.defenders()) {
+      if (d.engagedWith) continue;
+      const rel = sub(d.pos, pos);
+      const ahead = dot(rel, dir);
+      const side = rel.x * -dir.y + rel.y * dir.x; // + = defender to his left
+      if (ahead < 0.2 || ahead > 2.5 || Math.abs(side) > BODY.width + 0.2) continue;
+      if (!best || ahead < best.ahead) best = { ahead, side };
+    }
+    if (!best) return dir;
+    const away = best.side >= 0 ? -1 : 1; // go to the other side of him
+    const perp = vec(-dir.y * away, dir.x * away);
+    return norm(add(dir, scale(perp, 0.55))); // about 30 degrees: a bend, not a cut
   }
 
   private blockerBehavior(p: SimPlayer): Vec {
@@ -1973,8 +2022,10 @@ export class PlaySim {
     const j = closing / (1 / ma + 1 / mb);
     a.vel = sub(a.vel, scale(n, j / ma));
     b.vel = add(b.vel, scale(n, j / mb));
-    // A hard hit knocks both off stride; the lighter man takes more of it.
+    // A hard hit knocks both off stride; the lighter man takes more of it. (Bodies meeting at
+    // the catch point while the ball is in the air are a contested catch, played out there.)
     if (closing < 2) return;
+    if (this.ball.state === 'air' && (a === this.ball.target || b === this.ball.target)) return;
     for (const [p, share] of [
       [a, mb / (ma + mb)],
       [b, ma / (ma + mb)],
