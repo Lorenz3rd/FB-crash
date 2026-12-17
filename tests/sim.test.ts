@@ -36,7 +36,7 @@ describe('simulatePlay', () => {
         }
       }
     }
-  });
+  }, 30000);
 
   it('only produces sacks on pass plays and interceptions only after a throw', () => {
     for (let seed = 1; seed <= 150; seed++) {

@@ -172,15 +172,16 @@ interface ThrowOption {
 // ---- Stat → physical value conversions (all in yards and seconds) ----
 /** Run-read timing in seconds (see runReadTime). */
 const RUN_READ = {
-  /** Read time of a perfect-Insight defender, plus how much slower the worst one is on average. */
-  fast: 0.2,
-  slowest: 1.8,
-  /** >1 keeps average defenders closer to the fast end. */
-  curve: 1.4,
-  /** Extra randomness (s, standard deviation) for the lowest Insight. */
-  spread: 0.45,
-  /** Chances, scaled by how low the Insight is, of guessing run at the snap (about 10% at 15 Insight) / flowing the wrong way first. */
-  guess: 0.11,
+  /** Chance of jumping the run right away: at 15 Insight and at 95 Insight (straight line between). */
+  jumpLow: 0.1,
+  jumpHigh: 0.95,
+  /** Read time when he jumps it. */
+  jump: 0.2,
+  /** Read time when he doesn't: from `late` (95 Insight) up to `latest` (15 Insight), with spread. */
+  late: 0.6,
+  latest: 2.0,
+  spread: 0.35,
+  /** Chance, at 15 Insight, of flowing the wrong way first when he reads it late. */
   wrongWay: 0.5,
   secondary: 0.25,
   deep: 0.5,
@@ -353,22 +354,25 @@ export class PlaySim {
   }
 
   /**
-   * Run plays: when a defender diagnoses run and attacks the ball. Defensive Insight drives it
-   * (Awareness a little): a 95 Insight linebacker is on it in about 0.2 s, every time; a 15
-   * Insight one takes about 2 s on average, and all over the place. Low-Insight defenders also
-   * sometimes guess (jumping the run at the snap: a great play if it's there) or flow the wrong
-   * way for a moment once they do read it (a boneheaded one). Defenders in the secondary have
-   * pass to respect and deep zone players hold their zone longer. Motion slows everyone down.
+   * Run plays: when a defender diagnoses run and attacks the ball. Defensive Insight decides the
+   * chance he jumps it right away (about 0.2 s): almost every time at 95, about 1 in 10 at 15.
+   * Otherwise he reads it late: around 0.6 s at high Insight, around 2 s at 15, with more
+   * spread the lower his Insight, and a low-Insight defender who reads it late may flow the
+   * wrong way for a moment first. Defenders in the secondary have pass to respect, deep zone
+   * players hold their zone longer, and motion slows everyone down.
    */
   private runReadTime(d: SimPlayer, deep: boolean, los: number): number {
-    const x = 0.85 * clamp((95 - d.s.defensiveInsight) / 80, 0, 1) + 0.15 * (1 - p01(d.s.awareness));
+    const x = clamp((95 - d.s.defensiveInsight) / 80, 0, 1); // 0 at 95 Insight, 1 at 15
+    // 95% at 95 Insight, 10% at 15, curved so average (60s) defenders jump about 35-40% of the time.
+    const jumpChance = RUN_READ.jumpLow + (RUN_READ.jumpHigh - RUN_READ.jumpLow) * (1 - x) ** 2;
     let t: number;
-    if (this.rng.chance(RUN_READ.guess * x)) {
-      t = this.rng.range(0.05, 0.25); // guesses run at the snap
+    if (this.rng.chance(jumpChance)) {
+      t = RUN_READ.jump + this.rng.normal(0, 0.04);
     } else {
-      t = Math.max(0.15, RUN_READ.fast + RUN_READ.slowest * Math.pow(x, RUN_READ.curve) + this.rng.normal(0, 0.04 + RUN_READ.spread * x));
+      t = RUN_READ.late + (RUN_READ.latest - RUN_READ.late) * x + this.rng.normal(0, 0.05 + RUN_READ.spread * x);
       if (this.rng.chance(RUN_READ.wrongWay * x)) d.runWrongFor = this.rng.range(0.4, 0.9);
     }
+    t = Math.max(0.1, t);
     const box = d.pos.x - los < RUN_READ.boxDepth;
     if (!box) t += RUN_READ.secondary;
     if (deep) t += RUN_READ.deep;

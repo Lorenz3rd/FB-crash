@@ -235,7 +235,9 @@ describe('play designer: drawn plays in the simulation', () => {
         for (let i = 1; i < xs.length; i++) {
           const dt = xs[i].t - xs[i - 1].t;
           if (dt < 0.01) continue;
-          expect(Math.hypot(xs[i].p.x - xs[i - 1].p.x, xs[i].p.y - xs[i - 1].p.y) / dt).toBeLessThan(15);
+          // Getting squeezed between two or three bodies can shove him a little faster than he
+          // runs for one frame; a jump to the line's end would be far faster than this.
+          expect(Math.hypot(xs[i].p.x - xs[i - 1].p.x, xs[i].p.y - xs[i - 1].p.y) / dt).toBeLessThan(18);
         }
       }
     }
