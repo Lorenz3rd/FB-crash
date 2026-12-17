@@ -14,7 +14,7 @@
 import * as THREE from 'three';
 import type { Frame, FramePlayer, PlayResult } from '../src/sim';
 import { BODY, FIELD } from '../src/sim';
-import { Action, choreograph, ragdollAt } from './anim';
+import { Action, choreograph, Choreography, ragdollAt } from './anim';
 
 // ---------------------------------------------------------------- look & feel
 
@@ -147,8 +147,14 @@ interface Character {
   heading: number;
 }
 
-function buildCharacter(p: FramePlayer, index: number): Character {
-  const team = COLORS[p.side];
+export interface TeamColors {
+  jersey: number;
+  trim: number;
+  helmet: number;
+}
+
+function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'off' | 'def', TeamColors>>): Character {
+  const team = colors?.[p.side] ?? COLORS[p.side];
   const H = BODY.height; // 2 yards tall
   const W = BODY.width; // 1 yard wide
   const root = new THREE.Group();
@@ -262,10 +268,61 @@ function buildBall() {
 
 // ---------------------------------------------------------------- viewer
 
-type CameraMode = 'broadcast' | 'behind' | 'follow' | 'closeup' | 'overhead';
+export type CameraMode = 'broadcast' | 'behind' | 'follow' | 'closeup' | 'overhead';
 
 export interface Replay3D {
   close(): void;
+}
+
+/** Extras for the exhibition game. The developer test page passes none of these. */
+export interface Replay3DOptions {
+  /** Called once when the viewer closes (button or Esc). */
+  onClose?: () => void;
+  /** Text for the close button, e.g. "Continue ▶". */
+  closeLabel?: string;
+  /** Uniform colors for each side, by who is on offense this play. */
+  colors?: Partial<Record<'off' | 'def', TeamColors>>;
+  /** Draw a yellow first-down line at this ball spot. */
+  firstDownX?: number;
+  /** A line of text shown at the top of the field, like a TV score bug. */
+  hud?: string;
+  /** Camera to start with (default broadcast). */
+  camera?: CameraMode;
+}
+
+/** Who will be on the field for the next snap, and where the teams huddle up. */
+export interface HuddleSpec {
+  /** Ball spot for the next snap, in the next play's coordinates (offense attacks +x). */
+  ballX: number;
+  /** Every player for the next snap. */
+  players: { id: string; slot: string; side: 'off' | 'def' }[];
+  colors: Record<'off' | 'def', TeamColors>;
+  /** The other team has the ball next: the next play's coordinates are the field turned around. */
+  flip?: boolean;
+  firstDownX?: number;
+  hud?: string;
+}
+
+/** Options for one play run inside a live game view. */
+export interface LivePlayOptions {
+  colors?: Partial<Record<'off' | 'def', TeamColors>>;
+  firstDownX?: number;
+  hud?: string;
+  /** Called once the play and its after-whistle moment have finished. */
+  onDone?: () => void;
+}
+
+/**
+ * A 3D view that stays open for a whole game: players break the huddle, run a play,
+ * then jog back to huddle up for the next one.
+ */
+export interface GameView extends Replay3D {
+  /** Players jog to two huddles around the next ball spot. `instant` places them there. */
+  huddle(spec: HuddleSpec, instant?: boolean): void;
+  /** Players break the huddle, line up, and the recorded play runs. */
+  run(result: PlayResult, describe: (r: PlayResult) => string, opts?: LivePlayOptions): void;
+  /** Camera currently shown. */
+  readonly camera: CameraMode;
 }
 
 const lerp = (a: number, b: number, f: number) => a + (b - a) * f;
@@ -280,20 +337,72 @@ const angleLerp = (a: number, b: number, f: number) => {
  * Opens a full-window 3D replay of a recorded play. `describe` turns the result
  * into the text shown when the play ends.
  */
-export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => string): Replay3D {
-  const frames: Frame[] = result.frames ?? [];
-  if (frames.length === 0) throw new Error('This play has no recorded frames.');
-  const dt = frames.length > 1 ? frames[1].t - frames[0].t : 0.05;
-  const duration = frames[frames.length - 1].t;
-  // What each player does and when (throws, catches, jukes, the tackle...), worked out once up front.
-  const plan = choreograph(result);
-  const total = plan.total;
-  const actionsFor = new Map<string, Action[]>();
-  for (const a of plan.actions) actionsFor.set(a.id, [...(actionsFor.get(a.id) ?? []), a]);
+export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => string, opts: Replay3DOptions = {}): Replay3D {
+  if (!result.frames?.length) throw new Error('This play has no recorded frames.');
+  const view = createView(opts, false);
+  view.run(result, describe, { colors: opts.colors, firstDownX: opts.firstDownX, hud: opts.hud });
+  return view;
+}
+
+/**
+ * Opens a 3D view that stays up for a whole game. Call `huddle()` to put the teams in
+ * their huddles and `run()` for each play.
+ */
+export function openGameView(opts: Replay3DOptions = {}): GameView {
+  return createView(opts, true);
+}
+
+const HUDDLE_R = 1.75; // yards from the middle of a huddle to each player
+const STAND: Pose = { lean: 0, roll: 0, twist: 0, lift: 0, armL: 0, armR: 0, armLx: 0.08, armRx: 0.08, legL: 0, legR: 0 };
+
+/** Joint angles for one character. lean < 0 tips forward; arm/leg > 0 swings forward; armLx/armRx raise the arm out sideways. */
+interface Pose {
+  lean: number;
+  roll: number;
+  twist: number;
+  lift: number;
+  armL: number;
+  armR: number;
+  armLx: number;
+  armRx: number;
+  legL: number;
+  legR: number;
+}
+
+/** A player moving on their own between plays (to the huddle, or from it to the line). */
+interface Mover {
+  sx: number;
+  sz: number;
+  tx: number;
+  tz: number;
+  /** Heading to turn to on arrival. */
+  face: number;
+  speed: number;
+  /** Seconds before setting off (a little stagger looks less robotic). */
+  delay: number;
+  /** Seconds spent getting up off the ground first (0 if already standing). */
+  getUp: number;
+  from: Pose;
+}
+
+function createView(opts: Replay3DOptions, live: boolean): GameView {
+  // ---- the current play (empty until run() is called)
+  let result: PlayResult | null = null;
+  let describe: (r: PlayResult) => string = () => '';
+  let playOpts: LivePlayOptions = {};
+  let frames: Frame[] = [];
+  let dt = 0.05;
+  let duration = 0;
+  let plan: Choreography = { total: 0, actions: [], ragdolls: new Map(), endVel: new Map(), carriers: [], clashes: [] };
+  let total = 0;
+  let actionsFor = new Map<string, Action[]>();
+  let frameMaps: Map<string, FramePlayer>[] = [];
+  let lastIdx = 0;
+  let ids: string[] = [];
 
   // ---- DOM overlay
   const overlay = document.createElement('div');
-  overlay.className = 'replay3d';
+  overlay.className = live ? 'replay3d live' : 'replay3d';
   overlay.innerHTML = `
     <div class="r3-bar">
       <button data-a="play">⏸ Pause</button>
@@ -306,12 +415,13 @@ export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => st
         <option value="closeup">Close-up</option>
         <option value="overhead">Overhead</option>
       </select></label>
-      <input data-a="scrub" type="range" min="0" max="${total}" step="0.01" value="0">
+      <input data-a="scrub" type="range" min="0" max="0" step="0.01" value="0">
       <span class="r3-clock"></span>
       <span class="r3-result"></span>
       <button data-a="close" class="r3-close" title="Close (Esc)">✕ Close</button>
     </div>
     <div class="r3-stage"></div>
+    <div class="r3-hud" hidden></div>
     <div class="r3-log"></div>`;
   document.body.append(overlay);
   const q = <T extends HTMLElement>(sel: string) => overlay.querySelector(sel) as T;
@@ -323,6 +433,14 @@ export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => st
   const clock = q<HTMLSpanElement>('.r3-clock');
   const resultEl = q<HTMLSpanElement>('.r3-result');
   const logEl = q<HTMLDivElement>('.r3-log');
+  const hudEl = q<HTMLDivElement>('.r3-hud');
+  if (opts.closeLabel) q<HTMLButtonElement>('[data-a=close]').textContent = opts.closeLabel;
+  const setHud = (text?: string) => {
+    hudEl.textContent = text ?? '';
+    hudEl.hidden = !text;
+  };
+  setHud(opts.hud);
+  if (opts.camera) camSel.value = opts.camera;
 
   // ---- three.js scene
   const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -343,23 +461,44 @@ export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => st
   scene.add(sun, sun.target);
   buildField(scene);
 
-  // Line of scrimmage and first-down-style marker from the snap.
-  const snapC = frames[0].players.find((p) => p.slot === 'C');
-  const los = (snapC ? snapC.x : frames[0].ball.x) + 0.6;
+  // Line of scrimmage (blue) and line to gain (yellow).
   const losLine = new THREE.Mesh(new THREE.PlaneGeometry(0.3, FIELD.width), new THREE.MeshBasicMaterial({ color: 0x3aa0ff, transparent: true, opacity: 0.85 }));
   losLine.rotation.x = -Math.PI / 2;
-  losLine.position.set(los, 0.025, FIELD.width / 2);
-  scene.add(losLine);
+  losLine.position.set(0, 0.025, FIELD.width / 2);
+  losLine.visible = false;
+  const fdLine = new THREE.Mesh(new THREE.PlaneGeometry(0.3, FIELD.width), new THREE.MeshBasicMaterial({ color: 0xffe000, transparent: true, opacity: 0.9 }));
+  fdLine.rotation.x = -Math.PI / 2;
+  fdLine.position.set(0, 0.026, FIELD.width / 2);
+  fdLine.visible = false;
+  scene.add(losLine, fdLine);
+  const setLines = (los: number | null, firstDownX?: number) => {
+    losLine.visible = los !== null;
+    if (los !== null) losLine.position.x = los;
+    fdLine.visible = firstDownX !== undefined && firstDownX < FIELD.length;
+    if (fdLine.visible) fdLine.position.x = firstDownX!;
+  };
 
   const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 500);
 
-  const ids = frames[0].players.map((p) => p.id);
   const chars = new Map<string, Character>();
-  frames[0].players.forEach((p, i) => {
-    const c = buildCharacter(p, i);
+  /** Which team each character plays for (the part of the id before the slot), and their side. */
+  const teamOf = (id: string) => id.slice(0, id.lastIndexOf('-'));
+  let charIndex = 0;
+  function addChar(p: { id: string; slot: string; side: 'off' | 'def' }, colors?: Partial<Record<'off' | 'def', TeamColors>>) {
+    const c = buildCharacter(p as FramePlayer, charIndex++, colors);
     chars.set(p.id, c);
     scene.add(c.root);
-  });
+    return c;
+  }
+  function removeChar(id: string) {
+    const c = chars.get(id);
+    if (!c) return;
+    scene.remove(c.root);
+    disposeTree(c.root);
+    chars.delete(id);
+  }
+  const sideOf = new Map<string, 'off' | 'def'>();
+
   const ball = buildBall();
   scene.add(ball);
   const ballShadow = new THREE.Mesh(new THREE.CircleGeometry(0.3, 16), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25 }));
@@ -368,16 +507,26 @@ export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => st
   scene.add(ballShadow);
 
   // ---- playback state
+  /** idle: nothing loaded. play: a recorded play. free: players moving on their own (huddle, breaking the huddle). */
+  let mode: 'idle' | 'play' | 'free' = 'idle';
   let t = 0;
   let playing = true;
+  let doneFired = true;
   let last = performance.now();
   let raf = 0;
   const camPos = new THREE.Vector3();
   const camLook = new THREE.Vector3();
   let camInit = false;
 
+  // Free movement between plays.
+  let freeT = 0;
+  let freeKind: 'huddle' | 'break' = 'huddle';
+  const movers = new Map<string, Mover>();
+  const ballSpot = new THREE.Vector3(FIELD.length / 2, 0.17, FIELD.width / 2);
+  /** Middle of the two huddles, for the camera. */
+  const huddleFocus = new THREE.Vector3();
+
   const byId = (f: Frame) => new Map(f.players.map((p) => [p.id, p]));
-  const frameMaps = frames.map(byId);
 
   function sample(time: number) {
     const i = Math.max(0, Math.min(frames.length - 2, Math.floor(time / dt)));
@@ -385,19 +534,6 @@ export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => st
     return { i, f, a: frames[i], b: frames[Math.min(i + 1, frames.length - 1)] };
   }
 
-  /** Joint angles for one character. lean < 0 tips forward; arm/leg > 0 swings forward; armLx/armRx raise the arm out sideways. */
-  interface Pose {
-    lean: number;
-    roll: number;
-    twist: number;
-    lift: number;
-    armL: number;
-    armR: number;
-    armLx: number;
-    armRx: number;
-    legL: number;
-    legR: number;
-  }
 
   const smooth = (e0: number, e1: number, x: number) => {
     const k = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
@@ -494,10 +630,9 @@ export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => st
     c.legR.rotation.set(0, 0, p.legR);
   }
 
-  const lastIdx = frames.length - 1;
   const COAST = 2.2; // how fast players pull up after the whistle (1/s)
 
-  function update(time: number, realDt: number) {
+  function updatePlay(time: number, realDt: number) {
     const { i, f, a, b } = sample(Math.min(time, duration));
     const post = Math.max(0, time - duration); // seconds after the whistle
     const ma = frameMaps[i];
@@ -633,10 +768,105 @@ export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => st
     const cur = frames[Math.min(lastIdx, Math.round(Math.min(time, duration) / dt))];
     clock.textContent = post > 0 ? `+${post.toFixed(1)}s after whistle` : `t = ${cur.t.toFixed(2)}s`;
     scrub.value = String(time);
-    resultEl.textContent = time >= duration - 1e-6 ? describe(result) : '';
+    resultEl.textContent = time >= duration - 1e-6 ? describe(result!) : '';
     playBtn.textContent = playing ? '⏸ Pause' : '▶ Play';
-    const lines = result.events.filter((e) => e.t <= time + 1e-6).slice(-4);
+    const lines = result!.events.filter((e) => e.t <= time + 1e-6).slice(-4);
     logEl.textContent = lines.map((e) => `${e.t.toFixed(2)}s  ${e.text}`).join('\n');
+  }
+
+  /** Read back the joint angles a character is drawn with right now. */
+  function currentPose(c: Character): Pose {
+    return {
+      roll: c.body.rotation.x,
+      twist: c.body.rotation.y,
+      lean: c.body.rotation.z,
+      lift: c.body.position.y,
+      armLx: c.armL.rotation.x,
+      armL: c.armL.rotation.z,
+      armRx: -c.armR.rotation.x,
+      armR: c.armR.rotation.z,
+      legL: c.legL.rotation.z,
+      legR: c.legR.rotation.z,
+    };
+  }
+
+  const blend = (a: Pose, b: Pose, k: number): Pose => {
+    const out = { ...a };
+    for (const key of Object.keys(a) as (keyof Pose)[]) out[key] = lerp(a[key], b[key], k);
+    return out;
+  };
+
+  /** Players getting up, jogging and turning on their own, between plays. */
+  function updateFree(realDt: number) {
+    let allThere = true;
+    for (const [id, m] of movers) {
+      const c = chars.get(id);
+      if (!c) continue;
+      const el = freeT - m.delay;
+      if (el < m.getUp) {
+        // Pick yourself up off the turf.
+        allThere = false;
+        applyPose(c, blend(m.from, STAND, ease(Math.max(0, el) / m.getUp)));
+        c.root.position.set(m.sx, 0, m.sz);
+        continue;
+      }
+      const dist = Math.hypot(m.tx - m.sx, m.tz - m.sz);
+      const travel = dist / m.speed;
+      const u = travel > 0 ? Math.min(1, (el - m.getUp) / travel) : 1;
+      const moving = u < 1 && el >= 0;
+      if (u < 1) allThere = false;
+      // Ease in and out of the jog.
+      const k = u < 1 ? u * u * (3 - 2 * u) : 1;
+      c.root.position.set(lerp(m.sx, m.tx, k), 0, lerp(m.sz, m.tz, k));
+      const speed = moving ? m.speed * Math.min(1, 6 * Math.min(u, 1 - u) + 0.3) : 0;
+      if (moving && dist > 0.2) c.heading = Math.atan2(-(m.tz - m.sz), m.tx - m.sx);
+      else if (u >= 1) c.heading = m.face;
+      c.root.rotation.y = angleLerp(c.root.rotation.y, c.heading, Math.min(1, realDt * 8));
+      c.phase += realDt * (4 + speed * 1.1) * (speed > 0.4 ? 1 : 0);
+      const swing = Math.min(1, speed / 7) * 0.9;
+      const s = Math.sin(c.phase);
+      let pose: Pose = {
+        lean: -Math.min(0.25, speed * 0.025),
+        roll: 0,
+        twist: 0,
+        lift: Math.abs(s) * 0.08 * Math.min(1, speed / 4),
+        armL: -s * swing * 0.9,
+        armR: s * swing * 0.9,
+        armLx: 0.08,
+        armRx: 0.08,
+        legL: s * swing,
+        legR: -s * swing,
+      };
+      if (el < m.getUp + 0.25 && m.getUp > 0) pose = blend(STAND, pose, (el - m.getUp) / 0.25);
+      if (u >= 1) {
+        const settle = Math.min(1, (el - m.getUp - travel) / 0.4);
+        // In the huddle: bent over, hands on knees, a little bob. Breaking it: set in a stance.
+        const target: Pose =
+          freeKind === 'huddle'
+            ? { ...STAND, lean: -0.45 + Math.sin(freeT * 2 + c.phase) * 0.03, armL: 0.55, armR: 0.55, armLx: 0.2, armRx: 0.2, legL: 0.12, legR: -0.12 }
+            : { ...STAND, lean: -0.25, armL: 0.35, armR: 0.35, legL: 0.25, legR: -0.25 };
+        pose = blend(pose, target, settle);
+      }
+      applyPose(c, pose);
+      (c.ring.material as THREE.MeshBasicMaterial).opacity = 0;
+    }
+    separateBodies(0);
+    // The ball sits on its spot.
+    ball.position.copy(ballSpot);
+    ball.rotation.set(0, 0, 0);
+    ballShadow.position.set(ball.position.x, 0.02, ball.position.z);
+    clock.textContent = '';
+    resultEl.textContent = '';
+    logEl.textContent = '';
+    if (allThere && freeKind === 'break' && mode === 'free') startSnap();
+  }
+
+  function update(time: number, realDt: number) {
+    if (mode === 'play') updatePlay(time, realDt);
+    else if (mode === 'free') {
+      freeT += realDt;
+      updateFree(realDt);
+    }
   }
 
   // ---------------------------------------------------------------- hand-fight flashes
@@ -663,13 +893,20 @@ export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => st
     return new THREE.CanvasTexture(cv);
   }
   const starTex = starTexture();
-  const clashSprites = plan.clashes.map((cl) => {
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: starTex, color: cl.won ? 0xffe23d : 0xff8a1f, transparent: true, depthWrite: false }));
-    sp.visible = false;
-    sp.renderOrder = 10;
-    scene.add(sp);
-    return sp;
-  });
+  let clashSprites: THREE.Sprite[] = [];
+  function buildClashes() {
+    for (const sp of clashSprites) {
+      scene.remove(sp);
+      sp.material.dispose();
+    }
+    clashSprites = plan.clashes.map((cl) => {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: starTex, color: cl.won ? 0xffe23d : 0xff8a1f, transparent: true, depthWrite: false }));
+      sp.visible = false;
+      sp.renderOrder = 10;
+      scene.add(sp);
+      return sp;
+    });
+  }
   const CLASH_LEN = 0.45;
 
   function drawClashes(time: number) {
@@ -778,32 +1015,38 @@ export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => st
 
   function updateCamera(realDt: number, snap: boolean) {
     const focus = ball.position;
-    const mode = camSel.value as CameraMode;
+    const camMode = camSel.value as CameraMode;
     const pos = new THREE.Vector3();
     const look = new THREE.Vector3();
-    switch (mode) {
-      case 'broadcast':
-        look.set(focus.x + 3, 0, FIELD.width / 2 + (focus.z - FIELD.width / 2) * 0.5);
-        pos.set(look.x - 2, 16, FIELD.width + 22);
-        break;
-      case 'behind':
-        look.set(focus.x + 10, 1, focus.z * 0.6 + (FIELD.width / 2) * 0.4);
-        pos.set(focus.x - 16, 9, look.z);
-        break;
-      case 'follow':
-        look.set(focus.x + 2, 1, focus.z);
-        pos.set(focus.x - 9, 5, focus.z + 6);
-        break;
-      case 'closeup':
-        look.set(focus.x, 0.9, focus.z);
-        pos.set(focus.x - 3, 5.5, focus.z + 10);
-        break;
-      case 'overhead':
-        look.set(focus.x + 4, 0, FIELD.width / 2);
-        pos.set(focus.x + 4, 52, FIELD.width / 2 + 0.01);
-        break;
+    if (mode === 'free' && freeKind === 'huddle') {
+      // Both huddles from the sideline, kept in the top half of the screen above the play-call sheet.
+      look.set(huddleFocus.x, 0, FIELD.width / 2 + 9);
+      pos.set(huddleFocus.x - 1, 11, FIELD.width + 13);
+    } else {
+      switch (camMode) {
+        case 'broadcast':
+          look.set(focus.x + 3, 0, FIELD.width / 2 + (focus.z - FIELD.width / 2) * 0.5);
+          pos.set(look.x - 2, 16, FIELD.width + 22);
+          break;
+        case 'behind':
+          look.set(focus.x + 10, 1, focus.z * 0.6 + (FIELD.width / 2) * 0.4);
+          pos.set(focus.x - 16, 9, look.z);
+          break;
+        case 'follow':
+          look.set(focus.x + 2, 1, focus.z);
+          pos.set(focus.x - 9, 5, focus.z + 6);
+          break;
+        case 'closeup':
+          look.set(focus.x, 0.9, focus.z);
+          pos.set(focus.x - 3, 5.5, focus.z + 10);
+          break;
+        case 'overhead':
+          look.set(focus.x + 4, 0, FIELD.width / 2);
+          pos.set(focus.x + 4, 52, FIELD.width / 2 + 0.01);
+          break;
+      }
     }
-    const k = snap || !camInit ? 1 : Math.min(1, realDt * 3);
+    const k = snap || !camInit ? 1 : Math.min(1, realDt * (mode === 'free' ? 1.8 : 3));
     camPos.lerp(pos, k);
     camLook.lerp(look, k);
     if (!camInit) {
@@ -836,34 +1079,194 @@ export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => st
   function loop(now: number) {
     const realDt = Math.min(0.1, (now - last) / 1000);
     last = now;
-    if (playing) {
+    if (mode === 'play' && playing) {
       t += realDt * Number(speedSel.value);
       if (t >= total) {
         t = total;
         playing = false;
       }
     }
-    render(playing ? realDt * Number(speedSel.value) : 0, false, realDt);
+    const animDt = mode === 'free' ? realDt : playing ? realDt * Number(speedSel.value) : 0;
+    render(animDt, false, realDt);
+    if (mode === 'play' && t >= total && !doneFired) {
+      doneFired = true;
+      playOpts.onDone?.();
+    }
     raf = requestAnimationFrame(loop);
+  }
+
+  // ---------------------------------------------------------------- between plays
+
+  /** Start the loaded play from the snap. */
+  function startSnap() {
+    mode = 'play';
+    t = 0;
+    playing = true;
+    doneFired = false;
+    setLines(losX(), playOpts.firstDownX);
+  }
+
+  /** Where the line of scrimmage is drawn for the loaded play. */
+  function losX() {
+    const snapC = frames[0].players.find((p) => p.slot === 'C');
+    return (snapC ? snapC.x : frames[0].ball.x) + 0.6;
+  }
+
+  function huddle(spec: HuddleSpec, instant = false) {
+    const prev = new Map([...chars].map(([id, c]) => [id, { x: c.root.position.x, z: c.root.position.z, heading: c.root.rotation.y, pose: currentPose(c), team: teamOf(id) }]));
+    const mirror = (x: number, z: number) => (spec.flip ? { x: FIELD.length - x, z: FIELD.width - z } : { x, z });
+    // Old players by team, in order, so a team's new lineup can start where its old one stood.
+    const oldByTeam = new Map<string, string[]>();
+    for (const [id, p] of prev) oldByTeam.set(p.team, [...(oldByTeam.get(p.team) ?? []), id]);
+    for (const id of [...chars.keys()]) if (!spec.players.some((p) => p.id === id && sideOf.get(id) === p.side)) removeChar(id);
+
+    const huddleX = {
+      off: Math.max(-3, Math.min(FIELD.length - 4, spec.ballX - 7)),
+      def: Math.max(4, Math.min(FIELD.length + 3, spec.ballX + 6)),
+    };
+    huddleFocus.set((huddleX.off + huddleX.def) / 2, 0, FIELD.width / 2);
+    ballSpot.set(Math.max(0.5, Math.min(FIELD.length - 0.5, spec.ballX)), 0.17, FIELD.width / 2);
+    movers.clear();
+    const bySide = { off: spec.players.filter((p) => p.side === 'off'), def: spec.players.filter((p) => p.side === 'def') };
+    const usedOld = new Map<string, number>();
+    for (const side of ['off', 'def'] as const) {
+      // The QB stands on the line-of-scrimmage side of his huddle, facing his teammates.
+      const list = [...bySide[side]].sort((a, b) => Number(b.slot === 'QB') - Number(a.slot === 'QB'));
+      const cx = huddleX[side];
+      const cz = FIELD.width / 2;
+      list.forEach((p, k) => {
+        const a = (side === 'off' ? 0 : Math.PI) + (k / list.length) * Math.PI * 2;
+        const tx = cx + Math.cos(a) * HUDDLE_R;
+        const tz = cz - Math.sin(a) * HUDDLE_R;
+        const face = Math.atan2(-(cz - tz), cx - tx);
+        let c = chars.get(p.id);
+        let sx: number;
+        let sz: number;
+        let from = STAND;
+        let getUp = 0;
+        if (c && !spec.flip) {
+          sx = c.root.position.x;
+          sz = c.root.position.z;
+          from = currentPose(c);
+        } else {
+          const team = teamOf(p.id);
+          const olds = oldByTeam.get(team) ?? [];
+          const n = usedOld.get(team) ?? 0;
+          usedOld.set(team, n + 1);
+          const old = prev.get(olds[n] ?? '');
+          if (!c) {
+            c = addChar(p, spec.colors);
+            sideOf.set(p.id, p.side);
+          }
+          if (old) {
+            const m = mirror(old.x, old.z);
+            sx = m.x;
+            sz = m.z;
+            from = old.pose;
+            c.root.rotation.y = c.heading = old.heading + (spec.flip ? Math.PI : 0);
+          } else {
+            // Nobody to take over from: come on from the near sideline.
+            sx = tx + (k - 3) * 1.5;
+            sz = FIELD.width + 4;
+          }
+        }
+        const fallen = Math.abs(from.lean) > 0.5 || Math.abs(from.roll) > 0.5;
+        getUp = fallen ? 0.9 : 0;
+        const dist = Math.hypot(tx - sx, tz - sz);
+        movers.set(p.id, { sx, sz, tx, tz, face, speed: Math.max(5.5, dist / 4), delay: fallen ? 0.2 + (k % 3) * 0.15 : (k % 4) * 0.12, getUp, from });
+        if (instant) {
+          c.root.position.set(tx, 0, tz);
+          c.root.rotation.y = c.heading = face;
+          movers.set(p.id, { sx: tx, sz: tz, tx, tz, face, speed: 6, delay: 0, getUp: 0, from: STAND });
+        }
+      });
+    }
+    ids = [...chars.keys()];
+    mode = 'free';
+    freeKind = 'huddle';
+    freeT = instant ? 10 : 0;
+    playing = false;
+    setLines(spec.ballX, spec.firstDownX);
+    setHud(spec.hud);
+    for (const sp of clashSprites) sp.visible = false;
+    if (instant) render(0.016, true);
+  }
+
+  function run(r: PlayResult, desc: (r: PlayResult) => string, o: LivePlayOptions = {}) {
+    if (!r.frames?.length) throw new Error('This play has no recorded frames.');
+    result = r;
+    describe = desc;
+    playOpts = o;
+    frames = r.frames;
+    dt = frames.length > 1 ? frames[1].t - frames[0].t : 0.05;
+    duration = frames[frames.length - 1].t;
+    // What each player does and when (throws, catches, jukes, the tackle...), worked out once up front.
+    plan = choreograph(r);
+    total = plan.total;
+    actionsFor = new Map();
+    for (const a of plan.actions) actionsFor.set(a.id, [...(actionsFor.get(a.id) ?? []), a]);
+    frameMaps = frames.map(byId);
+    lastIdx = frames.length - 1;
+    ids = frames[0].players.map((p) => p.id);
+    scrub.max = String(total);
+    buildClashes();
+    setHud(o.hud ?? opts.hud);
+
+    // Fresh players for anyone new (or whose side changed); drop anyone not in this play.
+    for (const id of [...chars.keys()]) if (!ids.includes(id)) removeChar(id);
+    const fresh: string[] = [];
+    for (const p of frames[0].players) {
+      if (chars.has(p.id) && sideOf.get(p.id) === p.side) continue;
+      removeChar(p.id);
+      addChar(p, o.colors ?? opts.colors);
+      sideOf.set(p.id, p.side);
+      fresh.push(p.id);
+    }
+
+    if (mode === 'free' && fresh.length === 0) {
+      // Break the huddle: everyone jogs to their spot in the formation, then the ball is snapped.
+      movers.clear();
+      for (const p of frames[0].players) {
+        const c = chars.get(p.id)!;
+        const sx = c.root.position.x;
+        const sz = c.root.position.z;
+        const dist = Math.hypot(p.x - sx, p.y - sz);
+        movers.set(p.id, { sx, sz, tx: p.x, tz: p.y, face: p.side === 'off' ? 0 : Math.PI, speed: Math.max(6, dist / 2.2), delay: Math.random() * 0.2, getUp: 0, from: currentPose(c) });
+      }
+      ballSpot.set(frames[0].ball.x, Math.max(0.17, frames[0].ball.z), frames[0].ball.y);
+      freeKind = 'break';
+      freeT = 0;
+      setLines(losX(), o.firstDownX);
+      return;
+    }
+    for (const id of fresh) {
+      const c = chars.get(id)!;
+      c.root.rotation.y = c.heading = sideOf.get(id) === 'off' ? 0 : Math.PI;
+    }
+    startSnap();
+    render(0, true);
   }
 
   // ---- controls
   playBtn.onclick = () => {
+    if (mode !== 'play') return;
     if (!playing && t >= total) t = 0;
     playing = !playing;
   };
   q<HTMLButtonElement>('[data-a=restart]').onclick = () => {
+    if (mode !== 'play') return;
     t = 0;
     playing = true;
   };
   scrub.oninput = () => {
+    if (mode !== 'play') return;
     t = Number(scrub.value);
     playing = false;
   };
   camSel.onchange = () => render(0, true);
   const onKey = (e: KeyboardEvent) => {
     if (e.key === 'Escape') api.close();
-    if (e.key === ' ' && e.target === document.body) {
+    if (e.key === ' ' && e.target === document.body && !live) {
       e.preventDefault();
       playBtn.click();
     }
@@ -872,24 +1275,24 @@ export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => st
   window.addEventListener('resize', resize);
   q<HTMLButtonElement>('[data-a=close]').onclick = () => api.close();
 
-  const api: Replay3D = {
+  let closed = false;
+  const api: GameView = {
+    huddle,
+    run,
+    get camera() {
+      return camSel.value as CameraMode;
+    },
     close() {
+      if (closed) return;
+      closed = true;
       cancelAnimationFrame(raf);
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('resize', resize);
-      scene.traverse((o) => {
-        if (o instanceof THREE.Mesh) {
-          o.geometry.dispose();
-          const mats = Array.isArray(o.material) ? o.material : [o.material];
-          for (const m of mats) {
-            (m as THREE.MeshBasicMaterial).map?.dispose();
-            m.dispose();
-          }
-        }
-      });
+      disposeTree(scene);
       renderer.dispose();
       overlay.remove();
-      document.body.classList.remove('r3-open');
+      if (!document.querySelector('.replay3d')) document.body.classList.remove('r3-open');
+      opts.onClose?.();
     },
   };
 
@@ -902,9 +1305,27 @@ export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => st
   (overlay as unknown as { bodies: () => unknown }).bodies = () => [...segs.entries()];
   // Exposed for automated screenshots: jump to a time and draw once.
   (overlay as unknown as { seek: (s: number) => void }).seek = (s: number) => {
+    if (mode === 'free') {
+      freeT = s;
+      render(0.016, true);
+      return;
+    }
     t = Math.min(total, Math.max(0, s));
     playing = false;
     render(0, true);
   };
   return api;
+}
+
+function disposeTree(root: THREE.Object3D) {
+  root.traverse((o) => {
+    if (o instanceof THREE.Mesh || o instanceof THREE.Sprite) {
+      if (o instanceof THREE.Mesh) o.geometry.dispose();
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of mats) {
+        (m as THREE.MeshBasicMaterial).map?.dispose();
+        m.dispose();
+      }
+    }
+  });
 }

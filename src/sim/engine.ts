@@ -106,6 +106,8 @@ interface SimPlayer {
   shedTries: number;
   /** Run plays: the defender this blocker is assigned at the snap. */
   blockTarget: SimPlayer | null;
+  /** A blocker with nobody to block: the defender he's gone looking for (so teammates pick someone else). */
+  seekTarget: SimPlayer | null;
   /** Pulling lineman has reached the hole. */
   pullArrived: boolean;
   stunnedUntil: number;
@@ -202,6 +204,15 @@ const BACKPEDAL = 0.5;
 /** Extra time (s) a trailing defender needs to get around the receiver to a ball thrown in front of him. */
 const TRAIL = 0.3;
 const BRAKE = 1.5;
+/** A turn sharper than this (about 35 degrees) is a planted cut rather than a curve. */
+const CUT_COS = 0.82;
+/**
+ * The fastest a player can be going and still plant and cut at this angle (cos of the turn):
+ * a 45-degree cut keeps a lot of speed, a 90-degree cut much less, a reversal very little.
+ * Agile players can cut at higher speed.
+ */
+const plantSpeed = (p: { maxSpeed: number; s: Attributes }, cos: number) =>
+  p.maxSpeed * clamp(0.3 + 0.7 * cos, 0.15, 1) * (0.6 + 0.4 * p01(p.s.agility));
 /** How mobile a QB is (0..1): speed and agility. */
 const qbMobility = (s: Attributes) => p01(s.speed) * 0.6 + p01(s.agility) * 0.4;
 /** Chance a QB who feels the rush breaks the pocket (checked every 0.4 s under pressure). */
@@ -232,6 +243,10 @@ const SHED_SPACE = 0.25; // ... vs a receiver blocking in space
 /** How much of the way from his first-try chance to SHED_SURE each later try gets (try 1, 2, 3, 4+). */
 const SHED_RAMP = [0, 0.25, 0.6, 1];
 const SHED_SURE = 0.97; // chance on the fourth (and any later) try in the same block
+/** How far a blocker with nobody to block will go looking for someone (yards). */
+const SEEK_RANGE = 25;
+/** Extra distance a defender counts for when a teammate is already on his way to block him. */
+const SEEK_TAKEN = 8;
 /**
  * Seconds between shed moves, 1 to 2: about 1.25 s for an average lineman on an average D-lineman,
  * quicker when the defender's shedding and agility gain on the blocker's Block and Strength,
@@ -323,6 +338,7 @@ export class PlaySim {
       nextShedAt: 0,
       shedTries: 0,
       blockTarget: null,
+      seekTarget: null,
       pullArrived: false,
       stunnedUntil: 0,
       shedImmuneUntil: 0,
@@ -693,8 +709,13 @@ export class PlaySim {
   private liveRunner(): SimPlayer | null {
     const c = this.carrier();
     if (!c) return null;
-    if (c.slot === 'QB' && !this.qbRun) return null;
+    if (c.slot === 'QB' && !this.qbRun && !this.qbKeeps()) return null;
     return c;
+  }
+
+  /** A designed QB run: the QB is the run play's ball carrier. */
+  private qbKeeps() {
+    return this.offPlay.type === 'run' && this.runSlot === 'QB';
   }
 
   private isBlocker(p: SimPlayer) {
@@ -762,17 +783,30 @@ export class PlaySim {
 
   /** One tick of acceleration from vel toward desired. */
   private accelerate(p: SimPlayer, vel: Vec, desired: Vec): Vec {
-    let a = p.accel;
+    const a = p.accel;
     const curSpeed = len(vel);
-    if (curSpeed > 2 && len(desired) > 0.5) {
+    // (A receiver adjusting to the ball in the air works to it on the run rather than planting.)
+    const adjusting = this.ball?.state === 'air' && this.ball.target === p;
+    if (curSpeed > 2 && len(desired) > 0.5 && !adjusting) {
       const cos = (vel.x * desired.x + vel.y * desired.y) / (curSpeed * len(desired));
-      // Sharp cuts cost more for less agile players.
-      if (cos < 0.5) a *= 0.45 + 0.55 * p01(p.s.agility);
+      if (cos < CUT_COS) {
+        // A real change of direction is a cut, not a curve: he brakes in a straight line to a
+        // speed he can plant at (sharper cuts, and less agile players, need to be slower),
+        // then plants and comes out on the new line, giving up a little more speed.
+        const plant = plantSpeed(p, cos);
+        if (curSpeed > plant + 0.3) desired = scale(vel, plant / curSpeed);
+        else {
+          const out = norm(desired);
+          const keep = curSpeed * (0.8 + 0.15 * p01(p.s.agility));
+          return add(scale(out, keep), clampLen(sub(desired, scale(out, keep)), a * this.dt));
+        }
+      }
     }
+    let acc = a;
     const change = sub(desired, vel);
     // Slowing down (shedding speed along the current direction) is quicker than speeding up.
-    if (curSpeed > 0.5 && change.x * vel.x + change.y * vel.y < 0) a *= BRAKE;
-    return add(vel, clampLen(change, a * this.dt));
+    if (curSpeed > 0.5 && change.x * vel.x + change.y * vel.y < 0) acc *= BRAKE;
+    return add(vel, clampLen(change, acc * this.dt));
   }
 
   private move(p: SimPlayer, desired: Vec) {
@@ -797,6 +831,12 @@ export class PlaySim {
   private blockPath(b: SimPlayer): Vec[] | null {
     const path = this.offPlay.blockPaths?.[b.slot as OffSlot];
     return path?.length ? path.map((p) => vec(this.los + p.dx, p.y)) : null;
+  }
+
+  /** A drawn block that ends past the line of scrimmage: he blocks anyone, not just rushers. */
+  private downfieldBlock(b: SimPlayer): boolean {
+    const path = this.blockPath(b);
+    return !!path && path[path.length - 1].x > this.los + 0.5;
   }
 
   /** Angle blocks: whether defender d is on the side this lineman is told to block (or straight over him). */
@@ -844,6 +884,12 @@ export class PlaySim {
     if (this.handoffT >= 0) return;
     const qb = this.p('QB');
     const rb = this.p(this.runSlot);
+    if (rb === qb) {
+      // A QB run: he keeps the ball from the snap and runs his line.
+      this.handoffT = this.t;
+      this.log('QB keeps it');
+      return;
+    }
     if (this.offPlay.toss) {
       // Once he has the snap and the carrier is on his way, the QB pitches it out to him.
       if (!this.pitched && this.t >= qb.getOff + PITCH_AT) this.pitchTo(qb, rb);
@@ -1343,15 +1389,22 @@ export class PlaySim {
 
   /** Where a route runner wants to go, given a (possibly predicted) position and velocity. Advances past reached waypoints. */
   private routeDesired(p: SimPlayer, st: { pos: Vec; vel: Vec; idx: number; dir: Vec }): Vec {
-    while (st.idx < p.route.length && dist(st.pos, p.route[st.idx]) < 0.7) {
+    // At the break (or already past it, so he never circles back for a spot he ran by).
+    const reached = (i: number) => {
+      const wp = p.route[i];
+      if (dist(st.pos, wp) < 0.45) return true;
+      const from = i > 0 ? p.route[i - 1] : p.start;
+      return dot(sub(st.pos, wp), sub(wp, from)) > 0 && dist(st.pos, wp) < 2.5;
+    };
+    while (st.idx < p.route.length && reached(st.idx)) {
       const prev = p.route[st.idx];
       const inDir = len(st.vel) > 0.5 ? norm(st.vel) : st.dir;
       const keep = this.cutSpeed(p, st.idx, inDir);
       st.idx++;
       if (st.idx < p.route.length) {
         st.dir = norm(sub(p.route[st.idx], prev));
-        // Plant and cut: he drops to his cut speed, then has to turn and re-accelerate.
-        st.vel = scale(st.vel, Math.min(1, keep / Math.max(len(st.vel), 1e-6)));
+        // Plant and cut: out of the break on the new line at his cut speed, then he re-accelerates.
+        st.vel = scale(st.dir, Math.min(len(st.vel), keep));
       }
     }
     if (st.idx < p.route.length) {
@@ -1361,8 +1414,8 @@ export class PlaySim {
       // Brake into the break so he can make the cut (and into the last spot on short routes).
       const settleAtEnd = st.idx === p.route.length - 1 && wp.x - this.los < 6;
       const vCut = settleAtEnd ? 0.5 : this.cutSpeed(p, st.idx, dir);
-      const sp = Math.min(p.maxSpeed, Math.sqrt(vCut * vCut + 2 * p.accel * BRAKE * 0.8 * Math.max(0, len(d) - 0.7)));
-      return scale(dir, sp);
+      const sp = Math.min(p.maxSpeed, Math.sqrt(vCut * vCut + 2 * p.accel * BRAKE * 0.8 * Math.max(0, len(d) - 0.45)));
+      return scale(this.slipBy(p, st.pos, dir), sp);
     }
     // Scramble drill: once his route is run, he works back toward the side the QB is
     // scrambling to and stays past the line, so the QB has someone to find on the run.
@@ -1380,7 +1433,28 @@ export class PlaySim {
     return this.steerFrom(p, st.pos, vec(ahead.x, clamp(ahead.y, 2, FIELD.width - 2)));
   }
 
+  /**
+   * A route runner doesn't run straight into a defender sitting on his line: he bends just
+   * enough to slip by his shoulder (the side he's already leaning to), then gets back on it.
+   */
+  private slipBy(p: SimPlayer, pos: Vec, dir: Vec): Vec {
+    let best: { ahead: number; side: number } | null = null;
+    for (const d of this.defenders()) {
+      if (d.engagedWith) continue;
+      const rel = sub(d.pos, pos);
+      const ahead = dot(rel, dir);
+      const side = rel.x * -dir.y + rel.y * dir.x; // + = defender to his left
+      if (ahead < 0.2 || ahead > 2.5 || Math.abs(side) > BODY.width + 0.2) continue;
+      if (!best || ahead < best.ahead) best = { ahead, side };
+    }
+    if (!best) return dir;
+    const away = best.side >= 0 ? -1 : 1; // go to the other side of him
+    const perp = vec(-dir.y * away, dir.x * away);
+    return norm(add(dir, scale(perp, 0.55))); // about 30 degrees: a bend, not a cut
+  }
+
   private blockerBehavior(p: SimPlayer): Vec {
+    p.seekTarget = null;
     if (this.t < p.stunnedUntil) return vec(0, 0);
     const run = this.runMode();
     if (this.blockPath(p)) return this.pathBlockerBehavior(p, this.blockPath(p)!);
@@ -1420,9 +1494,16 @@ export class PlaySim {
       return this.steer(p, meet);
     }
     if (run) {
+      // Nobody in reach of his own block: go find the nearest defender nobody has.
       const r = this.liveRunner();
+      const seek = this.seekBlock(p, r ?? this.p(this.runSlot), false);
+      if (seek) return this.steer(p, add(seek.pos, scale(norm(sub((r ?? this.p(this.runSlot)).pos, seek.pos)), 0.8)));
       return r ? this.steer(p, add(r.pos, vec(4, 0)), 0.7) : this.steer(p, add(p.pos, vec(1, 0)), 0.5);
     }
+    // Pass pro with nobody free to pick up: help on the nearest rusher already blocked, on his
+    // inside hip, ready to take over if he gets loose.
+    const help = this.nearestBlockedRusher(p);
+    if (help) return this.steer(p, add(help.pos, scale(norm(sub(qb.pos, help.pos)), 1.4)), 0.6);
     if (p.slot === 'C' || p.slot === 'LG' || p.slot === 'RG') return this.steer(p, vec(this.los - 1.5, p.pos.y), 0.4);
     // A back or receiver in protection sets up beside the QB, on the side he started.
     const side = p.start.y < qb.pos.y ? -1 : 1;
@@ -1452,32 +1533,65 @@ export class PlaySim {
       const last = p.routeIdx === path.length - 1;
       return this.steer(p, path[p.routeIdx], 1, last);
     }
-    // At the end of his line: find someone to block. The nearest free defender around him,
-    // favoring ones closer to the ball; he takes him on from the side that lets him drive him
-    // the drawn way if he can, otherwise just gets between him and the ball.
-    // On a pass he protects the QB and only picks up rushers.
-    const protecting = this.offPlay.type === 'pass' && !this.qbRunning();
-    const runner = protecting ? this.p('QB') : this.liveRunner() ?? this.p(this.runSlot);
-    let target: SimPlayer | null = null;
-    let best = Infinity;
-    for (const d of this.defenders()) {
-      if (d.engagedWith || this.t < d.shedImmuneUntil || (protecting && !this.isRusher(d))) continue;
-      const dd = dist(d.pos, p.pos);
-      if (dd > 7) continue;
-      const score = dd + 0.3 * dist(d.pos, runner.pos);
-      if (score < best) {
-        best = score;
-        target = d;
-      }
-    }
+    // At the end of his line: go find someone to block. He never just stands on his spot:
+    // the nearest defender nobody is blocking, favoring ones closer to the ball. He takes him
+    // on from the side that lets him drive him the drawn way if he can, otherwise just gets
+    // between him and the ball. On a pass he protects the QB and only picks up rushers.
+    // A line drawn past the line of scrimmage on a pass (a screen) blocks anyone downfield.
+    const protecting = this.offPlay.type === 'pass' && !this.qbRunning() && !this.downfieldBlock(p);
+    const runner = this.offPlay.type === 'pass' && !this.qbRunning() ? this.liveRunner() ?? this.p('QB') : this.liveRunner() ?? this.p(this.runSlot);
+    const target = this.seekBlock(p, runner, protecting);
     if (target) {
       const dd = dist(target.pos, p.pos);
       if (dd < 2.5) return this.steer(p, sub(target.pos, scale(this.driveDir(p), 0.8)));
       return this.steer(p, add(target.pos, scale(norm(sub(runner.pos, target.pos)), 0.8)));
     }
-    // Nobody near: lead the runner downfield once he's through, otherwise hold the spot.
+    // Nobody left to block: lead the runner downfield once he's through.
     if (!protecting && runner.pos.x > this.los) return this.steer(p, add(runner.pos, vec(4, 0)), 0.7);
+    // In protection with every rusher picked up: help on the nearest one, on his inside hip, ready to take over.
+    const help = protecting ? this.nearestBlockedRusher(p) : null;
+    if (help) return this.steer(p, add(help.pos, scale(norm(sub(this.p('QB').pos, help.pos)), 1.4)), 0.6);
     return this.steer(p, end, 0.6);
+  }
+
+  /** Pass pro: the nearest rusher a teammate already has blocked (to help on), within 8 yards. */
+  private nearestBlockedRusher(p: SimPlayer): SimPlayer | null {
+    let help: SimPlayer | null = null;
+    for (const d of this.defenders()) {
+      if (!this.isRusher(d) || !d.engagedWith || dist(d.pos, p.pos) > 8) continue;
+      if (!help || dist(d.pos, p.pos) < dist(help.pos, p.pos)) help = d;
+    }
+    return help;
+  }
+
+  /**
+   * A blocker with nobody to block goes looking: the nearest defender who isn't already
+   * blocked, weighted toward the ball, and a man a teammate is already on his way to only
+   * if there's nobody else. Defenders he can no longer catch (well behind a runner who's
+   * through the line) aren't worth chasing. Marks his pick so teammates spread out (apart from
+   * his assignment, so it doesn't change who the QB or other blockers think is picked up).
+   */
+  private seekBlock(p: SimPlayer, runner: SimPlayer, protecting: boolean): SimPlayer | null {
+    const through = !protecting && runner.pos.x > this.los;
+    let target: SimPlayer | null = null;
+    let best = Infinity;
+    for (const d of this.defenders()) {
+      if (d.engagedWith || d.shedMove || this.t < d.shedImmuneUntil || (protecting && !this.isRusher(d))) continue;
+      if (through && d.pos.x < runner.pos.x - 2 && d.pos.x < p.pos.x - 1) continue;
+      const dd = dist(d.pos, p.pos);
+      if (dd > SEEK_RANGE) continue;
+      // Taken: a free teammate closer to him has already gone looking for him.
+      const taken = this.players.some(
+        (o) => o !== p && o.seekTarget === d && this.isBlocker(o) && !o.engagedWith && this.t >= o.stunnedUntil && dist(o.pos, d.pos) < dd,
+      );
+      const score = dd + 0.3 * dist(d.pos, runner.pos) + (taken ? SEEK_TAKEN : 0);
+      if (score < best) {
+        best = score;
+        target = d;
+      }
+    }
+    p.seekTarget = target;
+    return target;
   }
 
   /** Direction of the leg of a drawn line he's on now. */
@@ -1517,6 +1631,9 @@ export class PlaySim {
     p.blockTarget = target;
     if (target) return this.steer(p, add(target.pos, scale(norm(sub(hole, target.pos)), 0.8)));
     const r = this.liveRunner();
+    // Nobody at the hole: go find the nearest defender nobody has.
+    const seek = this.seekBlock(p, r ?? this.p(this.runSlot), false);
+    if (seek) return this.steer(p, add(seek.pos, scale(norm(sub((r ?? this.p(this.runSlot)).pos, seek.pos)), 0.8)));
     return this.steer(p, r ? add(r.pos, vec(3, 0)) : add(hole, vec(2, 0)), 0.8);
   }
 
@@ -1905,8 +2022,10 @@ export class PlaySim {
     const j = closing / (1 / ma + 1 / mb);
     a.vel = sub(a.vel, scale(n, j / ma));
     b.vel = add(b.vel, scale(n, j / mb));
-    // A hard hit knocks both off stride; the lighter man takes more of it.
+    // A hard hit knocks both off stride; the lighter man takes more of it. (Bodies meeting at
+    // the catch point while the ball is in the air are a contested catch, played out there.)
     if (closing < 2) return;
+    if (this.ball.state === 'air' && (a === this.ball.target || b === this.ball.target)) return;
     for (const [p, share] of [
       [a, mb / (ma + mb)],
       [b, ma / (ma + mb)],
@@ -1928,7 +2047,7 @@ export class PlaySim {
       const path = this.blockPath(b);
       for (const d of this.defenders()) {
         if (d.engagedWith || d.shedMove || this.t < d.shedImmuneUntil) continue;
-        if (!run && !this.isRusher(d)) continue;
+        if (!run && !this.isRusher(d) && !(b.pullArrived && this.downfieldBlock(b))) continue;
         if (!this.onBlockSide(b, d)) continue;
         // On his way he takes on anyone standing in his path (ahead of him on the line he's
         // running) that nobody else has; at the end he takes on whoever he can reach.
@@ -1965,7 +2084,7 @@ export class PlaySim {
       const b = d.engagedWith;
       if (!b) continue;
       // Once the ball carrier is past him, the defender just peels off and chases.
-      if (c && (c !== this.p('QB') || this.qbRun) && c.pos.x > d.pos.x + 1 && this.rng.chance(1 - Math.exp(-3 * this.dt))) {
+      if (c && (c !== this.p('QB') || this.qbRun || this.qbKeeps()) && c.pos.x > d.pos.x + 1 && this.rng.chance(1 - Math.exp(-3 * this.dt))) {
         this.release(d, b, 0.2);
         continue;
       }
@@ -2016,7 +2135,7 @@ export class PlaySim {
     const lateral = goal.pos.y - d.pos.y;
     const inTrenches = b.slot === 'C' || b.slot === 'LG' || b.slot === 'RG';
     const base = !run ? SHED_PASS : inTrenches ? SHED_RUN : SHED_SPACE;
-    const runnerNear = !!c && !(this.offPlay.type === 'run' && c.slot === 'QB') && dist(c.pos, d.pos) < 2.5;
+    const runnerNear = !!c && !(this.offPlay.type === 'run' && c.slot === 'QB' && !this.qbKeeps()) && dist(c.pos, d.pos) < 2.5;
 
     const sideSkill = d.s.blockShedding * 0.6 + d.s.agility * 0.4;
     const bullSkill = d.s.blockShedding * 0.6 + d.s.strength * 0.4;

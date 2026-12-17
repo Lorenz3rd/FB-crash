@@ -11,6 +11,7 @@ import {
   DROP_DX,
   dropDx,
   emptyDiagram,
+  BODY,
   FIELD,
   impliedBlockers,
   isLineman,
@@ -190,7 +191,7 @@ export function initDesigner(hooks: DesignerHooks) {
     const play = toPlay(diagram);
     if (run) {
       const c = carrierOf(diagram)!;
-      const take = play.toss ? "catches the QB's toss and" : 'takes the handoff and';
+      const take = c === 'QB' ? 'keeps the ball from the snap and' : play.toss ? "catches the QB's toss and" : 'takes the handoff and';
       lines.push(`<b>Run play.</b> ${c === 'RB' ? 'The back' : c} ${take} hits the line at ${play.runLaneY} (middle of the field is 20).`);
       if (play.toss) lines.push(`Toss: the run line stays more than ${TOSS_DISTANCE} yards from the QB, so he pitches it.`);
       if (play.pullers) lines.push(`Pulling: ${play.pullers.join(', ')}.`);
@@ -336,12 +337,13 @@ export function initDesigner(hooks: DesignerHooks) {
       g.strokeStyle = '#1b1b1b';
       g.lineWidth = 2;
       g.beginPath();
-      g.arc(SX(p.y), SY(p.dx), s * 0.75, 0, Math.PI * 2);
+      // True size: bodies are one yard wide in the sim (BODY.width), same as the replay draws them.
+      g.arc(SX(p.y), SY(p.dx), s * BODY.width * 0.5, 0, Math.PI * 2);
       g.fill();
       g.stroke();
       g.fillStyle = '#000';
-      g.font = `bold ${Math.max(9, Math.round(s * 0.6))}px sans-serif`;
-      g.fillText(slot, SX(p.y), SY(p.dx) + s * 0.21);
+      g.font = `bold ${Math.max(7, Math.round(s * 0.42))}px sans-serif`;
+      g.fillText(slot, SX(p.y), SY(p.dx) + s * 0.15);
     }
     // QB drop spot on pass plays.
     if (playType(diagram) === 'pass' && !validate(diagram).some((m) => m.includes('route'))) {
@@ -351,7 +353,7 @@ export function initDesigner(hooks: DesignerHooks) {
       g.lineWidth = 1.5;
       g.setLineDash([3, 3]);
       g.beginPath();
-      g.moveTo(SX(qb.y), SY(qb.dx) + s * 0.75);
+      g.moveTo(SX(qb.y), SY(qb.dx) + s * 0.5);
       g.lineTo(SX(qb.y), y);
       g.stroke();
       g.setLineDash([]);
@@ -364,16 +366,16 @@ export function initDesigner(hooks: DesignerHooks) {
     if (playType(diagram) === 'pass') {
       diagramReadOrder(diagram).forEach((slot, i) => {
         const p = diagram.formation[slot];
-        const cx = SX(p.y) + s * 0.9;
-        const cy = SY(p.dx) - s * 0.9;
+        const cx = SX(p.y) + s * 0.7;
+        const cy = SY(p.dx) - s * 0.7;
         const listed = diagram.reads.includes(slot);
         g.fillStyle = listed ? COLORS.read : 'rgba(120,120,120,.9)';
         g.beginPath();
-        g.arc(cx, cy, s * 0.48, 0, Math.PI * 2);
+        g.arc(cx, cy, s * 0.4, 0, Math.PI * 2);
         g.fill();
         g.fillStyle = '#fff';
-        g.font = `bold ${Math.max(9, Math.round(s * 0.6))}px sans-serif`;
-        g.fillText(String(i + 1), cx, cy + s * 0.22);
+        g.font = `bold ${Math.max(8, Math.round(s * 0.5))}px sans-serif`;
+        g.fillText(String(i + 1), cx, cy + s * 0.18);
       });
     }
     g.textAlign = 'left';
@@ -415,7 +417,7 @@ export function initDesigner(hooks: DesignerHooks) {
   const TOOL_HINTS: Record<Tool, string> = {
     move: 'Drag players to set the formation. Their lines move with them.',
     route: 'Press on a back or receiver and drag out his route. Corners stay sharp.',
-    run: 'Press on the running back or a receiver and drag his path through the line. He takes the handoff, and this makes the play a run.',
+    run: 'Press on the running back, a receiver or the QB and drag his path through the line. This makes the play a run: the back or receiver takes the handoff, the QB keeps it.',
     motion: 'Press on the back or a receiver and drag where he moves before the snap (behind the line). The ball is snapped as he gets to the end; his route, run or block starts from there.',
     block: 'Press on a blocker and drag to the defender he should block. On a run he goes to the end of the line, blocks the defender nearest it and drives him the way the arrow points. A lineman arrow that drops back and runs along the line is a pull.',
     read: 'Click receivers in the order the QB reads them: 1st, 2nd, 3rd. Click again to take a number off.',
@@ -464,7 +466,7 @@ export function initDesigner(hooks: DesignerHooks) {
     if (!allowedLines(slot).includes(tool)) {
       const why =
         slot === 'QB'
-          ? "The QB doesn't get a line: set his drop with QB drop on the right."
+          ? 'The QB can only get a run line (a QB run). On pass plays set his drop with QB drop on the right.'
           : tool === 'run'
             ? 'Only the back or a receiver can carry the ball on a run.'
             : `${isLineman(slot) ? 'Linemen' : slot} can only block.`;
@@ -570,7 +572,7 @@ export function initDesigner(hooks: DesignerHooks) {
       );
     } else if (kind === 'run') {
       const p = toPlay(diagram);
-      hint(`Run play: ${st.slot} ${p.toss ? 'catches a toss' : 'takes the handoff'} and hits the line at ${p.runLaneY ?? '?'}.`);
+      hint(`Run play: ${st.slot} ${st.slot === 'QB' ? 'keeps it' : p.toss ? 'catches a toss' : 'takes the handoff'} and hits the line at ${p.runLaneY ?? '?'}.`);
     } else {
       hint(`${st.slot} route drawn.`);
     }
