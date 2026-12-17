@@ -11,11 +11,20 @@ This repo currently holds **step 1: the play simulation**. Each snap is simulate
 3. Phone play calling
 4. Game setup and character creation
 
-## Test page
+## Playing a game
 
-Try plays in the browser at **https://lorenz3rd.github.io/FB-crash/**. Pick an offense, a defensive formation and coverage, edit any player's nine stats, then run one play (with a replay) or 100 plays (with a summary). **Watch in 3D** opens the current play in a Three.js 3D view with broadcast, behind-offense, follow-ball, close-up and overhead cameras. Players throw, catch, scramble, juke, truck, block and shed blocks, a tackled player goes down in a simple ragdoll fall, and the replay runs about 2.5 seconds past the whistle. Every push to main rebuilds the page through GitHub Actions (`.github/workflows/pages.yml`).
+Open **https://lorenz3rd.github.io/FB-crash/**. The home screen has two options:
 
-To build it locally: `npm run build:web`, then serve the folder (for example `npx serve site`) and open it. The page uses ES modules, so opening `site/index.html` straight from disk won't load it.
+- **Exhibition Game:** **Play game** starts right away with default stats; **Customize rosters** opens a table of every position's nine stats for your team and the CPU team, then **Confirm rosters and start**. You call the coin toss; the winner chooses to receive (offense first) or defer. Each team gets two drives, alternating, and every drive starts at the offense's own 20. Four downs to gain 10 yards. A touchdown is 7 points (no kicking yet, so the extra point is automatic), a safety is 2 for the defense, and an interception, fumble or failed 4th down ends the drive. Before each snap you pick one of 12 offensive plays or 12 defensive calls (every formation with every coverage); the CPU picks at random. Each play is shown in 3D, then the scoreboard updates. Most points after four drives wins (a tie is possible for now).
+- **Developer:** the sim test page below (`dev.html`).
+
+The rules are in `src/game/exhibition.ts` (no UI, tested in `tests/exhibition.test.ts`), the game's 12 + 12 plays in `src/game/playbook.ts`, and the screens in `web/index.html` and `web/game.ts`. The three extra offensive plays (Jet Sweep, QB Power, Verticals) and the Cover 2 coverage live only in the game playbook, so the developer page's lists are unchanged.
+
+## Test page (Developer)
+
+Try plays in the browser at **https://lorenz3rd.github.io/FB-crash/dev.html**. Pick an offense, a defensive formation and coverage, edit any player's nine stats, then run one play (with a replay) or 100 plays (with a summary). **Watch in 3D** opens the current play in a Three.js 3D view with broadcast, behind-offense, follow-ball, close-up and overhead cameras. Players throw, catch, scramble, juke, truck, block and shed blocks, a tackled player goes down in a simple ragdoll fall, and the replay runs about 2.5 seconds past the whistle. Every push to main rebuilds the page through GitHub Actions (`.github/workflows/pages.yml`).
+
+To build it locally: `npm run build:web`, then serve the folder (for example `npx serve site`) and open it. The pages use ES modules, so opening `site/index.html` straight from disk won't load them.
 
 The 3D view (`web/replay3d.ts`, with animation timing in `web/anim.ts`) only reads a finished play's recorded `frames` and `events`. It never calls the simulation, so `src/sim` can be tuned on its own: rerun the play and the 3D view shows the new result. Characters are placeholder humanoids for now. Jukes, trucks and who made the tackle are read from the event log wording (patterns at the top of `web/anim.ts`); if that wording changes, update the patterns there.
 
@@ -171,7 +180,11 @@ src/sim/
   engine.ts      the tick-by-tick simulation
   stats.ts       run a matchup many times and summarize it
 scripts/      command-line tools (matchups, single play + replay, stat impact)
-web/          browser test page (built into site/); replay3d.ts is the 3D viewer
+src/game/
+  exhibition.ts  exhibition game rules: drives, downs, scoring, winner
+  playbook.ts    the game's 12 offensive plays and 12 defensive calls
+web/          browser pages (built into site/): index.html + game.ts (home and exhibition game),
+              dev.html + main.ts (sim test page); replay3d.ts is the 3D viewer
 tests/        vitest tests
 docs/         generated results
 ```

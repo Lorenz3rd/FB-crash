@@ -147,8 +147,14 @@ interface Character {
   heading: number;
 }
 
-function buildCharacter(p: FramePlayer, index: number): Character {
-  const team = COLORS[p.side];
+export interface TeamColors {
+  jersey: number;
+  trim: number;
+  helmet: number;
+}
+
+function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'off' | 'def', TeamColors>>): Character {
+  const team = colors?.[p.side] ?? COLORS[p.side];
   const H = BODY.height; // 2 yards tall
   const W = BODY.width; // 1 yard wide
   const root = new THREE.Group();
@@ -268,6 +274,22 @@ export interface Replay3D {
   close(): void;
 }
 
+/** Extras for the exhibition game. The developer test page passes none of these. */
+export interface Replay3DOptions {
+  /** Called once when the viewer closes (button or Esc). */
+  onClose?: () => void;
+  /** Text for the close button, e.g. "Continue ▶". */
+  closeLabel?: string;
+  /** Uniform colors for each side, by who is on offense this play. */
+  colors?: Partial<Record<'off' | 'def', TeamColors>>;
+  /** Draw a yellow first-down line at this ball spot. */
+  firstDownX?: number;
+  /** A line of text shown at the top of the field, like a TV score bug. */
+  hud?: string;
+  /** Camera to start with (default broadcast). */
+  camera?: CameraMode;
+}
+
 const lerp = (a: number, b: number, f: number) => a + (b - a) * f;
 const angleLerp = (a: number, b: number, f: number) => {
   let d = b - a;
@@ -280,7 +302,7 @@ const angleLerp = (a: number, b: number, f: number) => {
  * Opens a full-window 3D replay of a recorded play. `describe` turns the result
  * into the text shown when the play ends.
  */
-export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => string): Replay3D {
+export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => string, opts: Replay3DOptions = {}): Replay3D {
   const frames: Frame[] = result.frames ?? [];
   if (frames.length === 0) throw new Error('This play has no recorded frames.');
   const dt = frames.length > 1 ? frames[1].t - frames[0].t : 0.05;
@@ -312,6 +334,7 @@ export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => st
       <button data-a="close" class="r3-close" title="Close (Esc)">✕ Close</button>
     </div>
     <div class="r3-stage"></div>
+    <div class="r3-hud" hidden></div>
     <div class="r3-log"></div>`;
   document.body.append(overlay);
   const q = <T extends HTMLElement>(sel: string) => overlay.querySelector(sel) as T;
@@ -323,6 +346,13 @@ export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => st
   const clock = q<HTMLSpanElement>('.r3-clock');
   const resultEl = q<HTMLSpanElement>('.r3-result');
   const logEl = q<HTMLDivElement>('.r3-log');
+  if (opts.closeLabel) q<HTMLButtonElement>('[data-a=close]').textContent = opts.closeLabel;
+  if (opts.hud) {
+    const hud = q<HTMLDivElement>('.r3-hud');
+    hud.textContent = opts.hud;
+    hud.hidden = false;
+  }
+  if (opts.camera) camSel.value = opts.camera;
 
   // ---- three.js scene
   const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -350,13 +380,19 @@ export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => st
   losLine.rotation.x = -Math.PI / 2;
   losLine.position.set(los, 0.025, FIELD.width / 2);
   scene.add(losLine);
+  if (opts.firstDownX !== undefined && opts.firstDownX < FIELD.length) {
+    const fd = new THREE.Mesh(new THREE.PlaneGeometry(0.3, FIELD.width), new THREE.MeshBasicMaterial({ color: 0xffe000, transparent: true, opacity: 0.9 }));
+    fd.rotation.x = -Math.PI / 2;
+    fd.position.set(opts.firstDownX, 0.026, FIELD.width / 2);
+    scene.add(fd);
+  }
 
   const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 500);
 
   const ids = frames[0].players.map((p) => p.id);
   const chars = new Map<string, Character>();
   frames[0].players.forEach((p, i) => {
-    const c = buildCharacter(p, i);
+    const c = buildCharacter(p, i, opts.colors);
     chars.set(p.id, c);
     scene.add(c.root);
   });
@@ -872,8 +908,11 @@ export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => st
   window.addEventListener('resize', resize);
   q<HTMLButtonElement>('[data-a=close]').onclick = () => api.close();
 
+  let closed = false;
   const api: Replay3D = {
     close() {
+      if (closed) return;
+      closed = true;
       cancelAnimationFrame(raf);
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('resize', resize);
@@ -890,6 +929,7 @@ export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => st
       renderer.dispose();
       overlay.remove();
       document.body.classList.remove('r3-open');
+      opts.onClose?.();
     },
   };
 
