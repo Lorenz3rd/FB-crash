@@ -435,27 +435,37 @@ export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => st
       case 'trucked':
         return { lean: 0.8 * arc, armL: -0.6, armR: -0.6, armLx: 1.3 * arc, armRx: 1.3 * arc, legL: 0.5 * arc, legR: -0.35 * arc };
       case 'swim': {
+        // Won: rip the arm up and over the blocker's shoulder and turn the hips through.
         const up = a.dir > 0 ? 'R' : 'L';
-        const over = { [`arm${up}`]: 1.2 + 1.9 * arc, [`arm${up}x`]: 0.6 * arc } as Partial<Pose>;
-        return { lean: -0.45, armL: 1.2, armR: 1.2, roll: a.dir * 0.35 * arc, twist: -a.dir * 0.4 * arc, ...over };
+        const over = { [`arm${up}`]: 1.0 + 2.2 * arc, [`arm${up}x`]: 0.9 * arc } as Partial<Pose>;
+        return { lean: -0.65, armL: 1.3, armR: 1.3, roll: a.dir * 0.55 * arc, twist: -a.dir * 0.75 * arc, lift: 0.1 * arc, ...over };
       }
       case 'bull':
-        return { lean: -0.6, armL: 1.5, armR: 1.5, legL: 0.5, legR: -0.4 };
+        return { lean: -0.85 * (0.4 + 0.6 * arc), armL: 1.8, armR: 1.8, legL: 0.7, legR: -0.55 };
       case 'swimStuffed': {
-        // Chop the blocker's hands and try to get the arm over; it gets caught and pulled back down.
+        // Cock the arm, swing it up to get over the blocker, get caught and yanked back down.
         const up = a.dir > 0 ? 'R' : 'L';
-        const lift = Math.sin(Math.PI * Math.min(1, u * 1.6));
-        const over = { [`arm${up}`]: 1.3 + 1.2 * lift, [`arm${up}x`]: 0.5 * lift } as Partial<Pose>;
-        return { lean: -0.45, armL: 1.1, armR: 1.1, roll: a.dir * 0.22 * arc, twist: -a.dir * 0.3 * arc, ...over };
+        const k = u < 0.2 ? u / 0.2 : u < 0.5 ? 1 + (u - 0.2) / 0.3 : 2 + (u - 0.5) / 0.5;
+        const armZ = k < 1 ? lerp(1.3, 0.6, k) : k < 2 ? lerp(0.6, 3.0, ease(k - 1)) : lerp(3.0, 1.3, ease(k - 2));
+        const armX = k < 1 ? lerp(0.2, 1.0, k) : k < 2 ? lerp(1.0, 0.4, k - 1) : lerp(0.4, 0.15, k - 2);
+        const shake = k > 2 ? Math.sin((k - 2) * 25) * 0.12 * (3 - k) : 0;
+        const over = { [`arm${up}`]: armZ, [`arm${up}x`]: armX } as Partial<Pose>;
+        return { lean: -0.55 + shake, armL: 1.6, armR: 1.6, roll: a.dir * 0.45 * arc, twist: -a.dir * 0.6 * arc + shake, ...over };
       }
-      case 'bullStuffed':
-        // Two-hand punch into the chest, then rocked back a little.
-        return { lean: lerp(-0.65, -0.3, u), armL: 1.6 - 0.4 * u, armR: 1.6 - 0.4 * u, legL: 0.5, legR: -0.4 };
-      case 'anchor':
-        // Sit down, widen the base and re-fit the hands.
-        return { lean: -0.32, armL: 1.45 + 0.2 * arc, armR: 1.45 - 0.2 * arc, legL: 0.45, legR: -0.45, roll: a.dir * 0.1 * arc };
+      case 'bullStuffed': {
+        // Load up, punch both hands into the chest, get stood up and rocked back.
+        const k = u < 0.3 ? u / 0.3 : u < 0.5 ? 1 + (u - 0.3) / 0.2 : 2 + (u - 0.5) / 0.5;
+        const lean = k < 1 ? lerp(-0.4, -0.15, k) : k < 2 ? lerp(-0.15, -1.0, ease(k - 1)) : lerp(-1.0, 0.2, ease(k - 2));
+        const arms = k < 1 ? lerp(1.3, 0.4, k) : k < 2 ? lerp(0.4, 1.8, ease(k - 1)) : lerp(1.8, 1.2, k - 2);
+        return { lean, armL: arms, armR: arms, legL: 0.7, legR: -0.5 };
+      }
+      case 'anchor': {
+        // Absorb the move: sit down, shove back hard, then re-set the hands.
+        const shove = Math.sin(Math.PI * Math.min(1, u * 1.4));
+        return { lean: -0.3 - 0.35 * shove, armL: 1.4 + 0.4 * shove, armR: 1.4 + 0.4 * shove, legL: 0.55, legR: -0.55, roll: a.dir * 0.2 * arc };
+      }
       case 'beaten':
-        return { twist: a.dir * 0.9 * arc, lean: 0.35 * arc, armL: 1.2, armR: 0.7, roll: a.dir * 0.2 * arc };
+        return { twist: a.dir * 1.3 * arc, lean: 0.5 * arc, armL: 1.0, armR: 0.5, armLx: 0.8 * arc, armRx: 0.8 * arc, roll: a.dir * 0.35 * arc };
       case 'celebrate': {
         const s = time - a.t0;
         return { armL: 3.0, armR: 3.0, armLx: 0.45, armRx: 0.45, lift: Math.abs(Math.sin(s * 7)) * 0.5, twist: Math.sin(s * 3) * 0.4, lean: 0.1 };
@@ -463,8 +473,15 @@ export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => st
     }
   }
 
+  const SHED_KINDS = new Set(['swim', 'bull', 'swimStuffed', 'bullStuffed', 'anchor', 'beaten', 'trucked']);
+  // Ring under a defender mid-move: orange while being stuffed, yellow when he wins.
+  const RING_STUFFED = new THREE.Color(0xff8a1f);
+  const RING_WON = new THREE.Color(0xffe23d);
+  const RING_PLAIN = new THREE.Color(0xffffff);
+
   function envelope(a: Action, u: number) {
     if (a.kind === 'celebrate') return smooth(0, 0.08, u);
+    if (SHED_KINDS.has(a.kind)) return smooth(0, 0.1, u) * (1 - smooth(0.85, 1, u));
     return smooth(0, 0.18, u) * (1 - smooth(0.78, 1, u));
   }
 
@@ -583,10 +600,14 @@ export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => st
         for (const k of Object.keys(target) as (keyof Pose)[]) pose[k] = lerp(pose[k], target[k]!, w);
       }
       applyPose(c, pose);
-      (c.ring.material as THREE.MeshBasicMaterial).opacity = engaged ? 0.9 : 0;
+      const ringMat = c.ring.material as THREE.MeshBasicMaterial;
+      const move = (actionsFor.get(id) ?? []).find((act) => time >= act.t0 && time <= act.t1 && (act.kind === 'swimStuffed' || act.kind === 'bullStuffed' || act.kind === 'swim' || act.kind === 'bull'));
+      ringMat.color.copy(!move ? RING_PLAIN : move.kind.endsWith('Stuffed') ? RING_STUFFED : RING_WON);
+      ringMat.opacity = engaged || move ? 0.9 : 0;
     }
 
     separateBodies(time);
+    drawClashes(time);
 
     // Ball: in the carrier's hand, otherwise the recorded flight.
     if (carrierId) {
@@ -616,6 +637,58 @@ export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => st
     playBtn.textContent = playing ? '⏸ Pause' : '▶ Play';
     const lines = result.events.filter((e) => e.t <= time + 1e-6).slice(-4);
     logEl.textContent = lines.map((e) => `${e.t.toFixed(2)}s  ${e.text}`).join('\n');
+  }
+
+  // ---------------------------------------------------------------- hand-fight flashes
+  // A cartoon starburst between a defender and his blocker on every shed attempt:
+  // orange and small when he's stuffed, big and yellow when he gets free.
+  function starTexture() {
+    const size = 128;
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = size;
+    const g = cv.getContext('2d')!;
+    g.translate(size / 2, size / 2);
+    g.beginPath();
+    for (let k = 0; k < 16; k++) {
+      const r = k % 2 ? size * 0.2 : size * 0.48;
+      const ang = (k / 16) * Math.PI * 2;
+      g.lineTo(Math.cos(ang) * r, Math.sin(ang) * r);
+    }
+    g.closePath();
+    g.fillStyle = '#ffffff';
+    g.fill();
+    g.lineWidth = 6;
+    g.strokeStyle = 'rgba(0,0,0,0.35)';
+    g.stroke();
+    return new THREE.CanvasTexture(cv);
+  }
+  const starTex = starTexture();
+  const clashSprites = plan.clashes.map((cl) => {
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: starTex, color: cl.won ? 0xffe23d : 0xff8a1f, transparent: true, depthWrite: false }));
+    sp.visible = false;
+    sp.renderOrder = 10;
+    scene.add(sp);
+    return sp;
+  });
+  const CLASH_LEN = 0.45;
+
+  function drawClashes(time: number) {
+    plan.clashes.forEach((cl, k) => {
+      const sp = clashSprites[k];
+      const age = time - cl.t;
+      sp.visible = age >= -0.02 && age <= CLASH_LEN;
+      if (!sp.visible) return;
+      const d = chars.get(cl.defender)!.root;
+      const b = cl.blocker ? chars.get(cl.blocker)!.root : null;
+      const x = b ? (d.position.x + b.position.x) / 2 : d.position.x + Math.cos(d.rotation.y) * 0.6;
+      const z = b ? (d.position.z + b.position.z) / 2 : d.position.z - Math.sin(d.rotation.y) * 0.6;
+      const f = Math.max(0, age) / CLASH_LEN;
+      const size = (cl.won ? 1.6 : 1.1) * (0.35 + 0.65 * ease(f * 1.8));
+      sp.position.set(x, 1.45 + f * 0.3, z);
+      sp.scale.set(size, size, 1);
+      sp.material.rotation = (cl.won ? 1 : -1) * f * 1.2;
+      sp.material.opacity = 1 - f * f;
+    });
   }
 
   // ---------------------------------------------------------------- body spacing
