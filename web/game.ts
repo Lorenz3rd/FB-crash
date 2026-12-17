@@ -642,27 +642,11 @@ const track = $('cs-track');
 let sheetPage = 0;
 let sheetPages = 0;
 
-function showSheet(outcome: PlayOutcome | null) {
-  $('cs-home').textContent = String(game.score.home);
-  $('cs-away').textContent = String(game.score.away);
-  const last = $('cs-last');
-  last.hidden = !outcome;
-  if (outcome) {
-    last.textContent = outcome.text;
-    last.className = `cs-last ${outcome.points ? 'score' : outcome.driveEnded ? 'end' : outcome.firstDown ? 'first' : ''}`;
-  }
-  $('cs-replay').hidden = !lastReplay;
+/** Just the play cards: the score and situation stay in the pill at the top of the 3D view. */
+function showSheet(_outcome: PlayOutcome | null) {
   const over = game.over;
   $('cs-over').hidden = !over;
   $('cs-calls').hidden = over;
-  if (over) {
-    const w = winner(game);
-    $('cs-situation').textContent = w === 'tie' ? 'Final: tie game' : w === user ? 'Final: you win!' : 'Final: the CPU wins';
-  } else {
-    const onOffense = game.offense === user;
-    $('cs-situation').textContent = `${downAndDistance(game)} at ${spotFor(game.ballOn, game.offense)}  ·  Drive ${game.drive + 1} of ${totalDrives()}`;
-    $('cs-title').textContent = onOffense ? 'Call your play' : 'Call your defense';
-  }
   sheet.hidden = false;
   if (!over) buildPages(callSets(game.offense === user));
   sheet.classList.remove('up');
@@ -677,10 +661,8 @@ function hideSheet() {
 
 function buildPages(sets: CallSet[]) {
   track.innerHTML = '';
-  const dots = $('cs-dots');
-  dots.innerHTML = '';
   sheetPages = sets.length;
-  sets.forEach((set, i) => {
+  sets.forEach((set) => {
     const page = document.createElement('div');
     page.className = 'cs-page';
     for (const { play, tag, tagClass } of set.plays) {
@@ -696,41 +678,25 @@ function buildPages(sets: CallSet[]) {
       head.innerHTML = `<i class="kind ${tagClass}"></i><b></b>`;
       head.querySelector('i')!.textContent = tag;
       head.querySelector('b')!.textContent = play.name;
-      const desc = document.createElement('span');
-      desc.textContent = play.description;
       btn.title = play.description;
-      btn.append(head, cv, desc);
+      btn.append(head, cv);
       btn.onclick = () => callPlay(play);
       page.append(btn);
     }
     track.append(page);
-    const dot = document.createElement('button');
-    dot.className = 'cs-dot';
-    dot.textContent = set.name;
-    dot.onclick = () => goToPage(i);
-    dots.append(dot);
   });
   sheetPage = 0;
   track.scrollLeft = 0;
-  markPage();
 }
 
 function goToPage(i: number) {
   sheetPage = (i + sheetPages) % sheetPages;
   track.scrollTo({ left: sheetPage * track.clientWidth, behavior: 'smooth' });
-  markPage();
-}
-
-function markPage() {
-  $('cs-dots').querySelectorAll('.cs-dot').forEach((d, i) => d.classList.toggle('active', i === sheetPage));
 }
 
 track.addEventListener('scroll', () => {
   const i = Math.round(track.scrollLeft / Math.max(1, track.clientWidth));
-  if (i !== sheetPage && i >= 0 && i < sheetPages) {
-    sheetPage = i;
-    markPage();
-  }
+  if (i >= 0 && i < sheetPages) sheetPage = i;
 });
 // A mouse wheel scrolls through the sets too, one set per notch.
 let wheelLock = 0;
@@ -754,11 +720,6 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowLeft') goToPage(sheetPage - 1);
   else if (['1', '2', '3'].includes(e.key)) (track.children[sheetPage]?.children[Number(e.key) - 1] as HTMLElement | undefined)?.click();
 });
-$('cs-replay').onclick = () => {
-  if (!lastReplay) return;
-  sheet.hidden = true;
-  watch(lastReplay, () => (sheet.hidden = false));
-};
 $('back-3d').onclick = () => {
   if (busy || game.over) return;
   openView()
