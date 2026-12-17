@@ -41,6 +41,8 @@ export interface OffensivePlay {
   rbPath?: Spot[];
   /** Run plays: who takes the handoff (default the RB; a receiver makes it a jet sweep or end-around). */
   carrier?: OffSlot;
+  /** Run plays: the QB pitches the ball to the carrier a moment after the snap instead of handing it off. */
+  toss?: boolean;
   /**
    * Pre-snap motion: one player moves through these spots (dx from the line, y across) before
    * the snap. The ball is snapped as he nears the last spot, so he is still moving at the snap.
@@ -128,10 +130,19 @@ export const OFFENSIVE_PLAYS: OffensivePlay[] = [
   {
     id: 'outside-run',
     name: 'Outside Run',
-    description: 'Toss sweep to the right. The back takes the handoff wide and gets outside the right guard. Linemen reach-block, Z cracks down on the nearest defender.',
+    description: 'Sweep to the right. The back takes the handoff wide and gets outside the right guard. Linemen reach-block, Z cracks down on the nearest defender.',
     type: 'run',
     formation: { ...LINE, ...WIDE, QB: { dx: -1.3, y: 20 }, RB: { dx: -5.5, y: 20 } },
     runLaneY: 29,
+  },
+  {
+    id: 'toss-right',
+    name: 'Toss Right',
+    description: 'The QB pitches the ball to the back right after the snap, so he gets to the edge with a head start. He runs wide and turns up outside the right guard. Linemen reach-block, Z cracks down on the nearest defender.',
+    type: 'run',
+    formation: { ...LINE, ...WIDE, QB: { dx: -1.3, y: 20 }, RB: { dx: -5.5, y: 20 } },
+    runLaneY: 29,
+    toss: true,
   },
   {
     id: 'counter',

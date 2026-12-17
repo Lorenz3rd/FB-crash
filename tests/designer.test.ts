@@ -17,6 +17,7 @@ import {
   toPlay,
   toTypeScript,
   validate,
+  isToss,
 } from '../src/sim';
 
 const offense = makeOffense('HOME');
@@ -269,5 +270,53 @@ describe('play designer: drawn plays in the simulation', () => {
       expect(z.y).toBeLessThan(27);
       expect(Math.abs(cb.y - z.y)).toBeLessThan(3);
     }
+  });
+});
+
+describe('toss plays', () => {
+  const runFrom = (pts: [number, number][]) => {
+    const d = emptyDiagram('Run');
+    d.formation.QB = { dx: -1.3, y: 20 };
+    d.formation.RB = { dx: -5.5, y: 20 };
+    d.lines.RB = { kind: 'run', pts: pts.map(([dx, y]) => ({ dx, y })) };
+    return d;
+  };
+
+  it('the QB tosses when the run line stays more than 3.5 yards from him, and hands off otherwise', () => {
+    // Straight up the middle, right past the QB: handoff.
+    const inside = runFrom([[0, 21], [3, 21]]);
+    expect(isToss(inside)).toBe(false);
+    expect(toPlay(inside).toss).toBeUndefined();
+    // Off tackle (Power), about 2.6 yards from the QB at its closest: still a handoff.
+    expect(isToss(runFrom([[-3, 22], [0, 24.5], [4, 25]]))).toBe(false);
+    // Wide to the right, never near the QB: toss.
+    const wide = runFrom([[-5, 26], [-1, 29], [3, 29]]);
+    expect(isToss(wide)).toBe(true);
+    expect(toPlay(wide).toss).toBe(true);
+    expect(toPlay(wide).handoff).toBeUndefined();
+    // The designer's Ball exchange choice overrides the drawing.
+    expect(toPlay({ ...wide, toss: false }).toss).toBeUndefined();
+    expect(toPlay({ ...inside, toss: true }).toss).toBe(true);
+    expect(toTypeScript(toPlay(wide))).toContain('toss: true');
+  });
+
+  it('a toss is pitched through the air a moment after the snap and caught by the carrier', () => {
+    const play = findOffense('toss-right');
+    let pitched = 0;
+    for (let seed = 1; seed <= 40; seed++) {
+      const r = simulatePlay(offense, defense, play, findDefense('cover-3'), { seed, record: true });
+      expect(r.passAttempted).toBe(false);
+      expect(r.events.some((e) => e.text.startsWith('Handoff'))).toBe(false);
+      const pitch = r.events.find((e) => e.text === 'QB pitches to RB');
+      if (!pitch) continue;
+      pitched++;
+      expect(pitch.t).toBeLessThan(0.6);
+      // The ball leaves the QB's hands and travels to the back.
+      const mid = r.frames!.find((f) => f.t > pitch.t + 0.1)!;
+      const qb = mid.players.find((p) => p.slot === 'QB')!;
+      expect(Math.hypot(mid.ball.x - qb.x, mid.ball.y - qb.y)).toBeGreaterThan(0.5);
+      expect(r.events.some((e) => e.text.includes('catches the pitch') || e.text.includes('muffs the pitch'))).toBe(true);
+    }
+    expect(pitched).toBeGreaterThan(35);
   });
 });

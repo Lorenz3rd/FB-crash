@@ -32,6 +32,7 @@ import {
   canMotion,
   carrierOf,
   lineStart,
+  TOSS_DISTANCE,
 } from '../src/sim';
 
 type Tool = 'move' | LineKind | 'motion' | 'read' | 'erase';
@@ -108,6 +109,7 @@ export function initDesigner(hooks: DesignerHooks) {
   const nameInput = $<HTMLInputElement>('dz-name');
   const dropSel = $<HTMLSelectElement>('dz-drop');
   const readInput = $<HTMLInputElement>('dz-readstart');
+  const exchangeSel = $<HTMLSelectElement>('dz-exchange');
   const startSel = $<HTMLSelectElement>('dz-start');
   const statusEl = $('dz-status');
   const hintEl = $('dz-hint');
@@ -165,6 +167,8 @@ export function initDesigner(hooks: DesignerHooks) {
     readInput.value = diagram.readStart === null ? '' : String(diagram.readStart);
     const pass = playType(diagram) === 'pass';
     dropSel.disabled = readInput.disabled = !pass;
+    exchangeSel.disabled = pass;
+    exchangeSel.value = diagram.toss === undefined ? 'auto' : diagram.toss ? 'toss' : 'handoff';
     readInput.placeholder = pass ? `auto (${readStart(diagram)}s)` : '';
     draw();
     renderStatus();
@@ -186,7 +190,9 @@ export function initDesigner(hooks: DesignerHooks) {
     const play = toPlay(diagram);
     if (run) {
       const c = carrierOf(diagram)!;
-      lines.push(`<b>Run play.</b> ${c === 'RB' ? 'The back' : `${c} takes the handoff and`} hits the line at ${play.runLaneY} (middle of the field is 20).`);
+      const take = play.toss ? "catches the QB's toss and" : 'takes the handoff and';
+      lines.push(`<b>Run play.</b> ${c === 'RB' ? 'The back' : c} ${take} hits the line at ${play.runLaneY} (middle of the field is 20).`);
+      if (play.toss) lines.push(`Toss: the run line stays more than ${TOSS_DISTANCE} yards from the QB, so he pitches it.`);
       if (play.pullers) lines.push(`Pulling: ${play.pullers.join(', ')}.`);
       const decoys = Object.keys(play.routes ?? {});
       if (decoys.length) lines.push(`Decoy routes: ${decoys.join(', ')}.`);
@@ -549,6 +555,7 @@ export function initDesigner(hooks: DesignerHooks) {
       // A new run line replaces any other ball carrier's path; drawing on anyone replaces his old line.
       if (kind === 'run') for (const o of OFF_SLOTS) if (o !== st.slot && diagram.lines[o]?.kind === 'run') delete diagram.lines[o];
       diagram.lines[st.slot] = { kind, pts };
+      if (kind === 'run') delete diagram.toss; // a new run line: handoff or toss comes from where it goes
       if (kind !== 'route') diagram.reads = diagram.reads.filter((r) => r !== st.slot);
     });
     if (kind === 'block') {
@@ -562,7 +569,8 @@ export function initDesigner(hooks: DesignerHooks) {
             : `${st.slot} blocks (in pass protection he picks up the nearest rusher).`,
       );
     } else if (kind === 'run') {
-      hint(`Run play: ${st.slot} takes the handoff and hits the line at ${toPlay(diagram).runLaneY ?? '?'}.`);
+      const p = toPlay(diagram);
+      hint(`Run play: ${st.slot} ${p.toss ? 'catches a toss' : 'takes the handoff'} and hits the line at ${p.runLaneY ?? '?'}.`);
     } else {
       hint(`${st.slot} route drawn.`);
     }
@@ -585,6 +593,11 @@ export function initDesigner(hooks: DesignerHooks) {
     draw();
   };
   dropSel.onchange = () => commit(() => (diagram.drop = dropSel.value === 'auto' ? 'auto' : Number(dropSel.value)));
+  exchangeSel.onchange = () =>
+    commit(() => {
+      if (exchangeSel.value === 'auto') delete diagram.toss;
+      else diagram.toss = exchangeSel.value === 'toss';
+    });
   readInput.onchange = () =>
     commit(() => {
       const v = Number(readInput.value);

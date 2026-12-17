@@ -212,7 +212,7 @@ describe('QB scrambles', () => {
         for (let seed = 1; seed <= 25; seed++) out.push(simulatePlay(o, defense, off, findDefense(d), { seed }));
     return out;
   };
-  const scrambled = (r: { events: { text: string }[] }) => r.events.some((e) => e.text === 'QB scrambles out of the pocket');
+  const scrambled = (r: { events: { text: string }[] }) => r.events.some((e) => e.text.startsWith('QB scrambles'));
 
   it('fast, agile QBs scramble more than slow ones', () => {
     const slow = plays(30).filter(scrambled).length;
