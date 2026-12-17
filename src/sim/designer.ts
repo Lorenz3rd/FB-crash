@@ -71,7 +71,7 @@ export const TOSS_DISTANCE = 3.5;
  */
 export function isToss(d: PlayDiagram): boolean {
   const c = carrierOf(d);
-  if (!c) return false;
+  if (!c || c === 'QB') return false; // a QB run: he already has it
   if (d.toss !== undefined) return d.toss;
   return closestToQb(d, c) > TOSS_DISTANCE;
 }
@@ -101,7 +101,7 @@ export const isLineman = (s: OffSlot) => LINEMEN.includes(s);
 
 /** Which kinds of line each player can have. */
 export function allowedLines(slot: OffSlot): LineKind[] {
-  if (slot === 'QB') return [];
+  if (slot === 'QB') return ['run']; // a QB run: he keeps it and runs
   if (isLineman(slot)) return ['block'];
   // The back and the receivers can run a route, block, or take a handoff.
   return ['route', 'run', 'block'];
@@ -300,7 +300,7 @@ export function toPlay(d: PlayDiagram): OffensivePlay {
     if (behind.length) play.rbPath = behind;
     if (isToss(d)) play.toss = true;
     else if (d.handoff) play.handoff = { ...d.handoff };
-    else if (carrier !== 'RB') {
+    else if (carrier !== 'RB' && carrier !== 'QB') {
       // A receiver takes it as he comes past the QB: hand off where his path passes closest to him.
       const qb = formation.QB;
       let best: Spot | null = null;
@@ -353,7 +353,7 @@ export function describe(d: PlayDiagram): string {
   if (playType(d) === 'run') {
     const c = carrierOf(d)!;
     const lane = laneCrossing(lineStart(d, c), d.lines[c]!.pts) ?? 20;
-    const who = c === 'RB' ? 'the back' : c;
+    const who = c === 'RB' ? 'the back' : c === 'QB' ? 'the QB keeps it and' : c;
     parts.push(`Run: ${isToss(d) ? `QB tosses it to ${who}, who` : who} hits the line at ${lane < 18 ? 'the left side' : lane > 22 ? 'the right side' : 'the middle'}.`);
   } else {
     parts.push(`Pass: QB reads ${diagramReadOrder(d).join(', then ')}.`);

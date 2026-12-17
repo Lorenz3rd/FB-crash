@@ -190,7 +190,7 @@ export function initDesigner(hooks: DesignerHooks) {
     const play = toPlay(diagram);
     if (run) {
       const c = carrierOf(diagram)!;
-      const take = play.toss ? "catches the QB's toss and" : 'takes the handoff and';
+      const take = c === 'QB' ? 'keeps the ball from the snap and' : play.toss ? "catches the QB's toss and" : 'takes the handoff and';
       lines.push(`<b>Run play.</b> ${c === 'RB' ? 'The back' : c} ${take} hits the line at ${play.runLaneY} (middle of the field is 20).`);
       if (play.toss) lines.push(`Toss: the run line stays more than ${TOSS_DISTANCE} yards from the QB, so he pitches it.`);
       if (play.pullers) lines.push(`Pulling: ${play.pullers.join(', ')}.`);
@@ -415,7 +415,7 @@ export function initDesigner(hooks: DesignerHooks) {
   const TOOL_HINTS: Record<Tool, string> = {
     move: 'Drag players to set the formation. Their lines move with them.',
     route: 'Press on a back or receiver and drag out his route. Corners stay sharp.',
-    run: 'Press on the running back or a receiver and drag his path through the line. He takes the handoff, and this makes the play a run.',
+    run: 'Press on the running back, a receiver or the QB and drag his path through the line. This makes the play a run: the back or receiver takes the handoff, the QB keeps it.',
     motion: 'Press on the back or a receiver and drag where he moves before the snap (behind the line). The ball is snapped as he gets to the end; his route, run or block starts from there.',
     block: 'Press on a blocker and drag to the defender he should block. On a run he goes to the end of the line, blocks the defender nearest it and drives him the way the arrow points. A lineman arrow that drops back and runs along the line is a pull.',
     read: 'Click receivers in the order the QB reads them: 1st, 2nd, 3rd. Click again to take a number off.',
@@ -464,7 +464,7 @@ export function initDesigner(hooks: DesignerHooks) {
     if (!allowedLines(slot).includes(tool)) {
       const why =
         slot === 'QB'
-          ? "The QB doesn't get a line: set his drop with QB drop on the right."
+          ? 'The QB can only get a run line (a QB run). On pass plays set his drop with QB drop on the right.'
           : tool === 'run'
             ? 'Only the back or a receiver can carry the ball on a run.'
             : `${isLineman(slot) ? 'Linemen' : slot} can only block.`;
@@ -570,7 +570,7 @@ export function initDesigner(hooks: DesignerHooks) {
       );
     } else if (kind === 'run') {
       const p = toPlay(diagram);
-      hint(`Run play: ${st.slot} ${p.toss ? 'catches a toss' : 'takes the handoff'} and hits the line at ${p.runLaneY ?? '?'}.`);
+      hint(`Run play: ${st.slot} ${st.slot === 'QB' ? 'keeps it' : p.toss ? 'catches a toss' : 'takes the handoff'} and hits the line at ${p.runLaneY ?? '?'}.`);
     } else {
       hint(`${st.slot} route drawn.`);
     }

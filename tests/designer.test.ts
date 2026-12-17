@@ -355,3 +355,31 @@ describe('toss plays', () => {
     expect(pitched).toBeGreaterThan(35);
   });
 });
+
+describe('QB runs', () => {
+  it('a run line drawn for the QB makes him keep the ball from the snap and run it', () => {
+    const d = emptyDiagram('QB Power');
+    d.lines.QB = { kind: 'run', pts: [{ dx: -3.5, y: 22 }, { dx: 0, y: 24 }, { dx: 4, y: 24.5 }] };
+    expect(validate(d)).toEqual([]);
+    const play = toPlay(d);
+    expect(play.type).toBe('run');
+    expect(play.carrier).toBe('QB');
+    expect(play.handoff).toBeUndefined();
+    expect(play.toss).toBeUndefined();
+    expect(plain(toPlay(toDiagram(play)))).toEqual(plain(play));
+    let gained = 0;
+    for (let seed = 1; seed <= 40; seed++) {
+      const r = simulatePlay(offense, defense, play, findDefense('cover-3'), { seed, record: true });
+      expect(r.kind === 'run' || r.kind === 'fumble').toBe(true);
+      expect(r.passAttempted).toBe(false);
+      expect(r.events.some((e) => e.text.startsWith('Handoff'))).toBe(false);
+      expect(r.events[1].text).toBe('QB keeps it');
+      // He carries it: the ball stays with the QB.
+      const f = r.frames![Math.min(20, r.frames!.length - 1)];
+      const qb = f.players.find((p) => p.slot === 'QB')!;
+      expect(Math.hypot(f.ball.x - qb.x, f.ball.y - qb.y)).toBeLessThan(0.01);
+      gained += r.yards;
+    }
+    expect(gained / 40).toBeGreaterThan(1);
+  });
+});

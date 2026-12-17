@@ -700,8 +700,13 @@ export class PlaySim {
   private liveRunner(): SimPlayer | null {
     const c = this.carrier();
     if (!c) return null;
-    if (c.slot === 'QB' && !this.qbRun) return null;
+    if (c.slot === 'QB' && !this.qbRun && !this.qbKeeps()) return null;
     return c;
+  }
+
+  /** A designed QB run: the QB is the run play's ball carrier. */
+  private qbKeeps() {
+    return this.offPlay.type === 'run' && this.runSlot === 'QB';
   }
 
   private isBlocker(p: SimPlayer) {
@@ -857,6 +862,12 @@ export class PlaySim {
     if (this.handoffT >= 0) return;
     const qb = this.p('QB');
     const rb = this.p(this.runSlot);
+    if (rb === qb) {
+      // A QB run: he keeps the ball from the snap and runs his line.
+      this.handoffT = this.t;
+      this.log('QB keeps it');
+      return;
+    }
     if (this.offPlay.toss) {
       // Once he has the snap and the carrier is on his way, the QB pitches it out to him.
       if (!this.pitched && this.t >= qb.getOff + PITCH_AT) this.pitchTo(qb, rb);
@@ -2022,7 +2033,7 @@ export class PlaySim {
       const b = d.engagedWith;
       if (!b) continue;
       // Once the ball carrier is past him, the defender just peels off and chases.
-      if (c && (c !== this.p('QB') || this.qbRun) && c.pos.x > d.pos.x + 1 && this.rng.chance(1 - Math.exp(-3 * this.dt))) {
+      if (c && (c !== this.p('QB') || this.qbRun || this.qbKeeps()) && c.pos.x > d.pos.x + 1 && this.rng.chance(1 - Math.exp(-3 * this.dt))) {
         this.release(d, b, 0.2);
         continue;
       }
@@ -2073,7 +2084,7 @@ export class PlaySim {
     const lateral = goal.pos.y - d.pos.y;
     const inTrenches = b.slot === 'C' || b.slot === 'LG' || b.slot === 'RG';
     const base = !run ? SHED_PASS : inTrenches ? SHED_RUN : SHED_SPACE;
-    const runnerNear = !!c && !(this.offPlay.type === 'run' && c.slot === 'QB') && dist(c.pos, d.pos) < 2.5;
+    const runnerNear = !!c && !(this.offPlay.type === 'run' && c.slot === 'QB' && !this.qbKeeps()) && dist(c.pos, d.pos) < 2.5;
 
     const sideSkill = d.s.blockShedding * 0.6 + d.s.agility * 0.4;
     const bullSkill = d.s.blockShedding * 0.6 + d.s.strength * 0.4;
