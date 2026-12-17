@@ -231,7 +231,7 @@ function drawStrip() {
   const ez = 30;
   const X = (yd: number) => ez + (yd / FIELD.length) * (W - ez * 2);
   g.clearRect(0, 0, W, H);
-  g.fillStyle = '#3f8f3f';
+  g.fillStyle = '#4fbf45';
   g.fillRect(ez, 0, W - ez * 2, H);
   const offColor = game.offense === 'home' ? '#2b5bd7' : '#c8322e';
   const defColor = game.offense === 'home' ? '#c8322e' : '#2b5bd7';
@@ -299,7 +299,7 @@ const y2x = (y: number) => DIAG.x0 + y * DIAG.s;
 
 function diagBase(cv: HTMLCanvasElement) {
   const g = cv.getContext('2d')!;
-  g.fillStyle = '#3f8f3f';
+  g.fillStyle = '#4fbf45';
   g.fillRect(0, 0, DIAG.w, DIAG.h);
   g.strokeStyle = 'rgba(255,255,255,.18)';
   for (let dx = -5; dx <= 20; dx += 5) {
