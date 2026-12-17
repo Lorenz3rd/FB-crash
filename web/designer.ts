@@ -11,6 +11,7 @@ import {
   DROP_DX,
   dropDx,
   emptyDiagram,
+  BODY,
   FIELD,
   impliedBlockers,
   isLineman,
@@ -336,12 +337,13 @@ export function initDesigner(hooks: DesignerHooks) {
       g.strokeStyle = '#1b1b1b';
       g.lineWidth = 2;
       g.beginPath();
-      g.arc(SX(p.y), SY(p.dx), s * 0.75, 0, Math.PI * 2);
+      // True size: bodies are one yard wide in the sim (BODY.width), same as the replay draws them.
+      g.arc(SX(p.y), SY(p.dx), s * BODY.width * 0.5, 0, Math.PI * 2);
       g.fill();
       g.stroke();
       g.fillStyle = '#000';
-      g.font = `bold ${Math.max(9, Math.round(s * 0.6))}px sans-serif`;
-      g.fillText(slot, SX(p.y), SY(p.dx) + s * 0.21);
+      g.font = `bold ${Math.max(7, Math.round(s * 0.42))}px sans-serif`;
+      g.fillText(slot, SX(p.y), SY(p.dx) + s * 0.15);
     }
     // QB drop spot on pass plays.
     if (playType(diagram) === 'pass' && !validate(diagram).some((m) => m.includes('route'))) {
@@ -351,7 +353,7 @@ export function initDesigner(hooks: DesignerHooks) {
       g.lineWidth = 1.5;
       g.setLineDash([3, 3]);
       g.beginPath();
-      g.moveTo(SX(qb.y), SY(qb.dx) + s * 0.75);
+      g.moveTo(SX(qb.y), SY(qb.dx) + s * 0.5);
       g.lineTo(SX(qb.y), y);
       g.stroke();
       g.setLineDash([]);
@@ -364,16 +366,16 @@ export function initDesigner(hooks: DesignerHooks) {
     if (playType(diagram) === 'pass') {
       diagramReadOrder(diagram).forEach((slot, i) => {
         const p = diagram.formation[slot];
-        const cx = SX(p.y) + s * 0.9;
-        const cy = SY(p.dx) - s * 0.9;
+        const cx = SX(p.y) + s * 0.7;
+        const cy = SY(p.dx) - s * 0.7;
         const listed = diagram.reads.includes(slot);
         g.fillStyle = listed ? COLORS.read : 'rgba(120,120,120,.9)';
         g.beginPath();
-        g.arc(cx, cy, s * 0.48, 0, Math.PI * 2);
+        g.arc(cx, cy, s * 0.4, 0, Math.PI * 2);
         g.fill();
         g.fillStyle = '#fff';
-        g.font = `bold ${Math.max(9, Math.round(s * 0.6))}px sans-serif`;
-        g.fillText(String(i + 1), cx, cy + s * 0.22);
+        g.font = `bold ${Math.max(8, Math.round(s * 0.5))}px sans-serif`;
+        g.fillText(String(i + 1), cx, cy + s * 0.18);
       });
     }
     g.textAlign = 'left';
