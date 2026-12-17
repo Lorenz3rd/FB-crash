@@ -233,11 +233,12 @@ const SHED_SPACE = 0.25; // ... vs a receiver blocking in space
 const SHED_RAMP = [0, 0.25, 0.6, 1];
 const SHED_SURE = 0.97; // chance on the fourth (and any later) try in the same block
 /**
- * Seconds between shed moves, 1 to 2: about 1.5 s for an even matchup, quicker when the
- * defender's shedding and agility beat the blocker's Block and Strength, slower when they don't.
+ * Seconds between shed moves, 1 to 2: about 1.25 s for an average lineman on an average D-lineman,
+ * quicker when the defender's shedding and agility gain on the blocker's Block and Strength,
+ * slower (up to 2 s) when the blocker is much better.
  */
 const shedInterval = (d: Attributes, b: Attributes) =>
-  clamp(1.5 + (b.blocking * 0.6 + b.strength * 0.4 - (d.blockShedding * 0.6 + d.agility * 0.4)) / 30, 1, 2);
+  clamp(1.25 + (b.blocking * 0.6 + b.strength * 0.4 - (d.blockShedding * 0.6 + d.agility * 0.4) - 10) / 40, 1, 2);
 const blitzRecognition = (insight: number) => 0.03 + 0.95 * Math.pow(insight / 100, 1.8);
 
 export class PlaySim {
