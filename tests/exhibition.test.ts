@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { makeDefense, makeOffense, PlayResult, simulatePlay } from '../src/sim';
+import { DEF_SLOTS, OFF_SLOTS, PlayResult, simulatePlay } from '../src/sim';
+import { defaultTeam, lineups } from '../src/game/team';
 import { applyPlay, downAndDistance, newGame, spotName, winner, GameState } from '../src/game/exhibition';
 import { GAME_DEFENSE, GAME_OFFENSE } from '../src/game/playbook';
 
@@ -67,7 +68,7 @@ describe('exhibition rules', () => {
   });
 
   it('plays a whole game with the real simulation', () => {
-    const teams = { home: { off: makeOffense('H'), def: makeDefense('H') }, away: { off: makeOffense('A'), def: makeDefense('A') } };
+    const teams = { home: lineups(defaultTeam('H')), away: lineups(defaultTeam('A')) };
     let g = newGame('home');
     let n = 0;
     while (!g.over && n < 200) {
@@ -89,5 +90,28 @@ describe('game playbook', () => {
     expect(GAME_DEFENSE).toHaveLength(12);
     expect(new Set(GAME_OFFENSE.map((p) => p.id)).size).toBe(12);
     expect(new Set(GAME_DEFENSE.map((p) => p.id)).size).toBe(12);
+  });
+});
+
+describe('two-way team', () => {
+  it('has seven characters who fill every offensive and defensive spot', () => {
+    const team = defaultTeam('HOME');
+    expect(team).toHaveLength(7);
+    const { off, def } = lineups(team);
+    expect(Object.keys(off).sort()).toEqual([...OFF_SLOTS].sort());
+    expect(Object.keys(def).sort()).toEqual([...DEF_SLOTS].sort());
+  });
+
+  it('pairs RG-DL1, C-DL2, LG-LB1, QB-LB2, X-CB1, Z-CB2, RB-S with shared stats', () => {
+    const team = defaultTeam('HOME');
+    const { off, def } = lineups(team);
+    const pairs = { RG: 'DL1', C: 'DL2', LG: 'LB1', QB: 'LB2', X: 'CB1', Z: 'CB2', RB: 'S' } as const;
+    for (const [o, d] of Object.entries(pairs) as [keyof typeof pairs, (typeof pairs)[keyof typeof pairs]][]) {
+      expect(off[o].id).toBe(def[d].id);
+      expect(off[o].stats).toBe(def[d].stats);
+    }
+    team[3].stats.throw = 99;
+    expect(lineups(team).off.QB.stats.throw).toBe(99);
+    expect(defaultTeam('HOME')[3].stats.throw).toBe(79);
   });
 });
