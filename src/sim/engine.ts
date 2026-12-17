@@ -1013,33 +1013,83 @@ export class PlaySim {
   }
 
   /**
-   * Break the pocket: run laterally toward the side with less traffic. Offensive Insight
-   * decides how often he picks the right side.
+   * Break the pocket: run laterally away from the defender closing on him (the one who
+   * would get to him first). If that defender is straight in front of him, he goes to the
+   * side with less traffic. He won't run himself into a nearby sideline.
    */
   private startScramble(qb: SimPlayer) {
-    const danger = (dir: -1 | 1) => {
+    let threat: SimPlayer | null = null;
+    let eta = Infinity;
+    for (const d of this.defenders()) {
+      if (d.engagedWith) continue;
+      const t = Math.max(0, dist(d.pos, qb.pos) - TACKLE_RANGE) / d.maxSpeed;
+      if (t < eta) {
+        eta = t;
+        threat = d;
+      }
+    }
+    const room = (dir: -1 | 1) => (dir < 0 ? qb.pos.y : FIELD.width - qb.pos.y);
+    const traffic = (dir: -1 | 1) => {
       const probe = vec(qb.pos.x, qb.pos.y + dir * 4);
       let sum = 0;
-      for (const d of this.defenders()) if (!d.engagedWith) sum += Math.max(0, 7 - dist(d.pos, probe));
-      // Running toward a nearby sideline leaves him nowhere to go.
-      const room = dir < 0 ? qb.pos.y : FIELD.width - qb.pos.y;
-      return sum + Math.max(0, 8 - room);
+      for (const d of this.defenders()) if (!d.engagedWith) sum += Math.max(0, 6 - dist(d.pos, probe));
+      return sum + Math.max(0, 8 - room(dir));
     };
-    const better: -1 | 1 = danger(-1) <= danger(1) ? -1 : 1;
-    const dir = this.rng.chance(optimalChance(qb.s.offensiveInsight)) ? better : (-better as -1 | 1);
-    const spot = vec(clamp(qb.pos.x + 1, this.los - 9, this.los - 1), clamp(qb.pos.y + dir * 11, 2.5, FIELD.width - 2.5));
+    const dy = threat ? qb.pos.y - threat.pos.y : 0;
+    let dir: -1 | 1 = Math.abs(dy) > 0.5 ? (dy < 0 ? -1 : 1) : traffic(-1) <= traffic(1) ? -1 : 1;
+    if (room(dir) < 4) dir = -dir as -1 | 1;
+    const spot = vec(clamp(qb.pos.x, this.los - 9, this.los - 1.5), clamp(qb.pos.y + dir * 11, 2.5, FIELD.width - 2.5));
     this.scramble = { dir, spot, since: this.t };
-    this.scrambleLookAt = this.t + 0.25;
-    this.log('QB scrambles out of the pocket');
+    this.scrambleLookAt = this.t + 0.2;
+    this.log(`QB scrambles away from ${threat ? this.label(threat) : 'the rush'}`);
   }
 
   /**
-   * On the move: throw to anyone who comes open (less accurate on the run), tuck it and run
-   * when there's room in front of him, or get rid of it before he runs out of field.
+   * An open running lane upfield: some heading forward where no free defender can get to
+   * the spots 2, 4 and 6 yards along it before the QB does (with a little to spare).
+   */
+  private runningLaneOpen(qb: SimPlayer): boolean {
+    for (let deg = -50; deg <= 50; deg += 10) {
+      const dir = fromAngle((deg * Math.PI) / 180);
+      let clear = true;
+      for (const k of [2, 4, 6]) {
+        const pt = add(qb.pos, scale(dir, k));
+        if (pt.y < 1 || pt.y > FIELD.width - 1) {
+          clear = false;
+          break;
+        }
+        const mine = k / qb.maxSpeed;
+        for (const d of this.defenders()) {
+          if (this.t < d.stunnedUntil) continue;
+          // A blocked defender can only reach out as he goes by.
+          const reach = d.engagedWith ? 1.2 : d.maxSpeed * (mine + 0.25) + TACKLE_RANGE;
+          if (dist(d.pos, pt) < reach) {
+            clear = false;
+            break;
+          }
+        }
+        if (!clear) break;
+      }
+      if (clear) return true;
+    }
+    return false;
+  }
+
+  /**
+   * On the move: tuck it and run when a running lane opens up in front of him, throw to
+   * anyone who comes open (less accurate on the run), or get rid of it before he runs out
+   * of field.
    */
   private thinkScramble(qb: SimPlayer) {
     // Across the line he can't throw any more: he's a runner.
     if (qb.pos.x > this.los - 0.3) return this.takeOff(qb);
+    const mobility = qbMobility(qb.s);
+    const look = this.t >= this.scrambleLookAt;
+    if (look) {
+      this.scrambleLookAt = this.t + 0.2;
+      // A lane upfield: the more mobile he is, the more readily he takes it instead of throwing.
+      if (this.runningLaneOpen(qb) && this.rng.chance(0.35 + 0.6 * mobility)) return this.takeOff(qb);
+    }
     const options = this.readOrder()
       .map((r) => this.evaluateThrow(qb, r))
       .filter((o) => o.separation > -90 && o.aim.x > this.los);
@@ -1052,24 +1102,11 @@ export class PlaySim {
       this.log('QB throws on the run');
       return this.throwBall(qb, best, true);
     }
-    if (this.t < this.scrambleLookAt) return;
-    this.scrambleLookAt = this.t + 0.25;
-    const mobility = qbMobility(qb.s);
-    // Room to run: how far the nearest free defender is from his path upfield.
-    const ahead = vec(this.los + 4, qb.pos.y + this.scramble!.dir * 2);
-    let room = Infinity;
-    for (const d of this.defenders()) {
-      if (d.engagedWith || this.t < d.stunnedUntil) continue;
-      room = Math.min(room, distToSegment(d.pos, qb.pos, ahead).d);
-    }
+    if (!look) return;
+    // Running out of field (or time) with nothing open and no lane: smart QBs throw it away.
     const out = this.t - this.scramble!.since;
-    if (room > 3 && this.rng.chance(0.15 + 0.6 * mobility + 0.1 * out)) return this.takeOff(qb);
-    // Running out of field (or time) with nothing open.
     const nearEdge = dist(qb.pos, this.scramble!.spot) < 1.5;
-    if (nearEdge || out > 2.5) {
-      if (this.rng.chance(0.3 + 0.5 * mobility)) return this.takeOff(qb);
-      if (this.rng.chance(optimalChance(qb.s.offensiveInsight))) return this.throwAway(qb);
-    }
+    if ((nearEdge || out > 2.5) && this.rng.chance(optimalChance(qb.s.offensiveInsight))) return this.throwAway(qb);
   }
 
   /** Tuck it and run: the QB becomes the ball carrier and everyone blocks for him. */
