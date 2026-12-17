@@ -85,7 +85,7 @@
   <div class="strip"><canvas id="strip" width="900" height="56"></canvas></div>
   <div class="game-main">
     <div class="calls">
-      <h2 id="call-title"></h2>
+      <div class="calls-head"><h2 id="call-title"></h2><button class="small" id="back-3d">🏟 Back to the 3D view</button></div>
       <div class="cards" id="cards"></div>
     </div>
     <aside class="feed">
@@ -96,6 +96,20 @@
   </div>
   <div class="busy" id="busy" hidden>Loading the 3D view…</div>
 </section>
+
+<!-- Play-call sheet: slides up over the 3D view while the teams huddle -->
+<div class="call-sheet" id="call-sheet" hidden>
+  <div id="cs-calls">
+    <div class="cs-carousel">
+      <button class="cs-arrow" id="cs-prev" title="Previous set (←)">‹</button>
+      <div class="cs-track" id="cs-track"></div>
+      <button class="cs-arrow" id="cs-next" title="Next set (→)">›</button>
+    </div>
+  </div>
+  <div id="cs-over" hidden>
+    <button class="big primary" id="cs-final">🏆 See the final score</button>
+  </div>
+</div>
 
 <!-- Final -->
 <section class="screen" id="final" hidden>

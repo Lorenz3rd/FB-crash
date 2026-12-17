@@ -20,20 +20,21 @@ import {
   STAT_KEYS,
   StatKey,
 } from '../src/sim';
-import { GAME_DEFENSE, GAME_OFFENSE } from '../src/game/playbook';
+import { defenseFormation, GAME_DEFENSE, GAME_DEFENSE_SETS, GAME_OFFENSE, GAME_OFFENSE_SETS, OFFENSE_KIND_LABEL, offenseKind } from '../src/game/playbook';
 import {
   applyPlay,
   downAndDistance,
   GameState,
   newGame,
   other,
+  PlayOutcome,
   spotName,
   TeamId,
   teamDriveNumber,
   totalDrives,
   winner,
 } from '../src/game/exhibition';
-import type { TeamColors } from './replay3d';
+import type { GameView, HuddleSpec, TeamColors } from './replay3d';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -179,16 +180,25 @@ $('toss-start').onclick = () => startGame(cpuFirst);
 
 let game: GameState = newGame('home');
 let busy = false;
-let lastReplay: { result: PlayResult; offPlay: OffensivePlay; defPlay: DefensivePlay; before: GameState } | null = null;
+let lastReplay: { result: PlayResult; offPlay: OffensivePlay; defPlay: DefensivePlay; before: GameState } | null = null; // the last play run
 
 function startGame(first: TeamId) {
   game = newGame(first);
   lastReplay = null;
   $('feed').innerHTML = '';
   $('last-play').hidden = true;
+  pending = null;
+  busy = false;
   feedDrive();
   render();
   show('game');
+  // The game is played in the 3D view: both teams start in their huddles with the play-call sheet up.
+  openView()
+    .then((v) => {
+      v.huddle(huddleSpec(game, false), true);
+      showSheet(null);
+    })
+    .catch((err) => alert(`Could not open the 3D view: ${(err as Error).message}`));
 }
 
 function feedLine(html: string, cls = '') {
@@ -282,8 +292,8 @@ function renderCards() {
     cv.height = 120;
     if (onOffense) drawOffense(cv, p as OffensivePlay);
     else drawDefense(cv, p as DefensivePlay);
-    const kind = onOffense ? ((p as OffensivePlay).type === 'run' ? 'Run' : 'Pass') : '';
-    btn.innerHTML = `<b>${p.name}</b>${kind ? `<i class="kind ${kind.toLowerCase()}">${kind}</i>` : ''}`;
+    const k = onOffense ? offenseKind(p as OffensivePlay) : null;
+    btn.innerHTML = `<b>${p.name}</b>${k ? `<i class="kind ${k}">${OFFENSE_KIND_LABEL[k]}</i>` : ''}`;
     btn.prepend(cv);
     const desc = document.createElement('span');
     desc.textContent = p.description;
@@ -440,9 +450,71 @@ function describe(r: PlayResult) {
   return kind + (r.touchdown ? ', TOUCHDOWN' : '');
 }
 
+type Snap = { result: PlayResult; offPlay: OffensivePlay; defPlay: DefensivePlay; before: GameState };
+/** The play on the field that hasn't been added to the game yet. */
+let pending: Snap | null = null;
+
+// ---- the live 3D view, open for the whole game
+
+let view: GameView | null = null;
+let viewLoading: Promise<GameView> | null = null;
+
+function openView(): Promise<GameView> {
+  if (view) return Promise.resolve(view);
+  if (viewLoading) return viewLoading;
+  $('busy').hidden = false;
+  viewLoading = import('./replay3d')
+    .then(({ openGameView }) => {
+      view = openGameView({ closeLabel: '✕ Leave 3D view', onClose: onViewClosed });
+      return view;
+    })
+    .finally(() => {
+      $('busy').hidden = true;
+      viewLoading = null;
+    });
+  return viewLoading;
+}
+
+/** Leaving the 3D view mid-game drops back to the game screen; a play in progress still counts. */
+function onViewClosed() {
+  view = null;
+  hideSheet();
+  if (pending) {
+    const p = pending;
+    pending = null;
+    finishPlay(p);
+  }
+  busy = false;
+  if (game.over) showFinal();
+  else render();
+}
+
+const lineupFor = (state: GameState) => {
+  const off = rosters[state.offense].off;
+  const def = rosters[other(state.offense)].def;
+  return [
+    ...OFF_SLOTS.map((slot) => ({ id: off[slot].id, slot, side: 'off' as const })),
+    ...DEF_SLOTS.map((slot) => ({ id: def[slot].id, slot, side: 'def' as const })),
+  ];
+};
+
+const scoreLine = (state: GameState) => `YOU ${state.score.home}  ·  CPU ${state.score.away}`;
+
+function huddleSpec(state: GameState, flip: boolean): HuddleSpec {
+  return {
+    ballX: state.ballOn,
+    players: lineupFor(state),
+    colors: { off: TEAM_COLORS[state.offense], def: TEAM_COLORS[other(state.offense)] },
+    flip,
+    firstDownX: state.lineToGain,
+    hud: `${scoreLine(state)}   ·   ${downAndDistance(state)} at ${spotFor(state.ballOn, state.offense)}`,
+  };
+}
+
 async function callPlay(userPlay: OffensivePlay | DefensivePlay) {
-  if (busy) return;
+  if (busy || game.over) return;
   busy = true;
+  hideSheet();
   const onOffense = game.offense === user;
   const offPlay = (onOffense ? userPlay : pick(GAME_OFFENSE)) as OffensivePlay;
   const defPlay = (onOffense ? pick(GAME_DEFENSE) : userPlay) as DefensivePlay;
@@ -451,11 +523,49 @@ async function callPlay(userPlay: OffensivePlay | DefensivePlay) {
   const seed = 1 + Math.floor(Math.random() * 999999);
   const result = simulatePlay(off, def, offPlay, defPlay, { seed, record: true, lineOfScrimmage: game.ballOn });
   const before = game;
-  lastReplay = { result, offPlay, defPlay, before };
-  await watch(lastReplay, () => finishPlay(before, result, offPlay, defPlay));
+  const snap: Snap = { result, offPlay, defPlay, before };
+  pending = snap;
+  lastReplay = snap;
+  let v: GameView;
+  try {
+    const fresh = !view;
+    v = await openView();
+    if (fresh) v.huddle(huddleSpec(before, false), true);
+  } catch (err) {
+    alert(`Could not open the 3D view: ${(err as Error).message}`);
+    pending = null;
+    finishPlay(snap);
+    if (game.over) showFinal();
+    else render();
+    return;
+  }
+  const offName = before.offense === user ? 'You' : 'CPU';
+  const defName = before.offense === user ? 'CPU' : 'You';
+  v.run(result, describe, {
+    colors: { off: TEAM_COLORS[before.offense], def: TEAM_COLORS[other(before.offense)] },
+    firstDownX: before.lineToGain,
+    hud: `${offName}: ${offPlay.name}  vs  ${defName}: ${defPlay.name}   ·   ${downAndDistance(before)}`,
+    onDone: () => afterPlay(snap),
+  });
 }
 
-async function watch(rep: NonNullable<typeof lastReplay>, onClose: () => void) {
+/** The play is over on screen: count it, send everyone to the huddle and bring up the play-call sheet. */
+function afterPlay(snap: Snap) {
+  if (pending !== snap) return;
+  pending = null;
+  const outcome = finishPlay(snap);
+  render();
+  if (!view) return;
+  if (game.over) {
+    showSheet(outcome);
+    return;
+  }
+  view.huddle(huddleSpec(game, game.offense !== snap.before.offense));
+  showSheet(outcome);
+}
+
+/** Watch any recorded play again in its own replay window. */
+async function watch(rep: Snap, onClose: () => void) {
   const { result, offPlay, defPlay, before } = rep;
   $('busy').hidden = false;
   try {
@@ -464,10 +574,11 @@ async function watch(rep: NonNullable<typeof lastReplay>, onClose: () => void) {
     const defName = before.offense === user ? 'CPU' : 'You';
     open3DReplay(result, describe, {
       onClose,
-      closeLabel: 'Continue ▶',
+      closeLabel: '✕ Close replay',
       colors: { off: TEAM_COLORS[before.offense], def: TEAM_COLORS[other(before.offense)] },
       firstDownX: before.lineToGain,
       hud: `${offName}: ${offPlay.name}  vs  ${defName}: ${defPlay.name}   ·   ${downAndDistance(before)}`,
+      camera: view?.camera,
     });
   } catch (err) {
     alert(`Could not open the 3D view: ${(err as Error).message}`);
@@ -477,7 +588,7 @@ async function watch(rep: NonNullable<typeof lastReplay>, onClose: () => void) {
   }
 }
 
-function finishPlay(before: GameState, result: PlayResult, offPlay: OffensivePlay, defPlay: DefensivePlay) {
+function finishPlay({ before, result, offPlay, defPlay }: Snap): PlayOutcome {
   const { state, outcome } = applyPlay(before, result);
   game = state;
   busy = false;
@@ -499,11 +610,129 @@ function finishPlay(before: GameState, result: PlayResult, offPlay: OffensivePla
     const d = game.drives[game.drives.length - 1];
     const how = { touchdown: 'Touchdown', interception: 'Interception', fumble: 'Fumble', downs: 'Turnover on downs', safety: 'Safety' }[d.end];
     feedLine(`<b>Drive over:</b> ${how}. ${d.plays} plays, ${Math.round(d.yards)} yards. Score: You ${game.score.home}, CPU ${game.score.away}`, 'drive-end');
-    if (game.over) return showFinal();
-    feedDrive();
+    if (!game.over) feedDrive();
   }
-  render();
+  return outcome;
 }
+
+// ---------------------------------------------------------------- play-call sheet
+// Pops up from the bottom of the 3D view while the teams huddle. Plays come in sets of
+// three; swipe, scroll or use the arrows to see the other sets.
+
+interface CallSet {
+  name: string;
+  plays: { play: OffensivePlay | DefensivePlay; tag: string; tagClass: string }[];
+}
+
+function callSets(onOffense: boolean): CallSet[] {
+  if (onOffense) {
+    return GAME_OFFENSE_SETS.map((set, i) => ({
+      name: `Set ${i + 1}`,
+      plays: set.map((play) => {
+        const k = offenseKind(play);
+        return { play, tag: OFFENSE_KIND_LABEL[k], tagClass: k };
+      }),
+    }));
+  }
+  return GAME_DEFENSE_SETS.map((s) => ({ name: s.coverage, plays: s.plays.map((play) => ({ play, tag: defenseFormation(play), tagClass: 'formation' })) }));
+}
+
+const sheet = $('call-sheet');
+const track = $('cs-track');
+let sheetPage = 0;
+let sheetPages = 0;
+
+/** Just the play cards: the score and situation stay in the pill at the top of the 3D view. */
+function showSheet(_outcome: PlayOutcome | null) {
+  const over = game.over;
+  $('cs-over').hidden = !over;
+  $('cs-calls').hidden = over;
+  sheet.hidden = false;
+  if (!over) buildPages(callSets(game.offense === user));
+  sheet.classList.remove('up');
+  void sheet.offsetWidth; // restart the slide-up
+  sheet.classList.add('up');
+}
+
+function hideSheet() {
+  sheet.classList.remove('up');
+  sheet.hidden = true;
+}
+
+function buildPages(sets: CallSet[]) {
+  track.innerHTML = '';
+  sheetPages = sets.length;
+  sets.forEach((set) => {
+    const page = document.createElement('div');
+    page.className = 'cs-page';
+    for (const { play, tag, tagClass } of set.plays) {
+      const btn = document.createElement('button');
+      btn.className = 'cs-card';
+      const cv = document.createElement('canvas');
+      cv.width = 200;
+      cv.height = 120;
+      if ('type' in play) drawOffense(cv, play);
+      else drawDefense(cv, play);
+      const head = document.createElement('div');
+      head.className = 'cs-card-head';
+      head.innerHTML = `<i class="kind ${tagClass}"></i><b></b>`;
+      head.querySelector('i')!.textContent = tag;
+      head.querySelector('b')!.textContent = play.name;
+      btn.title = play.description;
+      btn.append(head, cv);
+      btn.onclick = () => callPlay(play);
+      page.append(btn);
+    }
+    track.append(page);
+  });
+  sheetPage = 0;
+  track.scrollLeft = 0;
+}
+
+function goToPage(i: number) {
+  sheetPage = (i + sheetPages) % sheetPages;
+  track.scrollTo({ left: sheetPage * track.clientWidth, behavior: 'smooth' });
+}
+
+track.addEventListener('scroll', () => {
+  const i = Math.round(track.scrollLeft / Math.max(1, track.clientWidth));
+  if (i >= 0 && i < sheetPages) sheetPage = i;
+});
+// A mouse wheel scrolls through the sets too, one set per notch.
+let wheelLock = 0;
+track.addEventListener(
+  'wheel',
+  (e) => {
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return; // trackpads already scroll sideways
+    e.preventDefault();
+    const now = performance.now();
+    if (now < wheelLock || Math.abs(e.deltaY) < 4) return;
+    wheelLock = now + 350;
+    goToPage(sheetPage + Math.sign(e.deltaY));
+  },
+  { passive: false },
+);
+$('cs-prev').onclick = () => goToPage(sheetPage - 1);
+$('cs-next').onclick = () => goToPage(sheetPage + 1);
+window.addEventListener('keydown', (e) => {
+  if (sheet.hidden || game.over) return;
+  if (e.key === 'ArrowRight') goToPage(sheetPage + 1);
+  else if (e.key === 'ArrowLeft') goToPage(sheetPage - 1);
+  else if (['1', '2', '3'].includes(e.key)) (track.children[sheetPage]?.children[Number(e.key) - 1] as HTMLElement | undefined)?.click();
+});
+$('back-3d').onclick = () => {
+  if (busy || game.over) return;
+  openView()
+    .then((v) => {
+      v.huddle(huddleSpec(game, false), true);
+      showSheet(null);
+    })
+    .catch((err) => alert(`Could not open the 3D view: ${(err as Error).message}`));
+};
+$('cs-final').onclick = () => {
+  view?.close();
+  showFinal();
+};
 
 function showFinal() {
   const w = winner(game);
@@ -525,4 +754,5 @@ $('again').onclick = startToss;
   state: () => game,
   callPlay: (i: number) => callPlay(game.offense === user ? GAME_OFFENSE[i] : GAME_DEFENSE[i]),
   startGame,
+  view: () => view,
 };
