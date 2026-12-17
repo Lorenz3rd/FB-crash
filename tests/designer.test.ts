@@ -216,6 +216,31 @@ describe('play designer: drawn plays in the simulation', () => {
     expect(drift / engaged).toBeGreaterThan(0.3);
   });
 
+  it('a blocker who reaches the end of his line with nobody there goes and finds someone to block', () => {
+    // A pass with Z's block drawn a few yards downfield into open space (a screen-style release):
+    // nobody is waiting at the end of his line, so he has to go get someone.
+    const slants = findOffense('quick-slants');
+    const play: OffensivePlay = {
+      ...slants,
+      id: 'z-release',
+      routes: { X: slants.routes!.X, RB: slants.routes!.RB },
+      reads: { X: 1, RB: 2 },
+      blockPaths: { Z: [{ dx: 4, y: 30 }] },
+    };
+    let plays = 0;
+    let blocked = 0;
+    for (const d of ['cover-1', 'cover-3', 'blitz']) {
+      for (let seed = 1; seed <= 30; seed++) {
+        const r = simulatePlay(offense, defense, play, findDefense(d), { seed, record: true });
+        if (r.duration < 2.2) continue; // long enough for him to get there
+        plays++;
+        if (r.frames!.some((f) => f.players.find((p) => p.slot === 'Z')!.engaged)) blocked++;
+      }
+    }
+    expect(plays).toBeGreaterThan(15);
+    expect(blocked).toBeGreaterThan(plays * 0.8);
+  });
+
   it('a motion man with a drawn block runs his line, finds someone to block, and never jumps', () => {
     // X motions in behind the line, then runs a drawn block up through the edge.
     const play: OffensivePlay = {
