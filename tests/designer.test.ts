@@ -229,9 +229,12 @@ describe('play designer: drawn plays in the simulation', () => {
     for (const d of ['cover-1', 'cover-3', 'blitz']) {
       for (let seed = 1; seed <= 20; seed++) {
         const r = simulatePlay(offense, defense, play, findDefense(d), { seed, record: true });
-        plays++;
         const xs = r.frames!.map((f) => ({ t: f.t, p: f.players.find((p) => p.slot === 'X')! }));
-        if (xs.some((x) => x.p.engaged)) blocked++;
+        // A sharp linebacker who jumps the run can make the stop before he gets there.
+        if (r.duration > 1.5) {
+          plays++;
+          if (xs.some((x) => x.p.engaged)) blocked++;
+        }
         for (let i = 1; i < xs.length; i++) {
           const dt = xs[i].t - xs[i - 1].t;
           if (dt < 0.01) continue;
