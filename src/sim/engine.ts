@@ -1780,6 +1780,9 @@ export class PlaySim {
     const cushion = d.pos.x - seen.x;
     if (cushion > 6) spot.x = Math.max(spot.x, d.pos.x);
     else if (seen.x - this.los > 7) spot.x = Math.max(spot.x, seen.x + 1.5); // deep: stay on top
+    // Shadow him a step off his body rather than run through him (that's a collision).
+    const off = sub(spot, target.pos);
+    if (len(off) < BODY.width + 0.2) spot = add(target.pos, scale(len(off) > 1e-3 ? norm(off) : norm(vec(0.6, inside)), BODY.width + 0.2));
     return this.hipTurn(d, target, this.track(d, spot, seenVel));
   }
 
@@ -1869,6 +1872,7 @@ export class PlaySim {
             runner.vel = scale(runner.vel, 0.35); // loses his momentum
           }
         }
+        if (first) this.bump(a, b, n);
         const push = (minGap - l) / 2;
         // Engaged players are anchored in their block, so the free player gives way.
         const wa = a.engagedWith ? 0 : b.engagedWith ? 2 : 1;
@@ -1876,6 +1880,41 @@ export class PlaySim {
         a.pos = sub(a.pos, scale(n, push * wa));
         b.pos = add(b.pos, scale(n, push * wb));
       }
+    }
+  }
+
+  /**
+   * Two bodies run into each other: they stop closing on each other (the heavier, stronger
+   * one gives up less), and a real hit costs both of them speed and a stumble, so nobody
+   * slides around a man at full speed. A blocker meeting a defender is a block, not a bump,
+   * and someone locked in a block is anchored.
+   */
+  private bump(a: SimPlayer, b: SimPlayer, n: Vec) {
+    if ((this.isBlocker(a) && b.side === 'def' && !b.engagedWith) || (this.isBlocker(b) && a.side === 'def' && !a.engagedWith)) return;
+    // Blockers working past each other (pulls, climbs, drawn blocks) move as a unit.
+    const c = this.carrier();
+    if (a.side === 'off' && b.side === 'off' && a !== c && b !== c) return;
+    // A pressed receiver getting off the line: the jam at the snap already covers that contact.
+    const covers = (d: SimPlayer, r: SimPlayer) => d.assignment?.kind === 'man' && d.assignment.target === r.slot;
+    if (this.t < 1.2 && (covers(a, b) || covers(b, a))) return;
+    const closing = -dot(sub(b.vel, a.vel), n); // yards/s they're coming together
+    if (closing < 0.5) return;
+    const mass = (p: SimPlayer) => (p.engagedWith ? 1e6 : 0.6 + p01(p.s.strength));
+    const ma = mass(a);
+    const mb = mass(b);
+    const j = closing / (1 / ma + 1 / mb);
+    a.vel = sub(a.vel, scale(n, j / ma));
+    b.vel = add(b.vel, scale(n, j / mb));
+    // A hard hit knocks both off stride; the lighter man takes more of it.
+    if (closing < 2) return;
+    for (const [p, share] of [
+      [a, mb / (ma + mb)],
+      [b, ma / (ma + mb)],
+    ] as const) {
+      if (p.engagedWith) continue;
+      const loss = clamp((closing - 1.5) * 0.08 * share * 2, 0, 0.5);
+      p.vel = scale(p.vel, 1 - loss);
+      p.slowUntil = Math.max(p.slowUntil, this.t + clamp(closing * 0.04 * share * 2, 0.1, 0.35));
     }
   }
 

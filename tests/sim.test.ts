@@ -209,7 +209,7 @@ describe('QB scrambles', () => {
     const out = [];
     for (const off of OFFENSIVE_PLAYS.filter((p) => p.type === 'pass'))
       for (const d of ['blitz', 'cover-1', 'cover-3'])
-        for (let seed = 1; seed <= 25; seed++) out.push(simulatePlay(o, defense, off, findDefense(d), { seed }));
+        for (let seed = 1; seed <= 40; seed++) out.push(simulatePlay(o, defense, off, findDefense(d), { seed }));
     return out;
   };
   const scrambled = (r: { events: { text: string }[] }) => r.events.some((e) => e.text.startsWith('QB scrambles'));

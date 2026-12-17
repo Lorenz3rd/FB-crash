@@ -79,6 +79,15 @@ export interface Choreography {
   endVel: Map<string, { vx: number; vy: number }>;
   /** Who holds the ball in each frame (index matches frames). */
   carriers: (string | undefined)[];
+  /** Hand-fight flashes drawn between a defender and his blocker on each shed attempt. */
+  clashes: Clash[];
+}
+
+export interface Clash {
+  t: number;
+  defender: string;
+  blocker?: string;
+  won: boolean;
 }
 
 export const RAGDOLL_DT = 1 / 60;
@@ -178,6 +187,7 @@ export function choreograph(result: PlayResult): Choreography {
   };
   // Defender facing the offense: his right hand is on the sim's "left" (low y) side.
   const moveDir = (move: string) => (move === 'left' ? 1 : -1);
+  const clashes: Clash[] = [];
   for (let i = 1; i <= last; i++) {
     for (const d of frames[i].players) {
       if (d.side !== 'def') continue;
@@ -189,18 +199,19 @@ export function choreograph(result: PlayResult): Choreography {
         // A press jam on a receiver isn't a block shed.
         if (blocker && (blocker.slot === 'X' || blocker.slot === 'Z')) continue;
         const dir = moveDir(d.shed.move);
+        clashes.push({ t, defender: d.id, blocker: blocker?.id, won: d.shed.won });
         if (d.shed.won) {
           if (d.shed.move === 'bull') {
-            add(d.id, 'bull', t - 0.15, t + 0.4);
-            add(blocker?.id, 'trucked', t, t + 0.8);
+            add(d.id, 'bull', t - 0.25, t + 0.55);
+            add(blocker?.id, 'trucked', t, t + 0.9);
           } else {
-            add(d.id, 'swim', t - 0.15, t + 0.4, dir);
-            add(blocker?.id, 'beaten', t + 0.05, t + 0.65, -dir);
+            add(d.id, 'swim', t - 0.25, t + 0.55, dir);
+            add(blocker?.id, 'beaten', t + 0.05, t + 0.8, -dir);
           }
         } else {
           // Stuffed: hands fight, he stays locked up and resets before trying again.
-          add(d.id, d.shed.move === 'bull' ? 'bullStuffed' : 'swimStuffed', t - 0.1, t + 0.45, dir);
-          add(blocker?.id, 'anchor', t - 0.05, t + 0.4, -dir);
+          add(d.id, d.shed.move === 'bull' ? 'bullStuffed' : 'swimStuffed', t - 0.2, t + 0.6, dir);
+          add(blocker?.id, 'anchor', t - 0.05, t + 0.55, -dir);
         }
         continue;
       }
@@ -285,7 +296,7 @@ export function choreograph(result: PlayResult): Choreography {
     ragdolls.set(tackler.id, fall(tackler, dv, dv, 'dive', duration, hash(tackler.id + result.seed)));
   }
 
-  return { total: duration + POST_PLAY, actions, ragdolls, endVel, carriers };
+  return { total: duration + POST_PLAY, actions, ragdolls, endVel, carriers, clashes };
 }
 
 /**

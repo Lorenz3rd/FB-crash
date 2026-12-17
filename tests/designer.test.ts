@@ -167,14 +167,17 @@ describe('play designer: drawn plays in the simulation', () => {
     const deep = findOffense('deep-shot');
     const { RB: _, ...rest } = deep.routes!;
     const maxProtect: OffensivePlay = { ...deep, routes: rest, reads: { Z: 1, X: 2 } };
-    const sacks = (play: OffensivePlay) => {
+    // Quick sacks (inside 3 s) are the ones an extra blocker stops. Every rusher still gets
+    // home by his fourth shed try (about 4.5 s) however many blockers stay in.
+    const quickSacks = (play: OffensivePlay) => {
       let n = 0;
-      for (let seed = 1; seed <= 250; seed++) if (simulatePlay(offense, defense, play, findDefense('blitz'), { seed }).kind === 'sack') n++;
+      for (let seed = 1; seed <= 250; seed++) {
+        const r = simulatePlay(offense, defense, play, findDefense('blitz'), { seed });
+        if (r.kind === 'sack' && r.duration < 3) n++;
+      }
       return n;
     };
-    // (Every rusher gets through by his fourth shed try, about 4.5 s in, however many blockers
-    // stay in, so max protect mostly buys the early downs, not the late ones.)
-    expect(sacks(maxProtect)).toBeLessThan(sacks(deep) * 0.85);
+    expect(quickSacks(maxProtect)).toBeLessThan(quickSacks(deep) * 0.6);
   });
 
   it('receivers with a route on a run play run it instead of blocking', () => {
