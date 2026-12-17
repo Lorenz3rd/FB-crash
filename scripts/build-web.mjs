@@ -9,6 +9,7 @@ mkdirSync('site', { recursive: true });
 await build({ entryPoints: ['web/main.ts', 'web/game.ts'], bundle: true, minify: true, format: 'esm', splitting: true, target: 'es2020', outdir: 'site', chunkNames: 'chunks/[name]-[hash]' });
 cpSync('web/style.css', 'site/style.css');
 cpSync('web/game.css', 'site/game.css');
+cpSync('web/fonts', 'site/fonts', { recursive: true });
 // Tag scripts and stylesheets with the build time so browsers fetch the new build instead of a cached one.
 const v = Date.now().toString(36);
 const tag = (html) => html.replace(/(href|src)="([\w-]+\.(?:css|js))"/g, `$1="$2?v=${v}"`);
