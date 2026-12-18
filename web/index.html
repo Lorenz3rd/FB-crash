@@ -37,16 +37,13 @@
       <button class="back" data-go="exhibition">← Back</button>
       <h2>Customize rosters</h2>
     </div>
-    <p class="hint">Change any position's stats (0 to 100). Changed values are outlined. The changes stay for every game until you reset them or reload the page.</p>
+    <p class="hint">Each team is seven characters who play both offense and defense with the same stats. Change any stat (0 to 100). Changed values are outlined. The changes stay for every game until you reset them or reload the page.</p>
     <div class="tabs" id="roster-tabs">
       <button data-team="home" class="active">Your team</button>
       <button data-team="away">CPU team</button>
       <button id="roster-reset" class="small">Reset this team to defaults</button>
     </div>
-    <h3>Offense</h3>
-    <div class="table-wrap"><table id="roster-off"></table></div>
-    <h3>Defense</h3>
-    <div class="table-wrap"><table id="roster-def"></table></div>
+    <div class="table-wrap"><table id="roster-team"></table></div>
     <div class="page-foot"><button class="big primary" id="confirm-rosters">✔ Confirm rosters and start</button></div>
   </div>
 </section>

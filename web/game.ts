@@ -6,13 +6,9 @@
  * this file is only the screens.
  */
 import {
-  DefenseLineup,
   DefensivePlay,
   DEF_SLOTS,
   FIELD,
-  makeDefense,
-  makeOffense,
-  OffenseLineup,
   OffensivePlay,
   OFF_SLOTS,
   PlayResult,
@@ -34,6 +30,7 @@ import {
   totalDrives,
   winner,
 } from '../src/game/exhibition';
+import { defaultTeam, lineups, Team } from '../src/game/team';
 import type { GameView, HuddleSpec, TeamColors } from './replay3d';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -56,13 +53,18 @@ const TEAM_COLORS: Record<TeamId, TeamColors> = {
 };
 const user: TeamId = 'home';
 
-interface Roster {
-  off: OffenseLineup;
-  def: DefenseLineup;
-}
-const defaultRoster = (team: TeamId): Roster => ({ off: makeOffense(team.toUpperCase()), def: makeDefense(team.toUpperCase()) });
-const rosters: Record<TeamId, Roster> = { home: defaultRoster('home'), away: defaultRoster('away') };
-const defaults = { off: makeOffense('X'), def: makeDefense('X') };
+/** Each team is seven characters who play both offense and defense (see src/game/team.ts). */
+const newTeam = (team: TeamId) => defaultTeam(team.toUpperCase());
+const teams: Record<TeamId, Team> = { home: newTeam('home'), away: newTeam('away') };
+const rosters = {
+  get home() {
+    return lineups(teams.home);
+  },
+  get away() {
+    return lineups(teams.away);
+  },
+};
+const defaults = defaultTeam('X');
 
 // ---------------------------------------------------------------- roster editor
 
@@ -77,51 +79,37 @@ const STAT_LABELS: Record<StatKey, string> = {
   tackle: 'Tackle',
   block: 'Block',
 };
-const POSITION_NAMES: Record<string, string> = {
-  QB: 'Quarterback',
-  RB: 'Running back',
-  C: 'Center',
-  LG: 'Left guard',
-  RG: 'Right guard',
-  X: 'Receiver (X)',
-  Z: 'Receiver (Z)',
-  DL1: 'D-line 1',
-  DL2: 'D-line 2',
-  LB1: 'Linebacker 1',
-  LB2: 'Linebacker 2',
-  CB1: 'Corner 1',
-  CB2: 'Corner 2',
-  S: 'Safety',
-};
 
 let rosterTeam: TeamId = 'home';
 
-function statTable(table: HTMLTableElement, lineup: Record<string, { stats: Record<StatKey, number> }>, base: typeof lineup, slots: readonly string[]) {
+function statTable(table: HTMLTableElement, team: Team) {
   table.innerHTML = '';
   const head = table.insertRow();
-  head.append(Object.assign(document.createElement('th'), { textContent: 'Position' }));
+  for (const t of ['Character', 'Offense', 'Defense']) head.append(Object.assign(document.createElement('th'), { textContent: t }));
   for (const k of STAT_KEYS) head.append(Object.assign(document.createElement('th'), { textContent: STAT_LABELS[k] }));
-  for (const slot of slots) {
+  team.forEach((c, i) => {
+    const base = defaults[i].stats;
     const row = table.insertRow();
-    row.insertCell().textContent = POSITION_NAMES[slot] ?? slot;
+    row.insertCell().textContent = c.name;
+    row.insertCell().textContent = c.off;
+    row.insertCell().textContent = c.def;
     for (const k of STAT_KEYS) {
-      const input = Object.assign(document.createElement('input'), { type: 'number', min: '0', max: '100', value: String(lineup[slot].stats[k]) });
-      const mark = () => input.classList.toggle('changed', Number(input.value) !== base[slot].stats[k]);
+      const input = Object.assign(document.createElement('input'), { type: 'number', min: '0', max: '100', value: String(c.stats[k]) });
+      const mark = () => input.classList.toggle('changed', Number(input.value) !== base[k]);
       mark();
       input.oninput = () => {
-        lineup[slot].stats[k] = Math.max(0, Math.min(100, Number(input.value) || 0));
+        c.stats[k] = Math.max(0, Math.min(100, Number(input.value) || 0));
         mark();
       };
-      input.onchange = () => (input.value = String(lineup[slot].stats[k]));
+      input.onchange = () => (input.value = String(c.stats[k]));
       row.insertCell().append(input);
     }
-  }
+  });
 }
 
 function renderRosters() {
   for (const b of document.querySelectorAll<HTMLElement>('#roster-tabs [data-team]')) b.classList.toggle('active', b.dataset.team === rosterTeam);
-  statTable($('roster-off'), rosters[rosterTeam].off, defaults.off, OFF_SLOTS);
-  statTable($('roster-def'), rosters[rosterTeam].def, defaults.def, DEF_SLOTS);
+  statTable($('roster-team'), teams[rosterTeam]);
 }
 for (const b of document.querySelectorAll<HTMLElement>('#roster-tabs [data-team]')) {
   b.onclick = () => {
@@ -130,7 +118,7 @@ for (const b of document.querySelectorAll<HTMLElement>('#roster-tabs [data-team]
   };
 }
 $('roster-reset').onclick = () => {
-  rosters[rosterTeam] = defaultRoster(rosterTeam);
+  teams[rosterTeam] = newTeam(rosterTeam);
   renderRosters();
 };
 document.querySelector<HTMLElement>('[data-go=rosters]')!.addEventListener('click', renderRosters);
@@ -243,7 +231,7 @@ function drawStrip() {
   const ez = 30;
   const X = (yd: number) => ez + (yd / FIELD.length) * (W - ez * 2);
   g.clearRect(0, 0, W, H);
-  g.fillStyle = '#3f8f3f';
+  g.fillStyle = '#4fbf45';
   g.fillRect(ez, 0, W - ez * 2, H);
   const offColor = game.offense === 'home' ? '#2b5bd7' : '#c8322e';
   const defColor = game.offense === 'home' ? '#c8322e' : '#2b5bd7';
@@ -311,7 +299,7 @@ const y2x = (y: number) => DIAG.x0 + y * DIAG.s;
 
 function diagBase(cv: HTMLCanvasElement) {
   const g = cv.getContext('2d')!;
-  g.fillStyle = '#3f8f3f';
+  g.fillStyle = '#4fbf45';
   g.fillRect(0, 0, DIAG.w, DIAG.h);
   g.strokeStyle = 'rgba(255,255,255,.18)';
   for (let dx = -5; dx <= 20; dx += 5) {
