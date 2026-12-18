@@ -74,3 +74,16 @@ export const BODY = {
   width: 1,
   height: 2,
 } as const;
+
+/**
+ * Neutral zone: before the snap every player's front edge sits a quarter yard off the ball
+ * on his side, except the center, who is right on it. That leaves half a yard between the
+ * two lines. Spots are body centres, so these are the closest a player's centre can be to
+ * the line of scrimmage (offense negative, defense positive).
+ */
+export const NEUTRAL_ZONE = 0.25;
+export const CENTER_MAX_DX = -BODY.width / 2;
+export const OFF_MAX_DX = -(BODY.width / 2 + NEUTRAL_ZONE);
+export const DEF_MIN_DX = BODY.width / 2 + NEUTRAL_ZONE;
+/** Furthest forward an offensive player can line up (only the center is on the ball). */
+export const offMaxDx = (slot: string) => (slot === 'C' ? CENTER_MAX_DX : OFF_MAX_DX);

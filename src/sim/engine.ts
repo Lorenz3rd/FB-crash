@@ -1,6 +1,6 @@
 import { DefAssignment, DefensivePlay, OffensivePlay, readOrder } from './plays';
 import { Rng } from './rng';
-import { BODY, DEF_SLOTS, DefenseLineup, DefSlot, FIELD, OFF_SLOTS, OffenseLineup, OffSlot, PlayerDef, Attributes } from './types';
+import { BODY, DEF_MIN_DX, OFF_MAX_DX, offMaxDx, DEF_SLOTS, DefenseLineup, DefSlot, FIELD, OFF_SLOTS, OffenseLineup, OffSlot, PlayerDef, Attributes } from './types';
 import { deriveAttributes } from './attributes';
 import { add, clamp, clampLen, dist, dot, distToSegment, fromAngle, len, lerp, norm, scale, sub, Vec, vec } from './vec';
 
@@ -410,7 +410,7 @@ export class PlaySim {
     const { los } = this;
     for (const slot of OFF_SLOTS) {
       const spot = this.offPlay.formation[slot];
-      const sp = this.makePlayer(slot, 'off', this.offense[slot], vec(los + spot.dx, spot.y));
+      const sp = this.makePlayer(slot, 'off', this.offense[slot], vec(los + Math.min(offMaxDx(slot), spot.dx), spot.y));
       // Run plays: receivers can run decoy routes; the back follows rbPath instead.
       const route = this.offPlay.type === 'pass' || slot !== (this.offPlay.carrier ?? 'RB') ? this.offPlay.routes?.[slot] : undefined;
       if (route) {
@@ -424,7 +424,7 @@ export class PlaySim {
       const y = a.over ? this.p(a.over).pos.y : a.y ?? FIELD.center;
       // Defenders never line up in exactly the same spot twice.
       const jitter = vec(this.rng.normal(0, 0.4), this.rng.normal(0, 0.4));
-      const sp = this.makePlayer(slot, 'def', this.defense[slot], vec(los + Math.max(0.6, a.dx + jitter.x), y + jitter.y));
+      const sp = this.makePlayer(slot, 'def', this.defense[slot], vec(los + Math.max(DEF_MIN_DX, a.dx + jitter.x), y + jitter.y));
       sp.assignment = this.defPlay.assignments[slot];
       const deep = sp.assignment.kind === 'zone' && sp.assignment.deep;
       sp.readAt = this.offPlay.type === 'run' ? this.runReadTime(sp, !!deep, los) : 0.2 + (1 - p01(sp.s.awareness)) * 0.6 + (deep ? 0.35 : 0);
@@ -558,7 +558,7 @@ export class PlaySim {
     const m = this.offPlay.motion;
     if (!m?.path.length) return;
     const mover = this.p(m.slot);
-    const path = m.path.map((p) => vec(this.los + p.dx, p.y));
+    const path = m.path.map((p) => vec(this.los + Math.min(OFF_MAX_DX, p.dx), p.y));
     const shadow = this.defenders().find((d) => d.assignment?.kind === 'man' && d.assignment.target === m.slot);
     const offsetX = shadow ? shadow.pos.x - mover.pos.x : 0;
     let idx = 0;
@@ -574,7 +574,7 @@ export class PlaySim {
       const to = sub(path[idx], mover.pos);
       step(mover, scale(norm(to), jog), jog);
       if (shadow) {
-        const spot = vec(this.los + Math.max(0.6, mover.pos.x - this.los + offsetX), mover.pos.y);
+        const spot = vec(this.los + Math.max(DEF_MIN_DX, mover.pos.x - this.los + offsetX), mover.pos.y);
         step(shadow, this.steer(shadow, spot, 0.9), shadow.maxSpeed);
       }
       for (const p of this.players) if (p !== mover && p !== shadow) p.vel = vec(0, 0);

@@ -114,11 +114,11 @@ export function defaultFormation(): Record<OffSlot, Spot> {
   return {
     QB: { dx: -4.5, y: 20 },
     RB: { dx: -5, y: 21.8 },
-    C: { dx: -0.6, y: 20 },
-    LG: { dx: -0.6, y: 17.6 },
-    RG: { dx: -0.6, y: 22.4 },
-    X: { dx: -0.6, y: 6 },
-    Z: { dx: -0.6, y: 34 },
+    C: { dx: -0.5, y: 20 },
+    LG: { dx: -0.75, y: 17.6 },
+    RG: { dx: -0.75, y: 22.4 },
+    X: { dx: -0.75, y: 6 },
+    Z: { dx: -0.75, y: 34 },
   };
 }
 
@@ -127,6 +127,8 @@ export function emptyDiagram(name = 'New Play'): PlayDiagram {
 }
 
 const r1 = (n: number) => Math.round(n * 10) / 10 + 0; // + 0 turns -0 into 0
+/** Formation depth to the nearest 0.05 yd, so the quarter-yard neutral zone (-0.75) survives a round trip. */
+const rDx = (n: number) => Math.round(n * 20) / 20 + 0;
 
 /** Players who block on this diagram even without drawing an arrow. */
 export function impliedBlockers(d: PlayDiagram): OffSlot[] {
@@ -257,7 +259,7 @@ const slugify = (s: string) =>
 /** Turn a drawing into playbook data the simulation runs. */
 export function toPlay(d: PlayDiagram): OffensivePlay {
   const type = playType(d);
-  const formation = Object.fromEntries(OFF_SLOTS.map((s) => [s, { dx: r1(d.formation[s].dx), y: r1(d.formation[s].y) }])) as Record<OffSlot, Spot>;
+  const formation = Object.fromEntries(OFF_SLOTS.map((s) => [s, { dx: rDx(d.formation[s].dx), y: r1(d.formation[s].y) }])) as Record<OffSlot, Spot>;
   const play: OffensivePlay = {
     id: d.id || slugify(d.name),
     name: d.name.trim() || 'Designed Play',
