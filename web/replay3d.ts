@@ -14,7 +14,7 @@
 import * as THREE from 'three';
 import type { Frame, FramePlayer, PlayResult } from '../src/sim';
 import { BODY, FIELD } from '../src/sim';
-import { Action, choreograph, Choreography, ragdollAt } from './anim';
+import { Action, choreograph, Choreography, looseBallAt, ragdollAt } from './anim';
 
 // ---------------------------------------------------------------- look & feel
 
@@ -558,8 +558,11 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
       case 'catch':
       case 'reach':
         return { armL: 2.7, armR: 2.7, armLx: 0.25, armRx: 0.25, lean: 0.05, lift: a.kind === 'reach' ? 0.25 * arc : 0.1 * arc };
-      case 'swat':
-        return { armR: 3.0, armRx: 0.3, armL: 1.0, lift: 0.3 * arc };
+      case 'swat': {
+        // Get the hand up into the passing lane, then chop down through the ball.
+        const chop = smooth(0.5, 0.7, u);
+        return { armR: lerp(3.1, 0.5, chop), armRx: 0.3 * (1 - chop), armL: 1.0, lean: -0.35 * chop, lift: 0.35 * arc };
+      }
       case 'juke':
         return { roll: a.dir * 0.55 * arc, twist: a.dir * 0.7 * Math.sin(2 * Math.PI * u), armLx: 0.7 * arc, armRx: 0.4 * arc, legL: 0.5 * a.dir * arc, legR: -0.5 * a.dir * arc, lift: 0.12 * arc };
       case 'whiff': {
@@ -744,8 +747,12 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     separateBodies(time);
     drawClashes(time);
 
-    // Ball: in the carrier's hand, otherwise the recorded flight.
-    if (carrierId) {
+    // Ball: bouncing loose after an incompletion, in the carrier's hand, or the recorded flight.
+    const loose = plan.looseBall && time >= plan.looseBall.t0 ? looseBallAt(plan.looseBall, time) : null;
+    if (loose) {
+      ball.position.set(loose.x, loose.z, loose.y);
+      ball.rotation.set(loose.rx, loose.ry, loose.rz, 'YZX');
+    } else if (carrierId) {
       const c = chars.get(carrierId)!;
       c.root.updateMatrixWorld(true);
       c.ballAnchor.getWorldPosition(ball.position);
