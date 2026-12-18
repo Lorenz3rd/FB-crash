@@ -87,6 +87,23 @@ describe('stats drive outcomes', () => {
   });
 });
 
+describe('QB arm', () => {
+  it('a stronger QB gets the ball there sooner', () => {
+    const flight = (strength: number) => {
+      const o = withStats(smartOffense, ['QB'], { strength });
+      const times: number[] = [];
+      for (let seed = 1; seed <= 60; seed++) {
+        const r = simulatePlay(o, defense, findOffense('quick-slants'), findDefense('cover-3'), { seed, record: true });
+        const thrown = r.events.find((e) => e.text.startsWith('QB throws'));
+        const caught = r.events.find((e) => /makes the catch|broken up|drops it|intercept/i.test(e.text));
+        if (thrown && caught) times.push(caught.t - thrown.t);
+      }
+      return times.reduce((a, b) => a + b, 0) / times.length;
+    };
+    expect(flight(95)).toBeLessThan(flight(20));
+  });
+});
+
 describe('offensive insight', () => {
   const N = 400;
   const physical = (v: number) => ({ speed: v, agility: v, strength: v });
