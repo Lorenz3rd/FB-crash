@@ -136,6 +136,8 @@ function textTexture(text: string, w: number, h: number, color: string, size: nu
 interface Character {
   root: THREE.Group;
   body: THREE.Group;
+  /** Everything above the hips, pivoting at the waist (so blockers bend over, not tip from the ankles). */
+  upper: THREE.Group;
   legL: THREE.Object3D;
   legR: THREE.Object3D;
   armL: THREE.Object3D;
@@ -244,6 +246,14 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
   head.add(face, helmet, stripe, mask);
   body.add(head);
 
+  // Waist pivot: move the torso, arms and head onto a group at hip height.
+  const upper = new THREE.Group();
+  upper.position.y = WAIST;
+  body.updateMatrixWorld(true);
+  body.add(upper);
+  upper.updateMatrixWorld(true);
+  for (const child of [...body.children]) if (child !== legL && child !== legR && child !== upper) upper.attach(child);
+
   // Ring on the ground: white while blocking or being blocked.
   const ring = new THREE.Mesh(new THREE.RingGeometry(W * 0.5, W * 0.62, 24), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0 }));
   ring.rotation.x = -Math.PI / 2;
@@ -252,7 +262,7 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
 
   const heading = p.side === 'off' ? 0 : Math.PI;
   root.rotation.y = heading;
-  return { root, body, legL, legR, armL, armR, ring, ballAnchor, phase: (index * 1.7) % (Math.PI * 2), heading };
+  return { root, body, upper, legL, legR, armL, armR, ring, ballAnchor, phase: (index * 1.7) % (Math.PI * 2), heading };
 }
 
 function buildBall() {
@@ -353,11 +363,18 @@ export function openGameView(opts: Replay3DOptions = {}): GameView {
 }
 
 const HUDDLE_R = 1.75; // yards from the middle of a huddle to each player
-const STAND: Pose = { lean: 0, roll: 0, twist: 0, lift: 0, armL: 0, armR: 0, armLx: 0.08, armRx: 0.08, legL: 0, legR: 0 };
+/** Hip height in yards: where the upper body bends. */
+const WAIST = BODY.height * 0.42;
+const STAND: Pose = { bend: 0, lean: 0, roll: 0, twist: 0, lift: 0, armL: 0, armR: 0, armLx: 0.08, armRx: 0.08, legL: 0, legR: 0 };
 
 /** Joint angles for one character. lean < 0 tips forward; arm/leg > 0 swings forward; armLx/armRx raise the arm out sideways. */
 interface Pose {
+  /** Bend at the waist (< 0 forward). */
+  bend: number;
+  /** Tip of the whole body from the feet (< 0 forward). */
   lean: number;
+  /** Lean of the upper body to the side at the waist (< 0 toward the player's left). */
+  bendSide?: number;
   roll: number;
   twist: number;
   lift: number;
@@ -624,8 +641,20 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     return smooth(0, 0.18, u) * (1 - smooth(0.78, 1, u));
   }
 
+  // Bend that brings the front of the shoulder pads to the midpoint between two blockers.
+  const PAD_HALF = 0.27; // half the depth of the shoulder pads, front to back
+  const SHOULDER = BODY.height * 0.7 - WAIST; // waist to shoulders
+  const HEAD_SLIDE = 0.28;
+  function contactBend(id: string, me: FramePlayer, frame: Map<string, FramePlayer>) {
+    let d = Infinity;
+    for (const o of frame.values()) if (o.engaged && o.side !== me.side && o.id !== id) d = Math.min(d, Math.hypot(o.x - me.x, o.y - me.y));
+    if (!Number.isFinite(d) || d > 2) return 0.3;
+    return Math.asin(Math.max(0, Math.min(0.95, (d / 2 - PAD_HALF) / SHOULDER)));
+  }
+
   function applyPose(c: Character, p: Pose) {
     c.body.rotation.set(p.roll, p.twist, p.lean);
+    c.upper.rotation.set(p.bendSide ?? 0, 0, p.bend);
     c.body.position.y = p.lift;
     c.armL.rotation.set(p.armLx, 0, p.armL);
     c.armR.rotation.set(-p.armRx, 0, p.armR);
@@ -657,6 +686,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
         c.root.rotation.y = rag.heading;
         c.heading = rag.heading;
         applyPose(c, {
+          bend: 0,
           lean: rag.forward ? -r.tilt : r.tilt,
           roll: 0,
           twist: 0,
@@ -711,6 +741,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
       const swing = Math.min(1, speed / 7) * 0.9;
       const s = Math.sin(c.phase);
       const pose: Pose = {
+        bend: 0,
         lean: -Math.min(0.25, speed * 0.025),
         roll: 0,
         twist: 0,
@@ -722,10 +753,13 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
         legL: s * swing,
         legR: -s * swing,
       };
+      // Blocking (or being blocked): feet stay planted on their spot, and the player bends at
+      // the waist just far enough that his shoulders meet his opponent's, hands on the shoulders.
+      const contact = engaged ? contactBend(id, pa, ma) : 0;
       if (engaged) {
-        // Blocking (or being blocked): low, wide, hands into the chest, jostling.
         const jostle = Math.sin(time * 9 + c.phase) * 0.12;
-        Object.assign(pose, { lean: -0.42 + jostle * 0.3, armL: 1.35 + jostle, armR: 1.35 - jostle, armLx: 0.15, armRx: 0.15, legL: 0.38, legR: -0.32, lift: 0 });
+        // Heads go to each player's own left so the big helmets slide past each other.
+        Object.assign(pose, { lean: 0, bend: -contact + jostle * 0.08, bendSide: -HEAD_SLIDE, armL: 1.25 + jostle, armR: 1.25 - jostle, armLx: 0.5, armRx: 0.5, legL: 0.38, legR: -0.32, lift: 0 });
       }
       if (carrierId === id) Object.assign(pose, { armR: 0.55, armRx: -0.15 });
 
@@ -735,7 +769,14 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
         const u = (time - act.t0) / (act.t1 - act.t0);
         const w = envelope(act, u);
         const target = actionPose(act, u, time);
-        for (const k of Object.keys(target) as (keyof Pose)[]) pose[k] = lerp(pose[k], target[k]!, w);
+        if (SHED_KINDS.has(act.kind) && target.lean !== undefined) {
+          // Hand fighting happens at the waist too. While still locked up, don't bend
+          // further than shoulder contact (plus a little push), so bodies don't pass through.
+          const limit = engaged ? contact + 0.12 : 1.1;
+          target.bend = target.lean < 0 ? -Math.min(-target.lean, limit) : target.lean;
+          delete target.lean;
+        }
+        for (const k of Object.keys(target) as (keyof Pose)[]) pose[k] = lerp(pose[k] ?? 0, target[k]!, w);
       }
       applyPose(c, pose);
       const ringMat = c.ring.material as THREE.MeshBasicMaterial;
@@ -784,6 +825,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   /** Read back the joint angles a character is drawn with right now. */
   function currentPose(c: Character): Pose {
     return {
+      bend: c.upper.rotation.z,
       roll: c.body.rotation.x,
       twist: c.body.rotation.y,
       lean: c.body.rotation.z,
@@ -799,7 +841,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
 
   const blend = (a: Pose, b: Pose, k: number): Pose => {
     const out = { ...a };
-    for (const key of Object.keys(a) as (keyof Pose)[]) out[key] = lerp(a[key], b[key], k);
+    for (const key of Object.keys(a) as (keyof Pose)[]) out[key] = lerp(a[key] ?? 0, b[key] ?? 0, k);
     return out;
   };
 
@@ -833,6 +875,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
       const swing = Math.min(1, speed / 7) * 0.9;
       const s = Math.sin(c.phase);
       let pose: Pose = {
+        bend: 0,
         lean: -Math.min(0.25, speed * 0.025),
         roll: 0,
         twist: 0,
