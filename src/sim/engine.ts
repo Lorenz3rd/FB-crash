@@ -204,6 +204,8 @@ const BACKPEDAL = 0.5;
 /** Extra time (s) a trailing defender needs to get around the receiver to a ball thrown in front of him. */
 const TRAIL = 0.3;
 const BRAKE = 1.5;
+/** Throwaways are switched off for now: a QB who would throw it away scrambles instead. */
+const THROW_AWAYS = false;
 /** A turn sharper than this (about 35 degrees) is a planted cut rather than a curve. */
 const CUT_COS = 0.82;
 /**
@@ -1004,8 +1006,8 @@ export class PlaySim {
 
     const reads = this.readOrder();
     if (!reads.length) {
-      // Nobody out on a route: he holds it, then throws it away.
-      if (this.t > readStart + 1.5) this.throwAway(qb);
+      // Nobody out on a route: he holds it, then gives up on the pass.
+      if (this.t > readStart + 1.5) this.giveUpOnPass(qb);
       return;
     }
     const readTime = 0.75 - p01(qb.s.awareness) * 0.35;
@@ -1057,13 +1059,13 @@ export class PlaySim {
     const best = options.reduce((a, b) => (perceived(b) > perceived(a) ? b : a));
     if (pressured) {
       if (perceived(best) > -0.6) return this.throwBall(qb, best, true);
-      // Smart QBs throw it away instead of taking the sack.
-      if (pressure < 0.15 && this.rng.chance(optimalChance(qb.s.offensiveInsight) * 0.15)) return this.throwAway(qb);
+      // Smart QBs get out of there instead of taking the sack.
+      if (pressure < 0.15 && this.rng.chance(optimalChance(qb.s.offensiveInsight) * 0.15)) return this.giveUpOnPass(qb);
       return;
     }
     if (readIdx >= reads.length) {
       if (perceived(best) > -0.4) return this.throwBall(qb, best, false);
-      if (this.t > readStart + reads.length * readTime + 0.8) return this.throwAway(qb);
+      if (this.t > readStart + reads.length * readTime + 0.8) return this.giveUpOnPass(qb);
     }
   }
 
@@ -1165,9 +1167,14 @@ export class PlaySim {
       return this.throwBall(qb, best, true);
     }
     if (!look) return;
-    // Running out of field (or time) with nothing open and no lane: smart QBs throw it away.
+    // Running out of field (or time) with nothing open and no lane: with throwaways off he
+    // turns it upfield at the edge rather than stand there; otherwise smart QBs throw it away.
     const out = this.t - this.scramble!.since;
     const nearEdge = dist(qb.pos, this.scramble!.spot) < 1.5;
+    if (!THROW_AWAYS) {
+      if (nearEdge) return this.takeOff(qb);
+      return;
+    }
     if ((nearEdge || out > 2.5) && this.rng.chance(optimalChance(qb.s.offensiveInsight))) return this.throwAway(qb);
   }
 
@@ -1314,6 +1321,12 @@ export class PlaySim {
     this.airYards = Math.round((landing.x - this.los) * 10) / 10;
     this.log(`QB throws to ${this.label(o.receiver)}${pressured ? ' under pressure' : ''} (${this.airYards} air yards)`);
     for (const d of this.defenders()) d.reactAt = this.t + this.reaction(d) + 0.1;
+  }
+
+  /** Nothing to throw to (or about to be sacked): throw it away, or scramble while throwaways are off. */
+  private giveUpOnPass(qb: SimPlayer) {
+    if (THROW_AWAYS) return this.throwAway(qb);
+    if (!this.scramble) this.startScramble(qb);
   }
 
   private throwAway(qb: SimPlayer) {
