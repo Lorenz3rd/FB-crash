@@ -104,6 +104,8 @@ interface SimPlayer {
   nextShedAt: number;
   /** Shed moves tried in this block so far (each one is likelier to work than the last). */
   shedTries: number;
+  /** The current surge in his block: which way the pair is being moved, how hard, and until when. */
+  push: { dir: Vec; speed: number; until: number; blockerWon: boolean } | null;
   /** Run plays: the defender this blocker is assigned at the snap. */
   blockTarget: SimPlayer | null;
   /** A blocker with nobody to block: the defender he's gone looking for (so teammates pick someone else). */
@@ -204,6 +206,10 @@ const BACKPEDAL = 0.5;
 /** Extra time (s) a trailing defender needs to get around the receiver to a ball thrown in front of him. */
 const TRAIL = 0.3;
 const BRAKE = 1.5;
+/** Fastest a blocked pair moves when one man wins a surge (yards/s). */
+const PUSH_MAX = 1.8;
+/** Head start in the strength contest for run blockers, who are the ones firing off the ball. */
+const RUN_FIREOFF = 2;
 /** Throwaways are switched off for now: a QB who would throw it away scrambles instead. */
 const THROW_AWAYS = false;
 /** A turn sharper than this (about 35 degrees) is a planted cut rather than a curve. */
@@ -339,6 +345,7 @@ export class PlaySim {
       engagedAt: 0,
       nextShedAt: 0,
       shedTries: 0,
+      push: null,
       blockTarget: null,
       seekTarget: null,
       pullArrived: false,
@@ -2081,9 +2088,10 @@ export class PlaySim {
           d.engagedAt = this.t;
           // A beat to get his hands set before his first move.
           d.shedTries = 0;
+          d.push = null;
           d.nextShedAt = this.t + shedInterval(d.s, b.s) * 0.5;
           b.vel = vec(0, 0);
-          d.vel = scale(d.vel, 0.2);
+          d.vel = vec(0, 0); // stood up at contact
           break;
         }
       }
@@ -2102,19 +2110,34 @@ export class PlaySim {
         continue;
       }
       if (this.t >= d.nextShedAt && this.shedAttempt(d, b)) continue;
-      const lev = d.s.blockShedding * 0.6 + d.s.strength * 0.4 - (b.s.blocking * 0.6 + b.s.strength * 0.4);
       const goal = run ? this.liveRunner() ?? this.p(this.runSlot) : c ?? this.p('QB');
       const dir = norm(sub(goal.pos, d.pos));
-      const edge = Math.tanh(lev / 35);
-      if (run) {
-        // Run blocking: the blocker drives the defender in his blocking direction (downfield,
-        // or angled as the play calls); the defender only gains ground toward the back if he wins the rep.
-        const drive = Math.max(0.2, 1.3 - 1.0 * edge);
-        const gain = 1.4 * Math.max(0, edge);
-        d.vel = add(scale(this.driveDir(b), drive), scale(dir, gain));
-      } else {
-        d.vel = scale(dir, 1.4 * edge);
+      // A test of strength in surges: every half second or so one of them wins the leverage
+      // and moves the pair his way, the blocker driving the man where he wants him (downfield
+      // or the drawn way on runs; wide of the QB and back toward the line in pass pro) and
+      // the defender driving toward the ball. Ties barely move.
+      if (!d.push || this.t >= d.push.until) {
+        const blockerPower = b.s.blocking * 0.5 + b.s.strength * 0.5;
+        const defPower = d.s.blockShedding * 0.5 + d.s.strength * 0.5;
+        // Run blockers are the ones firing off the ball, so they start with the leverage.
+        const margin = (blockerPower - defPower) / 25 + (run ? RUN_FIREOFF : 0) + this.rng.normal(0, 0.8);
+        let blockerDir: Vec;
+        if (run) blockerDir = this.driveDir(b);
+        else {
+          const qb = this.p('QB');
+          const wide = Math.sign(d.pos.y - qb.pos.y) || 1;
+          blockerDir = norm(vec(0.6, 0.8 * wide));
+        }
+        d.push = {
+          dir: margin > 0 ? blockerDir : dir,
+          // (On runs a defender winning a surge is mostly holding his gap: he gains less ground.)
+          speed: Math.min(PUSH_MAX, 0.3 + 0.9 * Math.abs(margin)) * (run && margin <= 0 ? 0.5 : 1),
+          until: this.t + this.rng.range(0.35, 0.7),
+          blockerWon: margin > 0,
+        };
       }
+      // The pair eases into each surge rather than jerking.
+      d.vel = add(d.vel, clampLen(sub(scale(d.push.dir, d.push.speed), d.vel), 10 * this.dt));
       d.pos = add(d.pos, scale(d.vel, this.dt));
       b.vel = d.vel;
       // Pass pro: blocker sits between rusher and QB. Run blocking: blocker is square in
@@ -2208,6 +2231,7 @@ export class PlaySim {
   private release(d: SimPlayer, b: SimPlayer, stun: number) {
     d.engagedWith = null;
     b.engagedWith = null;
+    d.push = null;
     b.stunnedUntil = this.t + stun;
     d.shedImmuneUntil = this.t + 0.5;
   }
