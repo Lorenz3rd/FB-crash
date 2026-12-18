@@ -228,7 +228,8 @@ const scrambleChance = (s: Attributes) => 0.04 + 0.8 * qbMobility(s) ** 3;
 const accelRate = (s: Attributes) => ACCEL_SCALE * (5 + (s.acceleration / 100) * 7) * (topSpeed(s) / 9.5);
 /** Ball speed (yd/s) comes from the QB's Strength: a strong arm gets it there sooner. */
 const ballSpeed = (s: Attributes) => 15 + (s.strength / 100) * 11;
-const maxThrow = (s: Attributes) => 35 + (s.throwPower / 100) * 30;
+/** Max range is half Throw, half Strength. */
+const maxThrow = (s: Attributes) => 35 + ((s.throwPower + s.strength) / 200) * 30;
 const p01 = (n: number) => n / 100;
 
 /**

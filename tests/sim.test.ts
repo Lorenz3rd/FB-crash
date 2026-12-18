@@ -60,8 +60,10 @@ describe('stats drive outcomes', () => {
     runMatchup(o, d, findOffense(off), findDefense(def), N, 3).summary;
 
   it('faster receivers gain more on deep shots', () => {
-    const slow = avg(withStats(smartOffense, ['X', 'Z'], { speed: 70 }), defense, 'deep-shot', 'cover-1');
-    const fast = avg(withStats(smartOffense, ['X', 'Z'], { speed: 95 }), defense, 'deep-shot', 'cover-1');
+    // (A strong-armed QB, since deep shots need the range.)
+    const bigArm = withStats(smartOffense, ['QB'], { strength: 85 });
+    const slow = avg(withStats(bigArm, ['X', 'Z'], { speed: 70 }), defense, 'deep-shot', 'cover-1');
+    const fast = avg(withStats(bigArm, ['X', 'Z'], { speed: 95 }), defense, 'deep-shot', 'cover-1');
     expect(fast.avgYards).toBeGreaterThan(slow.avgYards);
     expect(fast.explosiveRate).toBeGreaterThan(slow.explosiveRate + 0.04);
   });
