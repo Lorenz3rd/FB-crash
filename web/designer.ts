@@ -34,6 +34,8 @@ import {
   carrierOf,
   lineStart,
   TOSS_DISTANCE,
+  offMaxDx,
+  DEF_MIN_DX,
 } from '../src/sim';
 
 type Tool = 'move' | LineKind | 'motion' | 'read' | 'erase';
@@ -303,7 +305,7 @@ export function initDesigner(hooks: DesignerHooks) {
       for (const slot of DEF_SLOTS) {
         const a = def.alignment[slot];
         const y = a.over ? diagram.formation[a.over].y : a.y ?? FIELD.center;
-        const p = { dx: Math.max(0.6, a.dx), y };
+        const p = { dx: Math.max(DEF_MIN_DX, a.dx), y };
         g.fillStyle = 'rgba(231,76,60,.55)';
         g.beginPath();
         g.arc(SX(p.y), SY(p.dx), s * 0.5, 0, Math.PI * 2);
@@ -481,7 +483,7 @@ export function initDesigner(hooks: DesignerHooks) {
     const at = toField(ev);
     if (dragging) {
       const f = diagram.formation[dragging.slot];
-      const nx = snap(Math.min(-0.6, Math.max(VIEW.back + 1, dragging.orig.dx + at.dx - dragging.from.dx)));
+      const nx = Math.min(offMaxDx(dragging.slot), snap(Math.max(VIEW.back + 1, dragging.orig.dx + at.dx - dragging.from.dx)));
       const ny = snap(Math.min(FIELD.width - 1, Math.max(1, dragging.orig.y + at.y - dragging.from.y)));
       const ddx = nx - f.dx;
       const ddy = ny - f.y;

@@ -63,9 +63,12 @@ export interface Ragdoll {
   id: string;
   role: 'down' | 'dive';
   t0: number;
-  /** Facing (three.js yaw) for the whole fall. */
+  /** Facing (three.js yaw) for the whole fall: a tackled player keeps facing where he was running. */
   heading: number;
-  /** true = falls face first, false = falls on their back. */
+  /** Direction the body tips over, in the player's own frame (x = the way he faces, z = his right). */
+  fallX: number;
+  fallZ: number;
+  /** Mostly face first (true) or mostly onto his back or side (false); sets how the arms brace. */
   forward: boolean;
   samples: RagdollSample[];
 }
@@ -79,8 +82,27 @@ export interface Choreography {
   endVel: Map<string, { vx: number; vy: number }>;
   /** Who holds the ball in each frame (index matches frames). */
   carriers: (string | undefined)[];
+  /** An incomplete pass: the ball's own bounce from the moment it's dropped, batted or lands. */
+  looseBall?: LooseBall;
   /** Hand-fight flashes drawn between a defender and his blocker on each shed attempt. */
   clashes: Clash[];
+}
+
+export interface LooseBallSample {
+  /** Sim coordinates: x downfield, y across, z up (yards). */
+  x: number;
+  y: number;
+  z: number;
+  /** Tumble angles (radians). */
+  rx: number;
+  ry: number;
+  rz: number;
+}
+
+export interface LooseBall {
+  t0: number;
+  cause: 'drop' | 'batted' | 'landed';
+  samples: LooseBallSample[];
 }
 
 export interface Clash {
@@ -296,7 +318,8 @@ export function choreograph(result: PlayResult): Choreography {
     ragdolls.set(tackler.id, fall(tackler, dv, dv, 'dive', duration, hash(tackler.id + result.seed)));
   }
 
-  return { total: duration + POST_PLAY, actions, ragdolls, endVel, carriers, clashes };
+    const looseBall = result.kind === 'incomplete' ? bounceLooseBall(result, frames, carriers) : undefined;
+  return { total: duration + POST_PLAY, actions, ragdolls, endVel, carriers, clashes, looseBall };
 }
 
 /**
@@ -310,11 +333,13 @@ function fall(p: FramePlayer, facingVel: { vx: number; vy: number }, v0: { vx: n
   const fy = speed0 > 0.01 ? v0.vy / speed0 : 0;
   const fs = Math.hypot(facingVel.vx, facingVel.vy);
   const facing = fs > 0.8 ? { x: facingVel.vx / fs, y: facingVel.vy / fs } : { x: p.side === 'off' ? 1 : -1, y: 0 };
-  // Fall face first if the push is roughly the way they were facing, else onto their back.
-  const forward = role === 'dive' || facing.x * fx + facing.y * fy >= -0.2;
-  const hx = forward ? fx : -fx;
-  const hy = forward ? fy : -fy;
-  const heading = Math.atan2(-hy, hx);
+  // A tackled player keeps facing the way he was running and goes down whichever way the
+  // hit takes him (forward, backward or sideways). A diving tackler faces his dive.
+  const heading = role === 'dive' ? Math.atan2(-fy, fx) : Math.atan2(-facing.y, facing.x);
+  // Fall direction in his own frame: x along his facing, z to his right.
+  const fallX = fx * Math.cos(heading) - fy * Math.sin(heading);
+  const fallZ = fx * Math.sin(heading) + fy * Math.cos(heading);
+  const forward = fallX >= -0.2;
 
   const rnd = (k: number) => {
     const s = Math.sin(seed * 12.9898 + k * 78.233) * 43758.5453;
@@ -375,7 +400,135 @@ function fall(p: FramePlayer, facingVel: { vx: number; vy: number }, v0: { vx: n
       spread: (role === 'dive' ? 0.2 : 0.5) * fallen + Math.abs(fl(0)) * 0.3,
     });
   }
-  return { id: p.id, role, t0, heading, forward, samples };
+  return { id: p.id, role, t0, heading, fallX, fallZ, forward, samples };
+}
+
+/**
+ * A dead ball in the sim just appears on the turf. Here it gets a cheap physics bounce:
+ * a dropped pass pops up off the receiver's hands, a batted pass is slapped into the
+ * ground, and an uncaught pass keeps flying until it hits the turf. Then it bounces
+ * (footballs bounce a bit unpredictably), tumbles, rolls and settles.
+ */
+function bounceLooseBall(result: PlayResult, frames: Frame[], carriers: (string | undefined)[]): LooseBall | undefined {
+  // First frame where nobody holds the ball and it's lying dead on the ground.
+  const k = frames.findIndex((f, i) => i > 0 && !carriers[i] && f.ball.z === 0);
+  if (k < 1) return undefined;
+  const texts = result.events.map((e) => e.text);
+  const cause: LooseBall['cause'] = texts.some((t) => / drops it$/.test(t))
+    ? 'drop'
+    : texts.some((t) => /bats the pass down|Pass broken up by/.test(t))
+      ? 'batted'
+      : 'landed';
+  const seed = hash(`${result.seed}${result.offensePlay}${result.defensePlay}`);
+  const rnd = (n: number) => {
+    const v = Math.sin(seed * 12.9898 + n * 78.233) * 43758.5453;
+    return v - Math.floor(v);
+  };
+  const side = rnd(1) < 0.5 ? -1 : 1;
+
+  const prev = frames[k - 1];
+  let x: number, y: number, z: number, vx: number, vy: number, vz: number;
+  if (carriers[k - 1]) {
+    // Thrown away straight from the QB's hand: lob it to where the sim says it landed.
+    x = prev.ball.x;
+    y = prev.ball.y;
+    z = 1.8;
+    const dx = frames[k].ball.x - x;
+    const dy = frames[k].ball.y - y;
+    const T = Math.max(0.6, Math.hypot(dx, dy) / 18);
+    vx = dx / T;
+    vy = dy / T;
+    vz = (0.5 * G_BALL * T * T - z) / T;
+  } else {
+    // Incoming velocity from the last two frames of the flight.
+    const before = frames[Math.max(0, k - 2)].ball;
+    const span = Math.max(0.02, prev.t - frames[Math.max(0, k - 2)].t);
+    const ix = (prev.ball.x - before.x) / span;
+    const iy = (prev.ball.y - before.y) / span;
+    const iz = (prev.ball.z - before.z) / span;
+    const il = Math.hypot(ix, iy) || 1;
+    // Sideways relative to the flight.
+    const px = (-iy / il) * side;
+    const py = (ix / il) * side;
+    x = prev.ball.x;
+    y = prev.ball.y;
+    z = Math.max(0.6, prev.ball.z);
+    if (cause === 'drop') {
+      // Clanks off the hands: pops up and back with a random kick to one side.
+      vx = -0.25 * ix + px * (1 + rnd(2) * 1.5);
+      vy = -0.25 * iy + py * (1 + rnd(2) * 1.5);
+      vz = 3.5 + rnd(3) * 1.5;
+    } else if (cause === 'batted') {
+      // Slapped down hard, carrying a little of its speed.
+      vx = 0.25 * ix + px * (1 + rnd(4));
+      vy = 0.25 * iy + py * (1 + rnd(4));
+      vz = -7 - rnd(5) * 2;
+    } else {
+      vx = ix;
+      vy = iy;
+      vz = Math.min(iz, -1);
+    }
+  }
+
+  const R = 0.17; // ball centre height when lying on the turf
+  let rx = 0;
+  let ry = Math.atan2(-vy, vx);
+  let rz = 0;
+  let wx = (cause === 'landed' ? 20 : 8) * (rnd(6) - 0.5) * 2;
+  let wy = 6 * (rnd(7) - 0.5);
+  let wz = 10 * (rnd(8) - 0.5);
+  let bounce = 0;
+  const samples: LooseBallSample[] = [];
+  const t0 = prev.t;
+  const steps = Math.ceil((frames[frames.length - 1].t + POST_PLAY - t0) / RAGDOLL_DT) + 2;
+  for (let i = 0; i < steps; i++) {
+    vz -= G_BALL * RAGDOLL_DT;
+    x += vx * RAGDOLL_DT;
+    y += vy * RAGDOLL_DT;
+    z += vz * RAGDOLL_DT;
+    if (z <= R) {
+      z = R;
+      if (Math.abs(vz) > 1.2) {
+        // Bounce: lose height and speed, and kick off at an odd angle like a real football.
+        bounce++;
+        vz = -vz * 0.5;
+        const kick = (rnd(10 + bounce) - 0.5) * 2.5;
+        const l = Math.hypot(vx, vy) || 1;
+        vx = vx * 0.65 + (-vy / l) * kick;
+        vy = vy * 0.65 + (vx / l) * kick;
+        wx = (rnd(20 + bounce) - 0.5) * 30;
+        wz = (rnd(30 + bounce) - 0.5) * 16;
+      } else {
+        // Rolling: friction stops it and it settles flat on its side.
+        vz = 0;
+        const sp = Math.hypot(vx, vy);
+        const k2 = sp > 0 ? Math.max(0, sp - 7 * RAGDOLL_DT) / sp : 0;
+        vx *= k2;
+        vy *= k2;
+        wx *= 0.93;
+        wy *= 0.9;
+        wz *= 0.85;
+        rz += (Math.round(rz / Math.PI) * Math.PI - rz) * 0.1;
+      }
+    }
+    rx += wx * RAGDOLL_DT;
+    ry += wy * RAGDOLL_DT;
+    rz += wz * RAGDOLL_DT;
+    samples.push({ x, y, z, rx, ry, rz });
+  }
+  return { t0, cause, samples };
+}
+
+const G_BALL = 10.7; // gravity in yards per second squared
+
+export function looseBallAt(b: LooseBall, time: number): LooseBallSample {
+  const s = (time - b.t0) / RAGDOLL_DT;
+  const i = Math.max(0, Math.min(b.samples.length - 2, Math.floor(s)));
+  const f = Math.max(0, Math.min(1, s - i));
+  const a = b.samples[i];
+  const c = b.samples[i + 1];
+  const l = (k: keyof LooseBallSample) => a[k] + (c[k] - a[k]) * f;
+  return { x: l('x'), y: l('y'), z: l('z'), rx: l('rx'), ry: l('ry'), rz: l('rz') };
 }
 
 /** Sample a ragdoll at a play time (clamped to its track). */
