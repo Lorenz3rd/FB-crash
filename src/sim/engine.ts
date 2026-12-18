@@ -2328,11 +2328,17 @@ export class PlaySim {
       }
     }
     if (r && rd < 1.6) {
-      let pCatch = 0.6 + 0.38 * p01(r.s.catching) - Math.max(0, rd - 0.5) * 0.35;
+      // Nobody near him: a routine catch that even a poor-handed player almost always makes.
+      // With a defender closing, his hands matter much more.
+      const open = d ? clamp((dd - CONTEST) / 2.5, 0, 1) : 1;
+      const hands = p01(r.s.catching);
       // An off-target ball makes him adjust and reach (behind him, at his feet, over his head).
-      // Longer flights give him more time to track it and adjust.
+      // Longer flights give him more time to track it and adjust, and with nobody around he
+      // can take his time and adjust far more easily than with a man on him.
       const flight = this.ball.arriveT - this.ball.launchT;
-      pCatch -= Math.min(0.45, (Math.max(0, (this.ball.miss ?? 0) - 0.5) * 0.4) / (1 + flight));
+      const unhurried = 1 - 0.6 * open;
+      let pCatch = lerp1(0.6 + 0.38 * hands, 0.92 + 0.07 * hands, open) - Math.max(0, rd - 0.5) * 0.35 * unhurried;
+      pCatch -= Math.min(0.45, (Math.max(0, (this.ball.miss ?? 0) - 0.5) * 0.4 * unhurried) / (1 + flight));
       // A defender in tight contests the catch; the closer and better in coverage, the harder it is.
       if (d && dd < CONTEST) pCatch -= ((CONTEST - dd) / CONTEST) * (0.05 + 0.6 * p01(d.s.coverage)) * (dd < rd ? 1.2 : 0.85);
       pCatch = clamp(pCatch, 0.03, 0.97);
@@ -2506,6 +2512,7 @@ export class PlaySim {
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
+const lerp1 = (a: number, b: number, t: number) => a + (b - a) * t;
 
 /** Simulate one snap. */
 export function simulatePlay(
