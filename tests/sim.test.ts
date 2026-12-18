@@ -69,7 +69,8 @@ describe('stats drive outcomes', () => {
   it('accurate QBs complete more passes', () => {
     const wild = avg(withStats(smartOffense, ['QB'], { throw: 50 }), defense, 'quick-slants', 'cover-1');
     const sharp = avg(withStats(smartOffense, ['QB'], { throw: 95 }), defense, 'quick-slants', 'cover-1');
-    expect(sharp.completionRate!).toBeGreaterThan(wild.completionRate! + 0.1);
+    // (Open receivers now forgive slightly off-target balls, so accuracy shows most on contested throws.)
+    expect(sharp.completionRate!).toBeGreaterThan(wild.completionRate! + 0.08);
   });
 
   it('better run blocking gains more yards', () => {

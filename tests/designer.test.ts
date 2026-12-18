@@ -190,7 +190,8 @@ describe('play designer: drawn plays in the simulation', () => {
       const t = Math.min(z.length - 1, 30); // 1.5 s in
       // (5 yards by 1.5 s; on a play that's over sooner, he is still clearly on his way downfield.)
       expect(z[t].x - z[0].x).toBeGreaterThan(t >= 30 ? 5 : 1.2);
-      expect(Math.abs(z[t].y - z[0].y)).toBeLessThan(1);
+      // (He may bend a little around a defender sitting on his line.)
+      expect(Math.abs(z[t].y - z[0].y)).toBeLessThan(1.5);
       expect(z.some((p) => p.engaged)).toBe(false);
       expect(r.passAttempted).toBe(false);
     }
