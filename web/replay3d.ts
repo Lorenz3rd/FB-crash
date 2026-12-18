@@ -662,6 +662,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     c.legR.rotation.set(0, 0, p.legR);
   }
 
+  const fallAxis = new THREE.Vector3();
   const COAST = 2.2; // how fast players pull up after the whistle (1/s)
 
   function updatePlay(time: number, realDt: number) {
@@ -687,7 +688,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
         c.heading = rag.heading;
         applyPose(c, {
           bend: 0,
-          lean: rag.forward ? -r.tilt : r.tilt,
+          lean: 0,
           roll: 0,
           twist: 0,
           lift: Math.sin(r.tilt) * 0.3,
@@ -698,6 +699,8 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
           legL: r.legL,
           legR: r.legR,
         });
+        // Tip over toward the fall direction in his own frame, whatever way he's facing.
+        c.body.quaternion.setFromAxisAngle(fallAxis.set(rag.fallZ, 0, -rag.fallX).normalize(), r.tilt);
         (c.ring.material as THREE.MeshBasicMaterial).opacity = 0;
         continue;
       }
@@ -1015,13 +1018,20 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
       const c = chars.get(id)!;
       const h = c.root.rotation.y;
       // body.rotation.z < 0 tips forward, > 0 tips back.
-      const reach = -Math.sin(c.body.rotation.z) * TORSO;
+      let reach = -Math.sin(c.body.rotation.z) * TORSO;
       const rag = plan.ragdolls.get(id);
+      let side = 0;
+      if (rag && time >= rag.t0) {
+        // A falling body reaches out along its fall direction (in his own frame).
+        const tilt = ragdollAt(rag, time).tilt;
+        reach = rag.fallX * Math.sin(tilt) * TORSO;
+        side = rag.fallZ * Math.sin(tilt) * TORSO;
+      }
       // A tackled player on the ground stays put; the tackler and everyone else make room.
       const w = rag && time >= rag.t0 && rag.role === 'down' ? 0.05 : 1;
       const ax = c.root.position.x;
       const az = c.root.position.z;
-      segs.set(id, { ax, az, bx: ax + Math.cos(h) * reach, bz: az - Math.sin(h) * reach, w });
+      segs.set(id, { ax, az, bx: ax + Math.cos(h) * reach + Math.sin(h) * side, bz: az - Math.sin(h) * reach + Math.cos(h) * side, w });
     }
     for (let pass = 0; pass < (skip ? 0 : 5); pass++) {
       for (let i = 0; i < ids.length; i++) {

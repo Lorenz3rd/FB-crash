@@ -63,9 +63,12 @@ export interface Ragdoll {
   id: string;
   role: 'down' | 'dive';
   t0: number;
-  /** Facing (three.js yaw) for the whole fall. */
+  /** Facing (three.js yaw) for the whole fall: a tackled player keeps facing where he was running. */
   heading: number;
-  /** true = falls face first, false = falls on their back. */
+  /** Direction the body tips over, in the player's own frame (x = the way he faces, z = his right). */
+  fallX: number;
+  fallZ: number;
+  /** Mostly face first (true) or mostly onto his back or side (false); sets how the arms brace. */
   forward: boolean;
   samples: RagdollSample[];
 }
@@ -330,11 +333,13 @@ function fall(p: FramePlayer, facingVel: { vx: number; vy: number }, v0: { vx: n
   const fy = speed0 > 0.01 ? v0.vy / speed0 : 0;
   const fs = Math.hypot(facingVel.vx, facingVel.vy);
   const facing = fs > 0.8 ? { x: facingVel.vx / fs, y: facingVel.vy / fs } : { x: p.side === 'off' ? 1 : -1, y: 0 };
-  // Fall face first if the push is roughly the way they were facing, else onto their back.
-  const forward = role === 'dive' || facing.x * fx + facing.y * fy >= -0.2;
-  const hx = forward ? fx : -fx;
-  const hy = forward ? fy : -fy;
-  const heading = Math.atan2(-hy, hx);
+  // A tackled player keeps facing the way he was running and goes down whichever way the
+  // hit takes him (forward, backward or sideways). A diving tackler faces his dive.
+  const heading = role === 'dive' ? Math.atan2(-fy, fx) : Math.atan2(-facing.y, facing.x);
+  // Fall direction in his own frame: x along his facing, z to his right.
+  const fallX = fx * Math.cos(heading) - fy * Math.sin(heading);
+  const fallZ = fx * Math.sin(heading) + fy * Math.cos(heading);
+  const forward = fallX >= -0.2;
 
   const rnd = (k: number) => {
     const s = Math.sin(seed * 12.9898 + k * 78.233) * 43758.5453;
@@ -395,7 +400,7 @@ function fall(p: FramePlayer, facingVel: { vx: number; vy: number }, v0: { vx: n
       spread: (role === 'dive' ? 0.2 : 0.5) * fallen + Math.abs(fl(0)) * 0.3,
     });
   }
-  return { id: p.id, role, t0, heading, forward, samples };
+  return { id: p.id, role, t0, heading, fallX, fallZ, forward, samples };
 }
 
 /**
