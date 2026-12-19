@@ -6,6 +6,7 @@
  *   Rush      click a defender to send him after the QB
  * The drawing becomes a DefensivePlay (src/sim/defdesigner.ts) that the simulator runs.
  */
+import { DesignerTheme, GAME_THEME } from './designer';
 import {
   BODY,
   clampRadius,
@@ -36,6 +37,7 @@ export interface DefDesignerHooks {
   offense: OffensivePlay[];
   /** Run the drawn defense. */
   run: (play: DefensivePlay) => void;
+  theme?: DesignerTheme;
 }
 
 const VIEW = { back: -9, deep: 34 };
@@ -64,6 +66,7 @@ export function initDefDesigner(hooks: DefDesignerHooks) {
   let tool: Tool = 'cover';
   const undo: string[] = [];
   let s = 14;
+  const th = hooks.theme ?? GAME_THEME;
 
   function fromCall(i: number): DefDiagram {
     return toDefDiagram(hooks.calls[i], vs);
@@ -174,11 +177,11 @@ export function initDefDesigner(hooks: DefDesignerHooks) {
     const H = canvas.height;
     g.clearRect(0, 0, W, H);
     for (let dx = VIEW.back; dx < VIEW.deep; dx += 5) {
-      g.fillStyle = Math.round((dx - VIEW.back) / 5) % 2 ? '#3d8a3d' : '#439443';
+      g.fillStyle = Math.round((dx - VIEW.back) / 5) % 2 ? th.grassA : th.grassB;
       g.fillRect(0, SY(dx + 5), W, 5 * s);
     }
     g.lineWidth = 1;
-    g.strokeStyle = 'rgba(255,255,255,.3)';
+    g.strokeStyle = th.lines;
     g.fillStyle = 'rgba(255,255,255,.55)';
     g.font = `${Math.max(10, Math.round(s * 0.8))}px sans-serif`;
     g.textAlign = 'left';
@@ -189,8 +192,8 @@ export function initDefDesigner(hooks: DefDesignerHooks) {
       g.stroke();
       if (dx > 0) g.fillText(`+${dx}`, 4, SY(dx) - 3);
     }
-    g.strokeStyle = '#4af';
-    g.lineWidth = 2;
+    g.strokeStyle = th.los;
+    g.lineWidth = 3;
     g.beginPath();
     g.moveTo(0, SY(0));
     g.lineTo(W, SY(0));
@@ -308,26 +311,28 @@ export function initDefDesigner(hooks: DefDesignerHooks) {
     g.font = `bold ${Math.max(7, Math.round(s * 0.42))}px sans-serif`;
     for (const slot of OFF_SLOTS) {
       const p = offSpot(slot);
-      g.fillStyle = 'rgba(244,208,63,.8)';
-      g.strokeStyle = 'rgba(0,0,0,.5)';
+      g.fillStyle = th.off.fill;
+      g.strokeStyle = th.off.ring;
+      g.globalAlpha = 0.7;
       g.lineWidth = 1.5;
       g.beginPath();
       g.arc(SX(p.y), SY(p.dx), s * BODY.width * 0.5, 0, Math.PI * 2);
       g.fill();
       g.stroke();
-      g.fillStyle = '#000';
+      g.globalAlpha = 1;
+      g.fillStyle = th.off.text;
       g.fillText(slot, SX(p.y), SY(p.dx) + s * 0.15);
     }
     for (const slot of DEF_SLOTS) {
       const p = diagram.spots[slot];
-      g.fillStyle = diagram.jobs[slot] ? '#e74c3c' : '#8a8a8a';
-      g.strokeStyle = '#1b1b1b';
-      g.lineWidth = 2;
+      g.fillStyle = diagram.jobs[slot] ? th.def.fill : '#8a8a8a';
+      g.strokeStyle = th.def.ring;
+      g.lineWidth = Math.max(2, s * 0.14);
       g.beginPath();
       g.arc(SX(p.y), SY(p.dx), s * BODY.width * 0.5, 0, Math.PI * 2);
       g.fill();
       g.stroke();
-      g.fillStyle = '#fff';
+      g.fillStyle = th.def.text;
       g.fillText(slot, SX(p.y), SY(p.dx) + s * 0.15);
     }
     g.textAlign = 'left';

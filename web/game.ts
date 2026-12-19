@@ -16,6 +16,7 @@ import {
   PlayResult,
   simulatePlay,
   STAT_KEYS,
+  toDiagram,
   StatKey,
 } from '../src/sim';
 import { defenseFormation, OFFENSE_KIND_LABEL, offenseKind, playbookFor } from '../src/game/playbook';
@@ -33,7 +34,7 @@ import {
   winner,
 } from '../src/game/exhibition';
 import { defaultTeam, lineups, Team } from '../src/game/team';
-import { initDesigner } from './designer';
+import { GAME_THEME, initDesigner } from './designer';
 import { initDefDesigner } from './defdesigner';
 import type { GameView, HuddleSpec, TeamColors } from './replay3d';
 
@@ -640,10 +641,20 @@ function openCoachCall() {
         defense: () => pb().defense[0],
         run: (play) => callCoach(play),
         savedChanged: () => {},
+        theme: GAME_THEME,
       }),
       def: initDefDesigner({ calls: pb().defense, offense: pb().offense, run: (play) => callCoach(play) }),
     };
   }
+  // Offense always starts from the basic Inside Run formation.
+  const base = pb().offense.find((p) => p.id === 'inside-run') ?? pb().offense[0];
+  const d = toDiagram(base as OffensivePlay);
+  d.lines = {};
+  d.reads = [];
+  delete d.motion;
+  delete d.id;
+  d.name = "Coach's Call";
+  coachTools.off.diagram = d;
   window.dispatchEvent(new Event('resize')); // the canvases had no size while hidden
   coachTools.def.show();
   coachTools.off.redraw();
