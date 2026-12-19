@@ -13,7 +13,10 @@
  */
 import * as THREE from 'three';
 import type { Frame, FramePlayer, PlayResult } from '../src/sim';
-import { BODY, FIELD } from '../src/sim';
+import { BODY, fieldFor, FieldSpec, GameMode } from '../src/sim';
+
+/** The field being drawn: 7v7 by default, set by each open*() call from its `mode` option. */
+let F: FieldSpec = fieldFor('7v7');
 import { Action, choreograph, Choreography, looseBallAt, ragdollAt } from './anim';
 
 // ---------------------------------------------------------------- look & feel
@@ -34,7 +37,7 @@ const toon = (color: number) => new THREE.MeshToonMaterial({ color });
 // ---------------------------------------------------------------- field
 
 function buildField(scene: THREE.Scene) {
-  const { length, width, endZone } = FIELD;
+  const { length, width, endZone } = F;
   // Grass stripes every 5 yards, plus end zones.
   for (let x = 0; x < length; x += 5) {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(5, width), toon(x % 10 === 0 ? COLORS.grassA : COLORS.grassB));
@@ -298,6 +301,8 @@ export interface Replay3DOptions {
   hud?: string;
   /** Camera to start with (default broadcast). */
   camera?: CameraMode;
+  /** Which game mode's field to draw (default 7v7: 80 x 40 yards; 11v11: 100 x 55). */
+  mode?: GameMode;
 }
 
 /** Who will be on the field for the next snap, and where the teams huddle up. */
@@ -403,6 +408,7 @@ interface Mover {
 }
 
 function createView(opts: Replay3DOptions, live: boolean): GameView {
+  F = fieldFor(opts.mode);
   // ---- the current play (empty until run() is called)
   let result: PlayResult | null = null;
   let describe: (r: PlayResult) => string = () => '';
@@ -479,19 +485,19 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   buildField(scene);
 
   // Line of scrimmage (blue) and line to gain (yellow).
-  const losLine = new THREE.Mesh(new THREE.PlaneGeometry(0.3, FIELD.width), new THREE.MeshBasicMaterial({ color: 0x3aa0ff, transparent: true, opacity: 0.85 }));
+  const losLine = new THREE.Mesh(new THREE.PlaneGeometry(0.3, F.width), new THREE.MeshBasicMaterial({ color: 0x3aa0ff, transparent: true, opacity: 0.85 }));
   losLine.rotation.x = -Math.PI / 2;
-  losLine.position.set(0, 0.025, FIELD.width / 2);
+  losLine.position.set(0, 0.025, F.width / 2);
   losLine.visible = false;
-  const fdLine = new THREE.Mesh(new THREE.PlaneGeometry(0.3, FIELD.width), new THREE.MeshBasicMaterial({ color: 0xffe000, transparent: true, opacity: 0.9 }));
+  const fdLine = new THREE.Mesh(new THREE.PlaneGeometry(0.3, F.width), new THREE.MeshBasicMaterial({ color: 0xffe000, transparent: true, opacity: 0.9 }));
   fdLine.rotation.x = -Math.PI / 2;
-  fdLine.position.set(0, 0.026, FIELD.width / 2);
+  fdLine.position.set(0, 0.026, F.width / 2);
   fdLine.visible = false;
   scene.add(losLine, fdLine);
   const setLines = (los: number | null, firstDownX?: number) => {
     losLine.visible = los !== null;
     if (los !== null) losLine.position.x = los;
-    fdLine.visible = firstDownX !== undefined && firstDownX < FIELD.length;
+    fdLine.visible = firstDownX !== undefined && firstDownX < F.length;
     if (fdLine.visible) fdLine.position.x = firstDownX!;
   };
 
@@ -539,7 +545,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   let freeT = 0;
   let freeKind: 'huddle' | 'break' = 'huddle';
   const movers = new Map<string, Mover>();
-  const ballSpot = new THREE.Vector3(FIELD.length / 2, 0.17, FIELD.width / 2);
+  const ballSpot = new THREE.Vector3(F.length / 2, 0.17, F.width / 2);
   /** Middle of the two huddles, for the camera. */
   const huddleFocus = new THREE.Vector3();
 
@@ -1080,16 +1086,16 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     const look = new THREE.Vector3();
     if (mode === 'free' && freeKind === 'huddle') {
       // Both huddles from the sideline, kept in the top half of the screen above the play-call sheet.
-      look.set(huddleFocus.x, 0, FIELD.width / 2 + 9);
-      pos.set(huddleFocus.x - 1, 11, FIELD.width + 13);
+      look.set(huddleFocus.x, 0, F.width / 2 + 9);
+      pos.set(huddleFocus.x - 1, 11, F.width + 13);
     } else {
       switch (camMode) {
         case 'broadcast':
-          look.set(focus.x + 3, 0, FIELD.width / 2 + (focus.z - FIELD.width / 2) * 0.5);
-          pos.set(look.x - 2, 16, FIELD.width + 22);
+          look.set(focus.x + 3, 0, F.width / 2 + (focus.z - F.width / 2) * 0.5);
+          pos.set(look.x - 2, 16, F.width + 22);
           break;
         case 'behind':
-          look.set(focus.x + 10, 1, focus.z * 0.6 + (FIELD.width / 2) * 0.4);
+          look.set(focus.x + 10, 1, focus.z * 0.6 + (F.width / 2) * 0.4);
           pos.set(focus.x - 16, 9, look.z);
           break;
         case 'follow':
@@ -1101,8 +1107,8 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
           pos.set(focus.x - 3, 5.5, focus.z + 10);
           break;
         case 'overhead':
-          look.set(focus.x + 4, 0, FIELD.width / 2);
-          pos.set(focus.x + 4, 52, FIELD.width / 2 + 0.01);
+          look.set(focus.x + 4, 0, F.width / 2);
+          pos.set(focus.x + 4, 52, F.width / 2 + 0.01);
           break;
       }
     }
@@ -1174,18 +1180,18 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
 
   function huddle(spec: HuddleSpec, instant = false) {
     const prev = new Map([...chars].map(([id, c]) => [id, { x: c.root.position.x, z: c.root.position.z, heading: c.root.rotation.y, pose: currentPose(c), team: teamOf(id) }]));
-    const mirror = (x: number, z: number) => (spec.flip ? { x: FIELD.length - x, z: FIELD.width - z } : { x, z });
+    const mirror = (x: number, z: number) => (spec.flip ? { x: F.length - x, z: F.width - z } : { x, z });
     // Old players by team, in order, so a team's new lineup can start where its old one stood.
     const oldByTeam = new Map<string, string[]>();
     for (const [id, p] of prev) oldByTeam.set(p.team, [...(oldByTeam.get(p.team) ?? []), id]);
     for (const id of [...chars.keys()]) if (!spec.players.some((p) => p.id === id && sideOf.get(id) === p.side)) removeChar(id);
 
     const huddleX = {
-      off: Math.max(-3, Math.min(FIELD.length - 4, spec.ballX - 7)),
-      def: Math.max(4, Math.min(FIELD.length + 3, spec.ballX + 6)),
+      off: Math.max(-3, Math.min(F.length - 4, spec.ballX - 7)),
+      def: Math.max(4, Math.min(F.length + 3, spec.ballX + 6)),
     };
-    huddleFocus.set((huddleX.off + huddleX.def) / 2, 0, FIELD.width / 2);
-    ballSpot.set(Math.max(0.5, Math.min(FIELD.length - 0.5, spec.ballX)), 0.17, FIELD.width / 2);
+    huddleFocus.set((huddleX.off + huddleX.def) / 2, 0, F.width / 2);
+    ballSpot.set(Math.max(0.5, Math.min(F.length - 0.5, spec.ballX)), 0.17, F.width / 2);
     movers.clear();
     const bySide = { off: spec.players.filter((p) => p.side === 'off'), def: spec.players.filter((p) => p.side === 'def') };
     const usedOld = new Map<string, number>();
@@ -1193,7 +1199,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
       // The QB stands on the line-of-scrimmage side of his huddle, facing his teammates.
       const list = [...bySide[side]].sort((a, b) => Number(b.slot === 'QB') - Number(a.slot === 'QB'));
       const cx = huddleX[side];
-      const cz = FIELD.width / 2;
+      const cz = F.width / 2;
       list.forEach((p, k) => {
         const a = (side === 'off' ? 0 : Math.PI) + (k / list.length) * Math.PI * 2;
         const tx = cx + Math.cos(a) * HUDDLE_R;
@@ -1227,7 +1233,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
           } else {
             // Nobody to take over from: come on from the near sideline.
             sx = tx + (k - 3) * 1.5;
-            sz = FIELD.width + 4;
+            sz = F.width + 4;
           }
         }
         const fallen = Math.abs(from.lean) > 0.5 || Math.abs(from.roll) > 0.5;

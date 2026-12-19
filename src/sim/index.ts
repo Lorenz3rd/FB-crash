@@ -6,3 +6,4 @@ export * from './engine';
 export * from './stats';
 export { Rng } from './rng';
 export * from './designer';
+export * from './plays11';

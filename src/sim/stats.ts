@@ -1,6 +1,6 @@
 import { simulatePlay, PlayResult } from './engine';
 import { DefensivePlay, OffensivePlay } from './plays';
-import { DefenseLineup, OffenseLineup } from './types';
+import { DefenseLineup, GameMode, OffenseLineup } from './types';
 
 export interface MatchupSummary {
   offense: string;
@@ -35,10 +35,11 @@ export function runMatchup(
   defPlay: DefensivePlay,
   plays: number,
   seedBase = 1,
+  mode: GameMode = '7v7',
 ): { summary: MatchupSummary; results: PlayResult[] } {
   const results: PlayResult[] = [];
   for (let i = 0; i < plays; i++) {
-    results.push(simulatePlay(offense, defense, offPlay, defPlay, { seed: seedBase * 100003 + i * 7919 }));
+    results.push(simulatePlay(offense, defense, offPlay, defPlay, { seed: seedBase * 100003 + i * 7919, mode }));
   }
   return { summary: summarize(offPlay.id, defPlay.id, results), results };
 }

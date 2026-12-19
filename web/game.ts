@@ -6,17 +6,19 @@
  * this file is only the screens.
  */
 import {
+  ALL_DEF_SLOTS,
+  ALL_OFF_SLOTS,
+  AnyDefSlot,
   DefensivePlay,
-  DEF_SLOTS,
-  FIELD,
+  fieldFor,
+  GameMode,
   OffensivePlay,
-  OFF_SLOTS,
   PlayResult,
   simulatePlay,
   STAT_KEYS,
   StatKey,
 } from '../src/sim';
-import { defenseFormation, GAME_DEFENSE, GAME_DEFENSE_SETS, GAME_OFFENSE, GAME_OFFENSE_SETS, OFFENSE_KIND_LABEL, offenseKind } from '../src/game/playbook';
+import { defenseFormation, OFFENSE_KIND_LABEL, offenseKind, playbookFor } from '../src/game/playbook';
 import {
   applyPlay,
   downAndDistance,
@@ -54,8 +56,12 @@ const TEAM_COLORS: Record<TeamId, TeamColors> = {
 const user: TeamId = 'home';
 
 /** Each team is seven characters who play both offense and defense (see src/game/team.ts). */
-const newTeam = (team: TeamId) => defaultTeam(team.toUpperCase());
+/** 7v7 or 11v11, picked on the exhibition menu. Changing it resets both rosters to that mode's defaults. */
+let mode: GameMode = '7v7';
+const newTeam = (team: TeamId) => defaultTeam(team.toUpperCase(), mode);
 const teams: Record<TeamId, Team> = { home: newTeam('home'), away: newTeam('away') };
+const pb = () => playbookFor(mode);
+const field = () => fieldFor(mode);
 const rosters = {
   get home() {
     return lineups(teams.home);
@@ -64,7 +70,18 @@ const rosters = {
     return lineups(teams.away);
   },
 };
-const defaults = defaultTeam('X');
+let defaults = defaultTeam('X', mode);
+
+function setMode(m: GameMode) {
+  mode = m;
+  defaults = defaultTeam('X', m);
+  teams.home = newTeam('home');
+  teams.away = newTeam('away');
+  syncDiag();
+  for (const b of document.querySelectorAll<HTMLElement>('#mode-tabs [data-mode]')) b.classList.toggle('active', b.dataset.mode === m);
+  $('mode-blurb').textContent = m === '11v11' ? '11 v 11 on a 100 x 55 yard field.' : '7 v 7 on an 80 x 40 yard field.';
+}
+for (const b of document.querySelectorAll<HTMLElement>('#mode-tabs [data-mode]')) b.onclick = () => setMode(b.dataset.mode as GameMode);
 
 // ---------------------------------------------------------------- roster editor
 
@@ -171,7 +188,8 @@ let busy = false;
 let lastReplay: { result: PlayResult; offPlay: OffensivePlay; defPlay: DefensivePlay; before: GameState } | null = null; // the last play run
 
 function startGame(first: TeamId) {
-  game = newGame(first);
+  game = newGame(first, mode);
+  if (view && viewMode !== mode) view.close();
   lastReplay = null;
   $('feed').innerHTML = '';
   $('last-play').hidden = true;
@@ -198,7 +216,7 @@ function feedLine(html: string, cls = '') {
 
 /** "your 20", "the CPU's 35" or "midfield", from the user's point of view. */
 function spotFor(ballOn: number, offense: TeamId) {
-  const n = spotName(ballOn);
+  const n = spotName(ballOn, game.mode);
   if (n === 'Midfield') return 'midfield';
   const own = n.startsWith('Own');
   const mine = own === (offense === user);
@@ -226,6 +244,7 @@ function render() {
 function drawStrip() {
   const c = $<HTMLCanvasElement>('strip');
   const g = c.getContext('2d')!;
+  const FIELD = fieldFor(game.mode);
   const W = c.width;
   const H = c.height;
   const ez = 30;
@@ -271,7 +290,7 @@ function renderCards() {
   $('call-title').textContent = onOffense ? 'Call your offensive play' : 'Call your defense';
   const cards = $('cards');
   cards.innerHTML = '';
-  const list: (OffensivePlay | DefensivePlay)[] = onOffense ? GAME_OFFENSE : GAME_DEFENSE;
+  const list: (OffensivePlay | DefensivePlay)[] = onOffense ? pb().offense : pb().defense;
   for (const p of list) {
     const btn = document.createElement('button');
     btn.className = 'card';
@@ -294,6 +313,11 @@ function renderCards() {
 
 // Mini play diagrams: offense moves up the card, the line of scrimmage is a third of the way up.
 const DIAG = { w: 200, h: 120, los: 80, s: 4.6, x0: (200 - 40 * 4.6) / 2 };
+/** Scale the diagrams so the full width of the current field fits the card. */
+function syncDiag() {
+  DIAG.s = (DIAG.w - 16) / field().width;
+  DIAG.x0 = 8;
+}
 const dx2y = (dx: number) => DIAG.los - dx * DIAG.s;
 const y2x = (y: number) => DIAG.x0 + y * DIAG.s;
 
@@ -345,27 +369,29 @@ function drawOffense(cv: HTMLCanvasElement, play: OffensivePlay) {
   const g = diagBase(cv);
   const start: Record<string, { dx: number; y: number }> = { ...play.formation };
   if (play.motion) {
-    const from = play.formation[play.motion.slot];
+    const from = play.formation[play.motion.slot]!;
     arrow(g, [from, ...play.motion.path].map((p) => [y2x(p.y), dx2y(p.dx)]), '#c9e7ff', 1.3, [3, 3]);
     start[play.motion.slot] = play.motion.path[play.motion.path.length - 1];
   }
   for (const [slot, route] of Object.entries(play.routes ?? {})) {
     if (play.type === 'run' && slot === (play.carrier ?? 'RB')) continue;
     const s = start[slot];
-    const inward = s.y < 20 ? 1 : -1;
-    const pts: [number, number][] = [[y2x(s.y), dx2y(s.dx)], ...route!.map((r): [number, number] => [y2x(Math.max(0, Math.min(40, s.y + inward * r.in))), clampY(dx2y(r.dx))])];
+    const F = field();
+    const inward = s.y < F.center ? 1 : -1;
+    const pts: [number, number][] = [[y2x(s.y), dx2y(s.dx)], ...route!.map((r): [number, number] => [y2x(Math.max(0, Math.min(F.width, s.y + inward * r.in))), clampY(dx2y(r.dx))])];
     arrow(g, pts, play.type === 'run' ? 'rgba(255,255,255,.55)' : '#fff', 1.6, play.type === 'run' ? [4, 3] : []);
   }
   if (play.type === 'run') {
     const carrier = play.carrier ?? 'RB';
     const s = start[carrier];
     const via = play.rbPath ?? [];
-    const lane = play.runLaneY ?? 20;
+    const lane = play.runLaneY ?? field().center;
     const pts: [number, number][] = [[y2x(s.y), dx2y(s.dx)], ...via.map((p): [number, number] => [y2x(p.y), dx2y(p.dx)]), [y2x(lane), dx2y(0.5)], [y2x(lane), dx2y(5)]];
     arrow(g, pts, '#ffb020', 2.6);
   }
-  for (const slot of OFF_SLOTS) {
+  for (const slot of ALL_OFF_SLOTS) {
     const p = play.formation[slot];
+    if (!p) continue;
     g.fillStyle = slot === 'QB' ? '#ffe680' : '#f4d03f';
     g.beginPath();
     g.arc(y2x(p.y), dx2y(p.dx), 3.6, 0, Math.PI * 2);
@@ -374,17 +400,24 @@ function drawOffense(cv: HTMLCanvasElement, play: OffensivePlay) {
 }
 
 // Offensive spots the defense lines up over (the usual spread look).
-const OVER_Y: Record<string, number> = { X: 6, Z: 34, RB: 21.8, QB: 20 };
+const OVER_Y_7: Record<string, number> = { X: 6, Z: 34, RB: 21.8, QB: 20 };
+const OVER_Y_11: Record<string, number> = { X: 6, Z: 49, Y: 16, TE: 34.7, RB: 29.3, QB: 27.5 };
+/** Faint offense drawn behind a defensive call: [y, dx] for each player. */
+const OFF_DOTS_7 = [[6, -0.6], [34, -0.6], [17.6, -0.6], [20, -0.6], [22.4, -0.6], [20, -4.5], [21.8, -5]];
+const OFF_DOTS_11 = [[6, -0.6], [49, -0.6], [16, -1.8], [34.7, -0.6], [22.7, -0.6], [25.1, -0.6], [27.5, -0.6], [29.9, -0.6], [32.3, -0.6], [27.5, -4.5], [29.3, -5]];
 
 function drawDefense(cv: HTMLCanvasElement, play: DefensivePlay) {
   const g = diagBase(cv);
-  const spot = (slot: (typeof DEF_SLOTS)[number]) => {
-    const a = play.alignment[slot];
-    return { dx: a.dx, y: a.y ?? OVER_Y[a.over ?? 'QB'] ?? 20 };
+  const OVER_Y = mode === '11v11' ? OVER_Y_11 : OVER_Y_7;
+  const center = field().center;
+  const slots = ALL_DEF_SLOTS.filter((s) => play.alignment[s]);
+  const spot = (slot: AnyDefSlot) => {
+    const a = play.alignment[slot]!;
+    return { dx: a.dx, y: a.y ?? OVER_Y[a.over ?? 'QB'] ?? center };
   };
   // Zones first, underneath everything.
-  for (const slot of DEF_SLOTS) {
-    const a = play.assignments[slot];
+  for (const slot of slots) {
+    const a = play.assignments[slot]!;
     if (a.kind !== 'zone') continue;
     g.fillStyle = a.deep ? 'rgba(80,150,255,.35)' : 'rgba(255,220,80,.32)';
     g.beginPath();
@@ -393,12 +426,12 @@ function drawDefense(cv: HTMLCanvasElement, play: DefensivePlay) {
     const s = spot(slot);
     arrow(g, [[y2x(s.y), dx2y(s.dx)], [y2x(a.y), clampY(dx2y(a.dx))]], 'rgba(255,255,255,.6)', 1.1, [3, 3]);
   }
-  for (const slot of DEF_SLOTS) {
-    const a = play.assignments[slot];
+  for (const slot of slots) {
+    const a = play.assignments[slot]!;
     const s = spot(slot);
-    if (a.kind === 'rush') arrow(g, [[y2x(s.y), dx2y(s.dx)], [y2x(s.y + (20 - s.y) * 0.5), dx2y(-3.5)]], '#ff6b6b', 2);
+    if (a.kind === 'rush') arrow(g, [[y2x(s.y), dx2y(s.dx)], [y2x(s.y + (center - s.y) * 0.5), dx2y(-3.5)]], '#ff6b6b', 2);
     if (a.kind === 'man') {
-      const t = OVER_Y[a.target] ?? 20;
+      const t = OVER_Y[a.target] ?? center;
       g.strokeStyle = 'rgba(255,255,255,.85)';
       g.setLineDash([2, 2]);
       g.beginPath();
@@ -410,7 +443,7 @@ function drawDefense(cv: HTMLCanvasElement, play: DefensivePlay) {
   }
   // Offense, faint, for reference.
   g.fillStyle = 'rgba(244,208,63,.45)';
-  for (const [y, dx] of [[6, -0.6], [34, -0.6], [17.6, -0.6], [20, -0.6], [22.4, -0.6], [20, -4.5], [21.8, -5]]) {
+  for (const [y, dx] of mode === '11v11' ? OFF_DOTS_11 : OFF_DOTS_7) {
     g.beginPath();
     g.arc(y2x(y), dx2y(dx), 3, 0, Math.PI * 2);
     g.fill();
@@ -418,7 +451,7 @@ function drawDefense(cv: HTMLCanvasElement, play: DefensivePlay) {
   g.font = 'bold 9px system-ui, sans-serif';
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  for (const slot of DEF_SLOTS) {
+  for (const slot of slots) {
     const s = spot(slot);
     g.fillStyle = '#e74c3c';
     g.beginPath();
@@ -445,6 +478,7 @@ let pending: Snap | null = null;
 // ---- the live 3D view, open for the whole game
 
 let view: GameView | null = null;
+let viewMode: GameMode = '7v7';
 let viewLoading: Promise<GameView> | null = null;
 
 function openView(): Promise<GameView> {
@@ -453,7 +487,8 @@ function openView(): Promise<GameView> {
   $('busy').hidden = false;
   viewLoading = import('./replay3d')
     .then(({ openGameView }) => {
-      view = openGameView({ closeLabel: '✕ Leave 3D view', onClose: onViewClosed });
+      viewMode = mode;
+      view = openGameView({ closeLabel: '✕ Leave 3D view', onClose: onViewClosed, mode });
       return view;
     })
     .finally(() => {
@@ -481,8 +516,8 @@ const lineupFor = (state: GameState) => {
   const off = rosters[state.offense].off;
   const def = rosters[other(state.offense)].def;
   return [
-    ...OFF_SLOTS.map((slot) => ({ id: off[slot].id, slot, side: 'off' as const })),
-    ...DEF_SLOTS.map((slot) => ({ id: def[slot].id, slot, side: 'def' as const })),
+    ...ALL_OFF_SLOTS.filter((slot) => off[slot]).map((slot) => ({ id: off[slot]!.id, slot, side: 'off' as const })),
+    ...ALL_DEF_SLOTS.filter((slot) => def[slot]).map((slot) => ({ id: def[slot]!.id, slot, side: 'def' as const })),
   ];
 };
 
@@ -504,12 +539,12 @@ async function callPlay(userPlay: OffensivePlay | DefensivePlay) {
   busy = true;
   hideSheet();
   const onOffense = game.offense === user;
-  const offPlay = (onOffense ? userPlay : pick(GAME_OFFENSE)) as OffensivePlay;
-  const defPlay = (onOffense ? pick(GAME_DEFENSE) : userPlay) as DefensivePlay;
+  const offPlay = (onOffense ? userPlay : pick(pb().offense)) as OffensivePlay;
+  const defPlay = (onOffense ? pick(pb().defense) : userPlay) as DefensivePlay;
   const off = rosters[game.offense].off;
   const def = rosters[other(game.offense)].def;
   const seed = 1 + Math.floor(Math.random() * 999999);
-  const result = simulatePlay(off, def, offPlay, defPlay, { seed, record: true, lineOfScrimmage: game.ballOn });
+  const result = simulatePlay(off, def, offPlay, defPlay, { seed, record: true, lineOfScrimmage: game.ballOn, mode: game.mode });
   const before = game;
   const snap: Snap = { result, offPlay, defPlay, before };
   pending = snap;
@@ -614,7 +649,7 @@ interface CallSet {
 
 function callSets(onOffense: boolean): CallSet[] {
   if (onOffense) {
-    return GAME_OFFENSE_SETS.map((set, i) => ({
+    return pb().offenseSets.map((set, i) => ({
       name: `Set ${i + 1}`,
       plays: set.map((play) => {
         const k = offenseKind(play);
@@ -622,7 +657,7 @@ function callSets(onOffense: boolean): CallSet[] {
       }),
     }));
   }
-  return GAME_DEFENSE_SETS.map((s) => ({ name: s.coverage, plays: s.plays.map((play) => ({ play, tag: defenseFormation(play), tagClass: 'formation' })) }));
+  return pb().defenseSets.map((s) => ({ name: s.coverage, plays: s.plays.map((play) => ({ play, tag: defenseFormation(play), tagClass: 'formation' })) }));
 }
 
 const sheet = $('call-sheet');
@@ -737,10 +772,12 @@ function showFinal() {
 }
 $('again').onclick = startToss;
 
+syncDiag();
+
 // Exposed for automated checks.
 (window as unknown as { fbGame: unknown }).fbGame = {
   state: () => game,
-  callPlay: (i: number) => callPlay(game.offense === user ? GAME_OFFENSE[i] : GAME_DEFENSE[i]),
+  callPlay: (i: number) => callPlay(game.offense === user ? pb().offense[i] : pb().defense[i]),
   startGame,
   view: () => view,
 };

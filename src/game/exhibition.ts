@@ -13,7 +13,7 @@
  * Ball spots are yards from the offense's own goal line (0) toward the opponent's (80),
  * the same coordinates as the simulation's lineOfScrimmage.
  */
-import { FIELD, PlayResult } from '../sim';
+import { fieldFor, GameMode, PlayResult } from '../sim';
 
 export type TeamId = 'home' | 'away';
 export const other = (t: TeamId): TeamId => (t === 'home' ? 'away' : 'home');
@@ -35,6 +35,8 @@ export interface DriveSummary {
 }
 
 export interface GameState {
+  /** 7v7 (80-yard field) or 11v11 (100-yard field). */
+  mode: GameMode;
   score: Record<TeamId, number>;
   /** Who had the ball first (won the toss and took it, or the toss loser if the winner deferred). */
   firstOffense: TeamId;
@@ -53,8 +55,9 @@ export interface GameState {
 
 export const totalDrives = () => DRIVES_PER_TEAM * 2;
 
-export function newGame(firstOffense: TeamId): GameState {
+export function newGame(firstOffense: TeamId, mode: GameMode = '7v7'): GameState {
   return {
+    mode,
     score: { home: 0, away: 0 },
     firstOffense,
     drive: 0,
@@ -86,6 +89,7 @@ export function applyPlay(state: GameState, r: PlayResult): { state: GameState; 
   const s: GameState = { ...state, score: { ...state.score }, drives: [...state.drives], drivePlays: state.drivePlays + 1 };
   const off = s.offense;
   const def = other(off);
+  const FIELD = fieldFor(s.mode);
   const gained = r.kind === 'incomplete' || r.kind === 'interception' ? 0 : r.yards;
   const spot = round1(Math.min(FIELD.length, s.ballOn + gained));
   const yd = (n: number) => `${Math.round(n)} yd${Math.abs(Math.round(n)) === 1 ? '' : 's'}`;
@@ -148,7 +152,8 @@ export function applyPlay(state: GameState, r: PlayResult): { state: GameState; 
 }
 
 /** "Own 20", "Opp 35" or "Midfield" for a ball spot. */
-export function spotName(ballOn: number): string {
+export function spotName(ballOn: number, mode: GameMode = '7v7'): string {
+  const FIELD = fieldFor(mode);
   const b = Math.round(ballOn);
   const half = FIELD.length / 2;
   if (b === half) return 'Midfield';
@@ -158,6 +163,7 @@ export function spotName(ballOn: number): string {
 const ORD = ['', '1st', '2nd', '3rd', '4th'];
 /** "3rd & 4" or "1st & Goal". */
 export function downAndDistance(s: GameState): string {
+  const FIELD = fieldFor(s.mode);
   const toGo = s.lineToGain - s.ballOn;
   const dist = s.lineToGain >= FIELD.length ? 'Goal' : toGo < 1 ? 'Inches' : String(Math.round(toGo));
   return `${ORD[s.down]} & ${dist}`;
