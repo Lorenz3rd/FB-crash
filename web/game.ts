@@ -188,18 +188,12 @@ $('toss-start').onclick = () => startGame(cpuFirst);
 
 let game: GameState = newGame('home');
 let busy = false;
-let lastReplay: { result: PlayResult; offPlay: OffensivePlay; defPlay: DefensivePlay; before: GameState } | null = null; // the last play run
 
 function startGame(first: TeamId) {
   game = newGame(first, mode);
   if (view && viewMode !== mode) view.close();
-  lastReplay = null;
-  $('feed').innerHTML = '';
-  $('last-play').hidden = true;
   pending = null;
   busy = false;
-  feedDrive();
-  render();
   show('game');
   // The game is played in the 3D view: both teams start in their huddles with the play-call sheet up.
   openView()
@@ -207,14 +201,10 @@ function startGame(first: TeamId) {
       v.huddle(huddleSpec(game, false), true);
       showSheet(null);
     })
-    .catch((err) => alert(`Could not open the 3D view: ${(err as Error).message}`));
-}
-
-function feedLine(html: string, cls = '') {
-  const li = document.createElement('li');
-  li.innerHTML = html;
-  if (cls) li.className = cls;
-  $('feed').prepend(li);
+    .catch((err) => {
+      alert(`Could not open the 3D view: ${(err as Error).message}`);
+      show('home');
+    });
 }
 
 /** "your 20", "the CPU's 35" or "midfield", from the user's point of view. */
@@ -224,94 +214,6 @@ function spotFor(ballOn: number, offense: TeamId) {
   const own = n.startsWith('Own');
   const mine = own === (offense === user);
   return `${mine ? 'your' : "the CPU's"} ${n.split(' ')[1]}`;
-}
-
-function feedDrive() {
-  const team = game.offense;
-  feedLine(`<b>Drive ${game.drive + 1} of ${totalDrives()}</b>: ${team === user ? 'your' : "the CPU's"} ${teamDriveNumber(game) === 1 ? 'first' : 'second'} drive, from ${spotFor(game.ballOn, game.offense)}`, 'drive');
-}
-
-function render() {
-  $('score-home').textContent = String(game.score.home);
-  $('score-away').textContent = String(game.score.away);
-  $('poss-home').style.visibility = game.offense === 'home' ? 'visible' : 'hidden';
-  $('poss-away').style.visibility = game.offense === 'away' ? 'visible' : 'hidden';
-  $('sb-drive').textContent = `Drive ${game.drive + 1} of ${totalDrives()} · ${game.offense === user ? 'Your ball' : 'CPU ball'}`;
-  $('sb-down').textContent = downAndDistance(game);
-  $('sb-spot').textContent = `Ball on ${spotFor(game.ballOn, game.offense)}`;
-  drawStrip();
-  renderCards();
-}
-
-/** A strip of the whole field showing the ball and the line to gain, from the offense's point of view. */
-function drawStrip() {
-  const c = $<HTMLCanvasElement>('strip');
-  const g = c.getContext('2d')!;
-  const FIELD = fieldFor(game.mode);
-  const W = c.width;
-  const H = c.height;
-  const ez = 30;
-  const X = (yd: number) => ez + (yd / FIELD.length) * (W - ez * 2);
-  g.clearRect(0, 0, W, H);
-  g.fillStyle = '#4fbf45';
-  g.fillRect(ez, 0, W - ez * 2, H);
-  const offColor = game.offense === 'home' ? '#2b5bd7' : '#c8322e';
-  const defColor = game.offense === 'home' ? '#c8322e' : '#2b5bd7';
-  g.fillStyle = offColor;
-  g.fillRect(0, 0, ez, H);
-  g.fillStyle = defColor;
-  g.fillRect(W - ez, 0, ez, H);
-  g.strokeStyle = 'rgba(255,255,255,.55)';
-  g.fillStyle = 'rgba(255,255,255,.8)';
-  g.font = '11px system-ui, sans-serif';
-  g.textAlign = 'center';
-  for (let yd = 0; yd <= FIELD.length; yd += 10) {
-    g.beginPath();
-    g.moveTo(X(yd), 0);
-    g.lineTo(X(yd), H);
-    g.stroke();
-    if (yd > 0 && yd < FIELD.length) g.fillText(String(Math.min(yd, FIELD.length - yd)), X(yd), H - 6);
-  }
-  // Line to gain and line of scrimmage.
-  if (game.lineToGain < FIELD.length) {
-    g.fillStyle = '#ffe000';
-    g.fillRect(X(game.lineToGain) - 2, 0, 4, H);
-  }
-  g.fillStyle = '#3aa0ff';
-  g.fillRect(X(game.ballOn) - 2, 0, 4, H);
-  g.font = '18px system-ui, sans-serif';
-  g.fillText('🏈', X(game.ballOn), 24);
-  g.fillStyle = '#fff';
-  g.font = 'bold 11px system-ui, sans-serif';
-  g.fillText('▶', W - ez - 8, 14);
-}
-
-// ---------------------------------------------------------------- play cards
-
-function renderCards() {
-  const onOffense = game.offense === user;
-  $('call-title').textContent = onOffense ? 'Call your offensive play' : 'Call your defense';
-  const cards = $('cards');
-  cards.innerHTML = '';
-  const list: (OffensivePlay | DefensivePlay)[] = onOffense ? pb().offense : pb().defense;
-  for (const p of list) {
-    const btn = document.createElement('button');
-    btn.className = 'card';
-    const cv = document.createElement('canvas');
-    cv.width = 200;
-    cv.height = 120;
-    if (onOffense) drawOffense(cv, p as OffensivePlay);
-    else drawDefense(cv, p as DefensivePlay);
-    const k = onOffense ? offenseKind(p as OffensivePlay) : null;
-    btn.innerHTML = `<b>${p.name}</b>${k ? `<i class="kind ${k}">${OFFENSE_KIND_LABEL[k]}</i>` : ''}`;
-    btn.prepend(cv);
-    const desc = document.createElement('span');
-    desc.textContent = p.description;
-    btn.append(desc);
-    btn.title = p.description;
-    btn.onclick = () => callPlay(p);
-    cards.append(btn);
-  }
 }
 
 // Mini play diagrams: offense moves up the card, the line of scrimmage is a third of the way up.
@@ -491,7 +393,7 @@ function openView(): Promise<GameView> {
   viewLoading = import('./replay3d')
     .then(({ openGameView }) => {
       viewMode = mode;
-      view = openGameView({ closeLabel: '✕ Leave 3D view', onClose: onViewClosed, mode });
+      view = openGameView({ closeLabel: '✕ Quit game', confirmClose: () => confirm('Quit this game and go back to the home screen?'), closeOnEsc: false, onClose: onViewClosed, mode });
       return view;
     })
     .finally(() => {
@@ -501,18 +403,17 @@ function openView(): Promise<GameView> {
   return viewLoading;
 }
 
-/** Leaving the 3D view mid-game drops back to the game screen; a play in progress still counts. */
+/**
+ * The 3D view is the whole game. It closes when the user quits (back to the home screen, the
+ * play in progress doesn't count) or when the game is over (the final score screen takes over).
+ */
 function onViewClosed() {
   view = null;
   hideSheet();
-  if (pending) {
-    const p = pending;
-    pending = null;
-    finishPlay(p);
-  }
+  if (coachDialog.open) coachDialog.close();
+  pending = null;
   busy = false;
-  if (game.over) showFinal();
-  else render();
+  if (!game.over) show('home');
 }
 
 const lineupFor = (state: GameState) => {
@@ -551,7 +452,6 @@ async function callPlay(userPlay: OffensivePlay | DefensivePlay) {
   const before = game;
   const snap: Snap = { result, offPlay, defPlay, before };
   pending = snap;
-  lastReplay = snap;
   let v: GameView;
   try {
     const fresh = !view;
@@ -560,9 +460,8 @@ async function callPlay(userPlay: OffensivePlay | DefensivePlay) {
   } catch (err) {
     alert(`Could not open the 3D view: ${(err as Error).message}`);
     pending = null;
-    finishPlay(snap);
-    if (game.over) showFinal();
-    else render();
+    busy = false;
+    show('home');
     return;
   }
   const offName = before.offense === user ? 'You' : 'CPU';
@@ -580,7 +479,6 @@ function afterPlay(snap: Snap) {
   if (pending !== snap) return;
   pending = null;
   const outcome = finishPlay(snap);
-  render();
   if (!view) return;
   if (game.over) {
     showSheet(outcome);
@@ -590,54 +488,10 @@ function afterPlay(snap: Snap) {
   showSheet(outcome);
 }
 
-/** Watch any recorded play again in its own replay window. */
-async function watch(rep: Snap, onClose: () => void) {
-  const { result, offPlay, defPlay, before } = rep;
-  $('busy').hidden = false;
-  try {
-    const { open3DReplay } = await import('./replay3d');
-    const offName = before.offense === user ? 'You' : 'CPU';
-    const defName = before.offense === user ? 'CPU' : 'You';
-    open3DReplay(result, describe, {
-      onClose,
-      closeLabel: '✕ Close replay',
-      colors: { off: TEAM_COLORS[before.offense], def: TEAM_COLORS[other(before.offense)] },
-      firstDownX: before.lineToGain,
-      hud: `${offName}: ${offPlay.name}  vs  ${defName}: ${defPlay.name}   ·   ${downAndDistance(before)}`,
-      camera: view?.camera,
-    });
-  } catch (err) {
-    alert(`Could not open the 3D view: ${(err as Error).message}`);
-    onClose();
-  } finally {
-    $('busy').hidden = true;
-  }
-}
-
-function finishPlay({ before, result, offPlay, defPlay }: Snap): PlayOutcome {
+function finishPlay({ before, result }: Snap): PlayOutcome {
   const { state, outcome } = applyPlay(before, result);
   game = state;
   busy = false;
-  const offName = before.offense === user ? 'You' : 'CPU';
-  const callLine = `${downAndDistance(before)} at ${spotFor(before.ballOn, before.offense)} · <b>${offPlay.name}</b> vs <b>${defPlay.name}</b>`;
-  const cls = outcome.points ? 'score' : outcome.driveEnded ? 'end' : outcome.firstDown ? 'first' : '';
-  feedLine(`<span class="call">${offName} on offense · ${callLine}</span>${outcome.text}`, cls);
-
-  const last = $('last-play');
-  last.hidden = false;
-  last.className = `last-play ${cls}`;
-  last.innerHTML = `<div class="call">Last play: ${callLine}</div><div class="what">${outcome.text}</div>`;
-  const again = Object.assign(document.createElement('button'), { className: 'small', textContent: '🎥 Watch again' });
-  const rep = lastReplay!;
-  again.onclick = () => watch(rep, () => {});
-  last.append(again);
-
-  if (outcome.driveEnded) {
-    const d = game.drives[game.drives.length - 1];
-    const how = { touchdown: 'Touchdown', interception: 'Interception', fumble: 'Fumble', downs: 'Turnover on downs', safety: 'Safety' }[d.end];
-    feedLine(`<b>Drive over:</b> ${how}. ${d.plays} plays, ${Math.round(d.yards)} yards. Score: You ${game.score.home}, CPU ${game.score.away}`, 'drive-end');
-    if (!game.over) feedDrive();
-  }
   return outcome;
 }
 
@@ -746,15 +600,6 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowLeft') goToPage(sheetPage - 1);
   else if (['1', '2', '3'].includes(e.key)) (track.children[sheetPage]?.children[Number(e.key) - 1] as HTMLElement | undefined)?.click();
 });
-$('back-3d').onclick = () => {
-  if (busy || game.over) return;
-  openView()
-    .then((v) => {
-      v.huddle(huddleSpec(game, false), true);
-      showSheet(null);
-    })
-    .catch((err) => alert(`Could not open the 3D view: ${(err as Error).message}`));
-};
 $('cs-final').onclick = () => {
   view?.close();
   showFinal();

@@ -73,29 +73,8 @@
   </div>
 </section>
 
-<!-- Game -->
+<!-- Game: played entirely in the 3D view (web/replay3d.ts), which covers this screen -->
 <section class="screen" id="game" hidden>
-  <div class="scorebug">
-    <div class="team home"><span class="name">YOU</span><span class="pts" id="score-home">0</span><span class="ball" id="poss-home">🏈</span></div>
-    <div class="mid">
-      <div id="sb-drive"></div>
-      <div class="dd" id="sb-down"></div>
-      <div id="sb-spot"></div>
-    </div>
-    <div class="team away"><span class="ball" id="poss-away">🏈</span><span class="pts" id="score-away">0</span><span class="name">CPU</span></div>
-  </div>
-  <div class="strip"><canvas id="strip" width="900" height="56"></canvas></div>
-  <div class="game-main">
-    <div class="calls">
-      <div class="calls-head"><h2 id="call-title"></h2><button class="small" id="coach-btn-2d" data-coach>✏️ Coach’s Call</button> <button class="small" id="back-3d">🏟 Back to the 3D view</button></div>
-      <div class="cards" id="cards"></div>
-    </div>
-    <aside class="feed">
-      <div id="last-play" class="last-play" hidden></div>
-      <h3>Play by play</h3>
-      <ol id="feed"></ol>
-    </aside>
-  </div>
   <div class="busy" id="busy" hidden>Loading the 3D view…</div>
 </section>
 
