@@ -250,3 +250,42 @@ body.game .calls h2 { font-size: 26px; font-weight: 700; color: #fff; -webkit-te
 .kind.formation { background: linear-gradient(#ff7a6e, var(--away)); color: #fff; }
 #cs-over { display: flex; justify-content: center; padding: 16px 0 8px; }
 @media (max-width: 700px) { .cs-page { gap: 8px; } .cs-card span { display: none; } .cs-card-head b { font-size: 16px; } .cs-arrow { flex-basis: 36px; height: 36px; font-size: 24px; } }
+
+/* ---- Coach's Call: draw-your-own-play window ---- */
+[data-coach][hidden] { display: none !important; }
+.cs-coach { display: flex; justify-content: center; padding: 6px 0 0; }
+.cs-coach-btn { font-size: 16px; font-weight: 700; padding: 6px 18px; border-radius: 999px !important; color: var(--ink) !important; background: linear-gradient(#fff, #ffe680) !important; border: 3px solid #fff !important;
+  box-shadow: 0 0 0 2px var(--ink), 0 4px 0 2px rgba(23, 51, 107, .2); cursor: pointer; font-family: var(--font); }
+.cs-coach-btn:hover { transform: translateY(-2px) scale(1.04); }
+dialog.cc { width: min(1100px, 96vw); max-height: 94vh; overflow: auto; padding: 14px 18px 18px; border: 4px solid #fff; border-radius: 24px; background: #1c2b1c; color: #e8efe8;
+  box-shadow: 0 0 0 3px var(--ink), 0 20px 60px rgba(0, 0, 0, .5); font-family: var(--font); }
+dialog.cc::backdrop { background: rgba(10, 25, 60, .6); }
+.cc-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.cc-head h2 { margin: 0; font-size: 26px; color: #fff; }
+.cc .cc-panel[hidden] { display: none; }
+.cc p.hint { margin: 6px 0; min-height: 2.6em; color: #b8cdb8; }
+.cc p.hint.bad { color: #ffb08a; }
+.cc button { font-family: var(--font); cursor: pointer; }
+.cc .dz-tools button, .cc .dz-side button, .cc .cc-head button { padding: 6px 12px; border-radius: 10px; border: 2px solid #3b553b; background: #2a3f2a; color: #e8efe8; }
+.cc .dz-tools button.active { background: #2f7a3a; border-color: #3f9a4c; }
+.cc .dz-side button.primary { background: linear-gradient(#ffe680, var(--gold-dark)); color: var(--ink); border-color: #fff; font-weight: 700; font-size: 18px; }
+.cc .dz-side button:disabled { opacity: .45; cursor: not-allowed; }
+.cc input[type=text], .cc input[type=number], .cc select { padding: 5px 8px; border-radius: 8px; border: 2px solid #3b553b; background: #0f180f; color: #e8efe8; font-family: var(--font); }
+.cc label { display: flex; flex-direction: column; gap: 3px; font-size: 14px; }
+.cc .dz-main { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+.cc .dz-canvas-wrap { flex: 1 1 380px; max-width: 470px; min-width: 260px; }
+.cc .dz-canvas-wrap canvas { touch-action: none; user-select: none; width: 100%; height: auto; border-radius: 10px; }
+.cc .dz-side { flex: 1 1 260px; max-width: 380px; display: flex; flex-direction: column; gap: 10px; }
+.cc .dz-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.cc .dz-row { display: flex; gap: 8px; }
+.cc .dz-row button { flex: 1; }
+.cc .dz-check { flex-direction: row; align-items: center; gap: 6px; }
+.cc .dz-status { font-size: 13px; line-height: 1.5; background: #0f180f; border-radius: 8px; padding: 8px 10px; }
+.cc .dz-status.bad { color: #ffb08a; }
+.cc .dz-legend { font-size: 12px; color: #9fb39f; display: grid; gap: 4px; }
+.cc .dz-legend div { display: flex; align-items: center; gap: 8px; }
+.cc .dz-legend i { display: inline-block; width: 26px; height: 2px; flex: none; }
+.cc .dz-read { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; background: #e8443a; color: #fff; font-size: 11px; margin: 0 5px; }
+.cc .dz-sep { width: 10px; }
+#dz-dialog { background: #1c2b1c; color: #e8efe8; border: 1px solid #3b553b; border-radius: 8px; width: min(760px, 94vw); }
+#dz-dialog textarea { width: 100%; box-sizing: border-box; }

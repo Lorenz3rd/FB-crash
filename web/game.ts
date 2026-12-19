@@ -33,6 +33,8 @@ import {
   winner,
 } from '../src/game/exhibition';
 import { defaultTeam, lineups, Team } from '../src/game/team';
+import { initDesigner } from './designer';
+import { initDefDesigner } from './defdesigner';
 import type { GameView, HuddleSpec, TeamColors } from './replay3d';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -78,6 +80,7 @@ function setMode(m: GameMode) {
   teams.home = newTeam('home');
   teams.away = newTeam('away');
   syncDiag();
+  for (const b of document.querySelectorAll<HTMLElement>('[data-coach]')) b.hidden = m !== '7v7';
   for (const b of document.querySelectorAll<HTMLElement>('#mode-tabs [data-mode]')) b.classList.toggle('active', b.dataset.mode === m);
   $('mode-blurb').textContent = m === '11v11' ? '11 v 11 on a 100 x 55 yard field.' : '7 v 7 on an 80 x 40 yard field.';
 }
@@ -738,7 +741,7 @@ track.addEventListener(
 $('cs-prev').onclick = () => goToPage(sheetPage - 1);
 $('cs-next').onclick = () => goToPage(sheetPage + 1);
 window.addEventListener('keydown', (e) => {
-  if (sheet.hidden || game.over) return;
+  if (sheet.hidden || game.over || coachDialog.open) return;
   if (e.key === 'ArrowRight') goToPage(sheetPage + 1);
   else if (e.key === 'ArrowLeft') goToPage(sheetPage - 1);
   else if (['1', '2', '3'].includes(e.key)) (track.children[sheetPage]?.children[Number(e.key) - 1] as HTMLElement | undefined)?.click();
@@ -771,6 +774,43 @@ function showFinal() {
   show('final');
 }
 $('again').onclick = startToss;
+
+// ---------------------------------------------------------------- Coach's Call
+// Draw your own play (offense) or defensive call (defense) and run it right away.
+
+const coachDialog = $<HTMLDialogElement>('coach-call');
+let coachTools: { off: ReturnType<typeof initDesigner>; def: ReturnType<typeof initDefDesigner> } | null = null;
+
+function openCoachCall() {
+  if (busy || game.over || mode !== '7v7') return;
+  const onOffense = game.offense === user;
+  $('cc-title').textContent = onOffense ? "Coach's Call: draw your offense" : "Coach's Call: draw your defense";
+  $('cc-off').hidden = !onOffense;
+  $('cc-def').hidden = onOffense;
+  coachDialog.showModal();
+  if (!coachTools) {
+    coachTools = {
+      off: initDesigner({
+        playbook: pb().offense as OffensivePlay[],
+        defense: () => pb().defense[0],
+        run: (play) => callCoach(play),
+        savedChanged: () => {},
+      }),
+      def: initDefDesigner({ calls: pb().defense, offense: pb().offense, run: (play) => callCoach(play) }),
+    };
+  }
+  window.dispatchEvent(new Event('resize')); // the canvases had no size while hidden
+  coachTools.def.show();
+  coachTools.off.redraw();
+}
+
+function callCoach(play: OffensivePlay | DefensivePlay) {
+  coachDialog.close();
+  callPlay(play);
+}
+
+for (const b of document.querySelectorAll<HTMLElement>('[data-coach]')) b.onclick = openCoachCall;
+$('cc-close').onclick = () => coachDialog.close();
 
 syncDiag();
 
