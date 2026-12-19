@@ -49,13 +49,104 @@ export interface DesignerHooks {
   run: (play: OffensivePlay) => void;
   /** Saved plays changed (to refresh the offense dropdown). */
   savedChanged: (plays: OffensivePlay[]) => void;
+  /** Colors for the field and players (default: the developer page's look). */
+  theme?: Partial<DesignerTheme>;
 }
+
+export interface DesignerTheme {
+  grassA: string;
+  grassB: string;
+  lines: string;
+  los: string;
+  /** Offense: body fill, ring and label. */
+  off: { fill: string; ring: string; text: string };
+  /** Defense (reference dots). */
+  def: { fill: string; ring: string; text: string };
+  /** Big glossy kid-friendly player tokens instead of true-size dots. */
+  chunky?: boolean;
+  /** Yards shown past the line of scrimmage (default 35). */
+  deep?: number;
+}
+
+/**
+ * A player token. The dev look is a plain dot; the game look (`chunky`) is a big glossy
+ * button with a white rim and navy outline, like the exhibition's menus.
+ */
+export function drawChip(g: CanvasRenderingContext2D, x: number, y: number, s: number, label: string, c: { fill: string; ring: string; text: string }, chunky: boolean) {
+  g.textAlign = 'center';
+  if (!chunky) {
+    g.fillStyle = c.fill;
+    g.strokeStyle = c.ring;
+    g.lineWidth = Math.max(2, s * 0.14);
+    g.beginPath();
+    g.arc(x, y, s * 0.5, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+    g.fillStyle = c.text;
+    g.font = `bold ${Math.max(7, Math.round(s * 0.42))}px sans-serif`;
+    g.fillText(label, x, y + s * 0.15);
+    return;
+  }
+  // True size: bodies are one yard wide (BODY.width), outline included.
+  const r = s * 0.5 - Math.max(1.5, s * 0.08);
+  g.fillStyle = 'rgba(23,51,107,.28)'; // drop shadow
+  g.beginPath();
+  g.ellipse(x, y + r * 0.35, r, r * 0.9, 0, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = '#17336b'; // navy outline
+  g.beginPath();
+  g.arc(x, y, r + Math.max(1.5, s * 0.08), 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = '#fff'; // white rim
+  g.beginPath();
+  g.arc(x, y, r, 0, Math.PI * 2);
+  g.fill();
+  const grad = g.createLinearGradient(x, y - r, x, y + r);
+  grad.addColorStop(0, c.fill);
+  grad.addColorStop(0.3, c.fill);
+  grad.addColorStop(0.75, c.fill);
+  grad.addColorStop(1, c.ring);
+  g.fillStyle = grad;
+  g.beginPath();
+  g.arc(x, y, r * 0.9, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = 'rgba(255,255,255,.7)'; // shine
+  g.beginPath();
+  g.ellipse(x - r * 0.25, y - r * 0.4, r * 0.35, r * 0.18, -0.4, 0, Math.PI * 2);
+  g.fill();
+  g.font = `700 ${Math.max(6, Math.round(r * (label.length > 2 ? 0.8 : 1.0)))}px Fredoka, 'Arial Rounded MT Bold', sans-serif`;
+  g.textBaseline = 'middle';
+  g.fillStyle = c.text;
+  g.fillText(label, x, y + r * 0.08);
+  g.textBaseline = 'alphabetic';
+}
+
+export const DEV_THEME: DesignerTheme = {
+  grassA: '#3d8a3d',
+  grassB: '#439443',
+  lines: 'rgba(255,255,255,.35)',
+  los: '#4af',
+  off: { fill: '#f4d03f', ring: '#1b1b1b', text: '#000' },
+  def: { fill: 'rgba(231,76,60,.55)', ring: 'transparent', text: 'rgba(0,0,0,.7)' },
+};
+
+/** Matches the exhibition's 3D view: its grass, line colors and team uniforms. */
+export const GAME_THEME: DesignerTheme = {
+  grassA: '#4cb84c',
+  grassB: '#43a843',
+  lines: 'rgba(255,255,255,.7)',
+  los: '#3aa0ff',
+  off: { fill: '#ffe14a', ring: '#ffb000', text: '#17336b' },
+  def: { fill: '#ff6b5e', ring: '#c8322e', text: '#17336b' },
+  chunky: true,
+  deep: 20,
+};
 
 const SAVED_KEY = 'fbcrash.myPlays';
 const DRAFT_KEY = 'fbcrash.designerDraft';
 
 // Visible part of the field: 10 yards of backfield to 35 yards downfield, sideline to sideline.
-const VIEW = { back: -10, deep: 35 };
+const VIEW_DEFAULT = { back: -10, deep: 35 };
 
 const COLORS = {
   route: '#ffffff',
@@ -122,6 +213,8 @@ export function initDesigner(hooks: DesignerHooks) {
   let tool: Tool = 'route';
   const undo: string[] = [];
   let s = 14; // pixels per yard
+  const th: DesignerTheme = { ...DEV_THEME, ...hooks.theme };
+  const VIEW = { back: VIEW_DEFAULT.back, deep: th.deep ?? VIEW_DEFAULT.deep };
   let saved = loadSaved();
 
   function loadDraft(): PlayDiagram | null {
@@ -263,10 +356,10 @@ export function initDesigner(hooks: DesignerHooks) {
     g.clearRect(0, 0, W, H);
     // Turf stripes every 5 yards.
     for (let dx = VIEW.back; dx < VIEW.deep; dx += 5) {
-      g.fillStyle = Math.round((dx - VIEW.back) / 5) % 2 ? '#3d8a3d' : '#439443';
+      g.fillStyle = Math.round((dx - VIEW.back) / 5) % 2 ? th.grassA : th.grassB;
       g.fillRect(0, SY(dx + 5), W, 5 * s);
     }
-    g.strokeStyle = 'rgba(255,255,255,.35)';
+    g.strokeStyle = th.lines;
     g.lineWidth = 1;
     g.font = `${Math.max(10, Math.round(s * 0.8))}px sans-serif`;
     g.fillStyle = 'rgba(255,255,255,.55)';
@@ -290,8 +383,8 @@ export function initDesigner(hooks: DesignerHooks) {
       }
     }
     // Line of scrimmage.
-    g.strokeStyle = '#4af';
-    g.lineWidth = 2;
+    g.strokeStyle = th.los;
+    g.lineWidth = 3;
     g.beginPath();
     g.moveTo(0, SY(0));
     g.lineTo(W, SY(0));
@@ -306,11 +399,16 @@ export function initDesigner(hooks: DesignerHooks) {
         const a = def.alignment[slot];
         const y = a.over ? diagram.formation[a.over as OffSlot].y : a.y ?? FIELD.center;
         const p = { dx: Math.max(DEF_MIN_DX, a.dx), y };
-        g.fillStyle = 'rgba(231,76,60,.55)';
+        g.fillStyle = th.def.fill;
+        g.strokeStyle = th.def.ring;
+        g.lineWidth = Math.max(1.5, s * 0.12);
+        g.globalAlpha = 0.75;
         g.beginPath();
         g.arc(SX(p.y), SY(p.dx), s * 0.5, 0, Math.PI * 2);
         g.fill();
-        g.fillStyle = 'rgba(0,0,0,.7)';
+        g.stroke();
+        g.globalAlpha = 1;
+        g.fillStyle = th.def.text;
         g.fillText(slot, SX(p.y), SY(p.dx) + s * 0.15);
       }
     }
@@ -335,17 +433,7 @@ export function initDesigner(hooks: DesignerHooks) {
     g.textAlign = 'center';
     for (const slot of OFF_SLOTS) {
       const p = diagram.formation[slot];
-      g.fillStyle = '#f4d03f';
-      g.strokeStyle = '#1b1b1b';
-      g.lineWidth = 2;
-      g.beginPath();
-      // True size: bodies are one yard wide in the sim (BODY.width), same as the replay draws them.
-      g.arc(SX(p.y), SY(p.dx), s * BODY.width * 0.5, 0, Math.PI * 2);
-      g.fill();
-      g.stroke();
-      g.fillStyle = '#000';
-      g.font = `bold ${Math.max(7, Math.round(s * 0.42))}px sans-serif`;
-      g.fillText(slot, SX(p.y), SY(p.dx) + s * 0.15);
+      drawChip(g, SX(p.y), SY(p.dx), s, slot, th.off, !!th.chunky);
     }
     // QB drop spot on pass plays.
     if (playType(diagram) === 'pass' && !validate(diagram).some((m) => m.includes('route'))) {

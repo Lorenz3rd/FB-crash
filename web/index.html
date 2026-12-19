@@ -73,29 +73,8 @@
   </div>
 </section>
 
-<!-- Game -->
+<!-- Game: played entirely in the 3D view (web/replay3d.ts), which covers this screen -->
 <section class="screen" id="game" hidden>
-  <div class="scorebug">
-    <div class="team home"><span class="name">YOU</span><span class="pts" id="score-home">0</span><span class="ball" id="poss-home">🏈</span></div>
-    <div class="mid">
-      <div id="sb-drive"></div>
-      <div class="dd" id="sb-down"></div>
-      <div id="sb-spot"></div>
-    </div>
-    <div class="team away"><span class="ball" id="poss-away">🏈</span><span class="pts" id="score-away">0</span><span class="name">CPU</span></div>
-  </div>
-  <div class="strip"><canvas id="strip" width="900" height="56"></canvas></div>
-  <div class="game-main">
-    <div class="calls">
-      <div class="calls-head"><h2 id="call-title"></h2><button class="small" id="coach-btn-2d" data-coach>✏️ Coach’s Call</button> <button class="small" id="back-3d">🏟 Back to the 3D view</button></div>
-      <div class="cards" id="cards"></div>
-    </div>
-    <aside class="feed">
-      <div id="last-play" class="last-play" hidden></div>
-      <h3>Play by play</h3>
-      <ol id="feed"></ol>
-    </aside>
-  </div>
   <div class="busy" id="busy" hidden>Loading the 3D view…</div>
 </section>
 
@@ -120,76 +99,46 @@
     <h2 id="cc-title">Coach's Call</h2>
     <button class="small" id="cc-close">✕ Close</button>
   </div>
-  <div id="cc-off" class="cc-panel dz-body">
-    <div class="dz-tools">
-      <button data-tool="move">✋ Move players</button>
-      <button data-tool="route" class="active">➜ Route</button>
-      <button data-tool="run">🏈 Run</button>
-      <button data-tool="block">⊥ Block</button>
-      <button data-tool="motion">↝ Motion</button>
-      <button data-tool="read">① QB reads</button>
-      <button data-tool="erase">⌫ Erase</button>
-      <span class="dz-sep"></span>
-      <button id="dz-undo">↶ Undo</button>
-      <button id="dz-clear">Clear lines</button>
-      <select id="dz-start"></select>
-    </div>
-    <p id="dz-hint" class="hint"></p>
-    <div class="dz-main">
-      <div class="dz-canvas-wrap"><canvas id="dz-field"></canvas></div>
-      <div class="dz-side">
-        <label>Play name <input id="dz-name" type="text" maxlength="40"></label>
-        <label>QB drop <select id="dz-drop"></select></label>
-        <label>Reads start (seconds after snap) <input id="dz-readstart" type="number" min="0.3" max="3" step="0.1"></label>
-        <label>Ball exchange (run plays) <select id="dz-exchange"><option value="auto">Auto: toss if the run line stays over 3.5 yards from the QB</option><option value="handoff">Handoff</option><option value="toss">Toss</option></select></label>
-        <label class="dz-check"><input id="dz-showdef" type="checkbox" checked> Show a defense for reference</label>
+  <div id="cc-off" class="cc-panel">
+    <div class="cc-layout">
+      <nav class="cc-tools">
+        <button data-tool="move">✋ Move</button>
+        <button data-tool="run">🏈 Run</button>
+        <button data-tool="route" class="active">➜ Route</button>
+        <button data-tool="block">⊥ Block</button>
+        <button data-tool="motion">↝ Motion</button>
+        <button id="dz-clear" class="cc-clear">✕ Clear</button>
+        <button id="dz-run" class="cc-go">▶ Call play</button>
+      </nav>
+      <div class="cc-field">
+        <p id="dz-hint" class="hint"></p>
         <div id="dz-status" class="dz-status"></div>
-        <button id="dz-run" class="primary">▶ Call this play</button>
-        <div class="dz-row">
-          <button id="dz-save">Save to My plays</button>
-          <button id="dz-delete">Delete</button>
-        </div>
-        <div class="dz-row">
-          <button id="dz-export">Export</button>
-          <button id="dz-import">Import</button>
-        </div>
-        <div class="dz-legend">
-          <div><i style="background:#fff"></i>Route</div>
-          <div><i style="background:#ffb020;height:4px"></i>Run</div>
-          <div><i style="background:#ff7a7a"></i>Block (⊥)</div>
-          <div><i style="background:repeating-linear-gradient(90deg,#fff 0 5px,transparent 5px 9px)"></i>Decoy route on a run</div>
-          <div><b class="dz-read">1</b>QB read order</div>
-        </div>
+        <div class="dz-canvas-wrap"><canvas id="dz-field"></canvas></div>
       </div>
+    </div>
+    <!-- Designer controls the popup doesn't show; the designer code still expects them. -->
+    <div hidden>
+      <select id="dz-drop"></select><input id="dz-readstart" type="number"><select id="dz-exchange"><option value="auto"></option><option value="handoff"></option><option value="toss"></option></select>
+      <input id="dz-showdef" type="checkbox"><input id="dz-name" type="text"><select id="dz-start"></select>
+      <button id="dz-undo"></button><button id="dz-save"></button><button id="dz-delete"></button><button id="dz-export"></button><button id="dz-import"></button>
     </div>
   </div>
-  <div id="cc-def" class="cc-panel dz-body" hidden>
-    <div class="dz-tools">
-      <button data-ddtool="move">✋ Move</button>
-      <button data-ddtool="cover" class="active">➜ Man / Zone</button>
-      <button data-ddtool="rush">⚡ Rush</button>
-      <span class="dz-sep"></span>
-      <button id="dd-undo">↶ Undo</button>
-      <button id="dd-clear">Clear jobs</button>
-      <select id="dd-start"></select>
-    </div>
-    <p id="dd-hint" class="hint"></p>
-    <div class="dz-main">
-      <div class="dz-canvas-wrap"><canvas id="dd-field"></canvas></div>
-      <div class="dz-side">
-        <label>Call name <input id="dd-name" type="text" maxlength="40"></label>
-        <label>Draw against <select id="dd-vs"></select></label>
+  <div id="cc-def" class="cc-panel" hidden>
+    <div class="cc-layout">
+      <nav class="cc-tools">
+        <button data-ddtool="move">✋ Move</button>
+        <button data-ddtool="cover" class="active">➜ Man / Zone</button>
+        <button data-ddtool="rush">⚡ Rush</button>
+        <button id="dd-clear" class="cc-clear">✕ Clear</button>
+        <button id="dd-run" class="cc-go">▶ Call play</button>
+      </nav>
+      <div class="cc-field">
+        <p id="dd-hint" class="hint"></p>
         <div id="dd-status" class="dz-status"></div>
-        <button id="dd-run" class="primary">▶ Call this defense</button>
-        <div class="dz-legend">
-          <div><i style="background:#ff9ea0;height:3px"></i>Man coverage: line to a receiver</div>
-          <div><i style="background:repeating-linear-gradient(90deg,#fff 0 5px,transparent 5px 9px)"></i>Zone: line to a spot, bubble is the area</div>
-          <div><i style="background:#ff4d4d;height:4px"></i>Rush the QB</div>
-          <div><i style="background:rgba(80,150,255,.6);height:10px"></i>Deep zone (10+ yards downfield)</div>
-          <div><i style="background:rgba(255,220,80,.6);height:10px"></i>Underneath zone</div>
-        </div>
+        <div class="dz-canvas-wrap"><canvas id="dd-field"></canvas></div>
       </div>
     </div>
+    <div hidden><input id="dd-name" type="text"><select id="dd-vs"></select><button id="dd-undo"></button><select id="dd-start"></select></div>
   </div>
   <dialog id="dz-dialog">
     <h3 id="dz-dialog-title"></h3>

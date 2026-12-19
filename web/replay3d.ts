@@ -293,6 +293,10 @@ export interface Replay3DOptions {
   onClose?: () => void;
   /** Text for the close button, e.g. "Continue ▶". */
   closeLabel?: string;
+  /** Asked before the close button closes the viewer; return false to stay. */
+  confirmClose?: () => boolean;
+  /** Esc closes the viewer (default true). */
+  closeOnEsc?: boolean;
   /** Uniform colors for each side, by who is on offense this play. */
   colors?: Partial<Record<'off' | 'def', TeamColors>>;
   /** Draw a yellow first-down line at this ball spot. */
@@ -1331,7 +1335,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   };
   camSel.onchange = () => render(0, true);
   const onKey = (e: KeyboardEvent) => {
-    if (e.key === 'Escape') api.close();
+    if (e.key === 'Escape' && opts.closeOnEsc !== false) api.close();
     if (e.key === ' ' && e.target === document.body && !live) {
       e.preventDefault();
       playBtn.click();
@@ -1339,7 +1343,9 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   };
   window.addEventListener('keydown', onKey);
   window.addEventListener('resize', resize);
-  q<HTMLButtonElement>('[data-a=close]').onclick = () => api.close();
+  q<HTMLButtonElement>('[data-a=close]').onclick = () => {
+    if (!opts.confirmClose || opts.confirmClose()) api.close();
+  };
 
   let closed = false;
   const api: GameView = {
