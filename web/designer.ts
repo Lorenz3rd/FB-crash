@@ -64,6 +64,8 @@ export interface DesignerTheme {
   def: { fill: string; ring: string; text: string };
   /** Big glossy kid-friendly player tokens instead of true-size dots. */
   chunky?: boolean;
+  /** Yards shown past the line of scrimmage (default 35). */
+  deep?: number;
 }
 
 /**
@@ -85,7 +87,8 @@ export function drawChip(g: CanvasRenderingContext2D, x: number, y: number, s: n
     g.fillText(label, x, y + s * 0.15);
     return;
   }
-  const r = s * 1.0;
+  // True size: bodies are one yard wide (BODY.width), outline included.
+  const r = s * 0.5 - Math.max(1.5, s * 0.08);
   g.fillStyle = 'rgba(23,51,107,.28)'; // drop shadow
   g.beginPath();
   g.ellipse(x, y + r * 0.35, r, r * 0.9, 0, 0, Math.PI * 2);
@@ -99,25 +102,23 @@ export function drawChip(g: CanvasRenderingContext2D, x: number, y: number, s: n
   g.arc(x, y, r, 0, Math.PI * 2);
   g.fill();
   const grad = g.createLinearGradient(x, y - r, x, y + r);
-  grad.addColorStop(0, '#ffffff');
+  grad.addColorStop(0, c.fill);
   grad.addColorStop(0.3, c.fill);
   grad.addColorStop(0.75, c.fill);
   grad.addColorStop(1, c.ring);
   g.fillStyle = grad;
   g.beginPath();
-  g.arc(x, y, r * 0.86, 0, Math.PI * 2);
+  g.arc(x, y, r * 0.9, 0, Math.PI * 2);
   g.fill();
   g.fillStyle = 'rgba(255,255,255,.7)'; // shine
   g.beginPath();
   g.ellipse(x - r * 0.25, y - r * 0.4, r * 0.35, r * 0.18, -0.4, 0, Math.PI * 2);
   g.fill();
-  g.font = `700 ${Math.max(9, Math.round(s * 0.66))}px Fredoka, 'Arial Rounded MT Bold', sans-serif`;
-  g.lineWidth = Math.max(2, s * 0.16);
-  g.strokeStyle = '#fff';
-  g.lineJoin = 'round';
-  g.strokeText(label, x, y + s * 0.2);
+  g.font = `700 ${Math.max(6, Math.round(r * (label.length > 2 ? 0.8 : 1.0)))}px Fredoka, 'Arial Rounded MT Bold', sans-serif`;
+  g.textBaseline = 'middle';
   g.fillStyle = c.text;
-  g.fillText(label, x, y + s * 0.2);
+  g.fillText(label, x, y + r * 0.08);
+  g.textBaseline = 'alphabetic';
 }
 
 export const DEV_THEME: DesignerTheme = {
@@ -138,13 +139,14 @@ export const GAME_THEME: DesignerTheme = {
   off: { fill: '#ffe14a', ring: '#ffb000', text: '#17336b' },
   def: { fill: '#ff6b5e', ring: '#c8322e', text: '#17336b' },
   chunky: true,
+  deep: 20,
 };
 
 const SAVED_KEY = 'fbcrash.myPlays';
 const DRAFT_KEY = 'fbcrash.designerDraft';
 
 // Visible part of the field: 10 yards of backfield to 35 yards downfield, sideline to sideline.
-const VIEW = { back: -10, deep: 35 };
+const VIEW_DEFAULT = { back: -10, deep: 35 };
 
 const COLORS = {
   route: '#ffffff',
@@ -212,6 +214,7 @@ export function initDesigner(hooks: DesignerHooks) {
   const undo: string[] = [];
   let s = 14; // pixels per yard
   const th: DesignerTheme = { ...DEV_THEME, ...hooks.theme };
+  const VIEW = { back: VIEW_DEFAULT.back, deep: th.deep ?? VIEW_DEFAULT.deep };
   let saved = loadSaved();
 
   function loadDraft(): PlayDiagram | null {

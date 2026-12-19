@@ -40,7 +40,7 @@ export interface DefDesignerHooks {
   theme?: DesignerTheme;
 }
 
-const VIEW = { back: -9, deep: 34 };
+const VIEW = { back: -10, deep: 20 };
 const snap = (n: number) => Math.round(n * 2) / 2;
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -312,7 +312,7 @@ export function initDefDesigner(hooks: DefDesignerHooks) {
     for (const slot of OFF_SLOTS) {
       const p = offSpot(slot);
       g.globalAlpha = 0.85;
-      drawChip(g, SX(p.y), SY(p.dx), s * 0.85, slot, th.off, !!th.chunky);
+      drawChip(g, SX(p.y), SY(p.dx), s, slot, th.off, !!th.chunky);
       g.globalAlpha = 1;
     }
     for (const slot of DEF_SLOTS) {
