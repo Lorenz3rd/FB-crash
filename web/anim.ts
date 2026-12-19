@@ -219,7 +219,7 @@ export function choreograph(result: PlayResult): Choreography {
         if (!d.shed) continue;
         const blocker = blockerOf(before, i, d.shed.won);
         // A press jam on a receiver isn't a block shed.
-        if (blocker && (blocker.slot === 'X' || blocker.slot === 'Z')) continue;
+        if (blocker && (blocker.slot === 'X' || blocker.slot === 'Z' || blocker.slot === 'Y')) continue;
         const dir = moveDir(d.shed.move);
         clashes.push({ t, defender: d.id, blocker: blocker?.id, won: d.shed.won });
         if (d.shed.won) {
@@ -243,7 +243,7 @@ export function choreograph(result: PlayResult): Choreography {
       const bull = ev && EVENT_PATTERNS.bull.exec(ev.text);
       const slip = ev && EVENT_PATTERNS.slip.exec(ev.text);
       const blocker = blockerOf(before, i, true);
-      if (blocker && (blocker.slot === 'X' || blocker.slot === 'Z')) continue;
+      if (blocker && (blocker.slot === 'X' || blocker.slot === 'Z' || blocker.slot === 'Y')) continue;
       if (bull) {
         add(d.id, 'bull', t - 0.25, t + 0.3);
         add(blocker?.id ?? idOf(bull[2]), 'trucked', t, t + 0.8);

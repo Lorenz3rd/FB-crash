@@ -65,7 +65,7 @@ draftGroup.hidden = true;
 offenseSel.append(bookGroup, mineGroup, draftGroup);
 const getOffense = (id: string) => custom.get(id) ?? (mode === '11v11' ? findOffense11(id) : findOffense(id));
 
-/** 7v7 or 11v11 (the mode picker at the top of the page). The play designer is 7v7 only. */
+/** 7v7 or 11v11 (the mode picker at the top of the page). The play designer follows it. */
 let mode: GameMode = '7v7';
 const modeSel = $<HTMLSelectElement>('mode');
 
@@ -354,11 +354,11 @@ const designer = initDesigner({
       mineGroup.append(option(`mine:${p.id}`, p.name));
     }
     mineGroup.hidden = !plays.length;
-    offenseSel.value = custom.has(keep) || OFFENSIVE_PLAYS.some((p) => p.id === keep) ? keep : 'deep-shot';
+    offenseSel.value = custom.has(keep) || (mode === '11v11' ? OFFENSIVE_PLAYS_11 : OFFENSIVE_PLAYS).some((p) => p.id === keep) ? keep : 'deep-shot';
   },
 });
-formationSel.addEventListener('change', () => mode === '7v7' && designer.redraw());
-coverageSel.addEventListener('change', () => mode === '7v7' && designer.redraw());
+formationSel.addEventListener('change', designer.redraw);
+coverageSel.addEventListener('change', designer.redraw);
 
 modeSel.onchange = () => {
   mode = modeSel.value as GameMode;
@@ -366,9 +366,11 @@ modeSel.onchange = () => {
   fillPlays();
   freshLineups();
   renderTables();
-  $('designer').hidden = mode === '11v11';
+  custom.delete(DRAFT_ID);
+  draftGroup.replaceChildren();
+  draftGroup.hidden = true;
+  designer.setMode(mode, mode === '11v11' ? OFFENSIVE_PLAYS_11 : OFFENSIVE_PLAYS);
   $('batch-panel').hidden = true;
-  if (mode === '7v7') designer.redraw();
   runSeed(Math.max(1, Math.floor(Number(seedInput.value) || 1)));
 };
 $('dz-toggle').onclick = () => {
