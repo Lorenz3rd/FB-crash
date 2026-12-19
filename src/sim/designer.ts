@@ -371,8 +371,9 @@ export function toDiagram(play: OffensivePlay): PlayDiagram {
   const formation = Object.fromEntries(OFF_SLOTS.map((s) => [s, { ...play.formation[s] }])) as Record<OffSlot, Spot>;
   const lines: Partial<Record<OffSlot, DiagramLine>> = {};
   const run = play.type === 'run';
-  const carrier = play.carrier ?? 'RB';
-  const motion = play.motion?.path.length ? { slot: play.motion.slot, pts: play.motion.path.map((p) => ({ ...p })) } : undefined;
+  // The designer only knows the seven 7v7 spots.
+  const carrier = (play.carrier ?? 'RB') as OffSlot;
+  const motion = play.motion?.path.length ? { slot: play.motion.slot as OffSlot, pts: play.motion.path.map((p) => ({ ...p })) } : undefined;
   const startOf = (s: OffSlot) => (motion && motion.slot === s ? motion.pts[motion.pts.length - 1] : formation[s]);
   for (const s of OFF_SLOTS) {
     const route = play.routes?.[s];
@@ -409,7 +410,7 @@ export function toDiagram(play: OffensivePlay): PlayDiagram {
   }
   const out: PlayDiagram = { ...draft, lines };
   if (!run) {
-    out.reads = readOrder(play);
+    out.reads = readOrder(play) as OffSlot[];
     out.drop = play.dropDx ?? 'auto';
     out.readStart = play.readStart ?? null;
   }
@@ -470,8 +471,8 @@ export function parsePlay(json: unknown): OffensivePlay {
   for (const [s, path] of Object.entries(p.blockPaths ?? {})) {
     if (!OFF_SLOTS.includes(s as OffSlot) || !Array.isArray(path) || !path.every((x) => num(x.dx) && num(x.y))) throw new Error(`Bad block path for ${s}.`);
   }
-  if (p.carrier !== undefined && !OFF_SLOTS.includes(p.carrier)) throw new Error('Bad ball carrier.');
-  if (p.motion !== undefined && (!OFF_SLOTS.includes(p.motion.slot) || !Array.isArray(p.motion.path) || !p.motion.path.every((x) => num(x.dx) && num(x.y)))) {
+  if (p.carrier !== undefined && !(OFF_SLOTS as readonly string[]).includes(p.carrier)) throw new Error('Bad ball carrier.');
+  if (p.motion !== undefined && (!(OFF_SLOTS as readonly string[]).includes(p.motion.slot) || !Array.isArray(p.motion.path) || !p.motion.path.every((x) => num(x.dx) && num(x.y)))) {
     throw new Error('Bad motion.');
   }
   const out: OffensivePlay = { ...p, id: p.id || slugify(p.name), description: p.description ?? '' };

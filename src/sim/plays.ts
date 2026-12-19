@@ -1,4 +1,4 @@
-import { DefSlot, OffSlot } from './types';
+import { AnyDefSlot, AnyOffSlot, DefSlot, OffSlot } from './types';
 
 /**
  * Plays are plain data so new ones can be added without touching the engine.
@@ -26,11 +26,11 @@ export interface OffensivePlay {
   name: string;
   description: string;
   type: 'run' | 'pass';
-  formation: Record<OffSlot, Spot>;
+  formation: Record<OffSlot, Spot> & Partial<Record<Exclude<AnyOffSlot, OffSlot>, Spot>>;
   /** Pass plays: who runs which route. Slots without a route block. */
-  routes?: Partial<Record<OffSlot, RoutePoint[]>>;
+  routes?: Partial<Record<AnyOffSlot, RoutePoint[]>>;
   /** Pass plays: which read each receiver is for the QB (1 = first look, 2 = second, 3 = checkdown). */
-  reads?: Partial<Record<OffSlot, number>>;
+  reads?: Partial<Record<AnyOffSlot, number>>;
   /** Pass plays: QB's drop spot (dx from line of scrimmage). */
   dropDx?: number;
   /** Pass plays: seconds after the snap the QB starts reading. */
@@ -40,7 +40,7 @@ export interface OffensivePlay {
   /** Run plays: spots the back runs through before the handoff (e.g. a counter step), in order. */
   rbPath?: Spot[];
   /** Run plays: who takes the handoff (default the RB; a receiver makes it a jet sweep or end-around). */
-  carrier?: OffSlot;
+  carrier?: AnyOffSlot;
   /** Run plays: the QB pitches the ball to the carrier a moment after the snap instead of handing it off. */
   toss?: boolean;
   /**
@@ -48,40 +48,40 @@ export interface OffensivePlay {
    * the snap. The ball is snapped as he nears the last spot, so he is still moving at the snap.
    * His route is measured from the last spot.
    */
-  motion?: { slot: OffSlot; path: Spot[] };
+  motion?: { slot: AnyOffSlot; path: Spot[] };
   /** Run plays: where the QB hands the ball to the back. Default: just behind the line in the run lane. */
   handoff?: Spot;
   /** Run plays: linemen who pull behind the line to the hole and kick out the first defender there. */
-  pullers?: OffSlot[];
+  pullers?: AnyOffSlot[];
   /**
    * Drawn block paths (spots, dx from the line and y across the field). The blocker runs the
    * path, taking on anyone standing in his way; at its end he finds the nearest free defender
    * (on passes, a rusher) and drives him the way the last leg points.
    * Overrides pullers and angleBlocks for that player.
    */
-  blockPaths?: Partial<Record<OffSlot, Spot[]>>;
+  blockPaths?: Partial<Record<AnyOffSlot, Spot[]>>;
   /** Run plays: linemen who only block defenders on that side of them ('left' = toward X). */
-  angleBlocks?: Partial<Record<OffSlot, 'left' | 'right'>>;
+  angleBlocks?: Partial<Record<AnyOffSlot, 'left' | 'right'>>;
 }
 
 export type DefAssignment =
   | { kind: 'rush' }
-  | { kind: 'man'; target: OffSlot }
+  | { kind: 'man'; target: AnyOffSlot }
   | { kind: 'zone'; dx: number; y: number; radius: number; deep?: boolean };
 
 export interface DefAlignment {
   dx: number;
   /** Absolute spot across the field, or line up over an offensive player. */
   y?: number;
-  over?: OffSlot;
+  over?: AnyOffSlot;
 }
 
 export interface DefensivePlay {
   id: string;
   name: string;
   description: string;
-  alignment: Record<DefSlot, DefAlignment>;
-  assignments: Record<DefSlot, DefAssignment>;
+  alignment: Record<DefSlot, DefAlignment> & Partial<Record<Exclude<AnyDefSlot, DefSlot>, DefAlignment>>;
+  assignments: Record<DefSlot, DefAssignment> & Partial<Record<Exclude<AnyDefSlot, DefSlot>, DefAssignment>>;
 }
 
 // Line splits leave about a yard of space between linemen (bodies are one yard wide).
@@ -259,8 +259,8 @@ export const DEFENSIVE_PLAYS: DefensivePlay[] = [
 ];
 
 /** Receivers in the order the QB reads them (read 1 first). */
-export const readOrder = (play: OffensivePlay): OffSlot[] =>
-  (Object.entries(play.reads ?? {}) as [OffSlot, number][]).sort((a, b) => a[1] - b[1]).map(([slot]) => slot);
+export const readOrder = (play: OffensivePlay): AnyOffSlot[] =>
+  (Object.entries(play.reads ?? {}) as [AnyOffSlot, number][]).sort((a, b) => a[1] - b[1]).map(([slot]) => slot);
 
 export const findOffense = (id: string) => {
   const p = OFFENSIVE_PLAYS.find((x) => x.id === id);
@@ -281,7 +281,7 @@ export interface DefensiveFormation {
   id: string;
   name: string;
   description: string;
-  alignment: Record<DefSlot, DefAlignment>;
+  alignment: Record<DefSlot, DefAlignment> & Partial<Record<Exclude<AnyDefSlot, DefSlot>, DefAlignment>>;
 }
 
 const ON_LINE = { DL1: { dx: 0.8, y: 17.8 }, DL2: { dx: 0.8, y: 22.2 } };

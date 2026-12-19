@@ -13,7 +13,12 @@ import {
   DEFENSIVE_FORMATIONS,
   DEFENSIVE_PLAYS,
   DefensivePlay,
+  COVERAGES_11,
+  DEFENSIVE_FORMATIONS_11,
   emptyDiagram,
+  findOffense11,
+  GameMode,
+  inFormation11,
   inFormation,
   OFFENSIVE_PLAYS,
   OffensivePlay,
@@ -121,9 +126,17 @@ export const GAME_OFFENSE_SETS: [OffensivePlay, OffensivePlay, OffensivePlay][] 
 ];
 export const GAME_OFFENSE: OffensivePlay[] = GAME_OFFENSE_SETS.flat();
 
+/** The 11v11 playbook: the same four sets of [run, short pass, long pass]. */
+export const GAME_OFFENSE_SETS_11: [OffensivePlay, OffensivePlay, OffensivePlay][] = [
+  ['inside-run', 'quick-slants', 'deep-shot'],
+  ['counter', 'mesh', 'flood'],
+  ['toss-right', 'curls', 'verticals'],
+  ['outside-run', 'quick-outs', 'double-posts'],
+].map((ids) => ids.map(findOffense11) as [OffensivePlay, OffensivePlay, OffensivePlay]);
+
 /** Run, short pass or long pass, from the play's place in its set. */
 export function offenseKind(play: OffensivePlay): OffenseKind {
-  for (const set of GAME_OFFENSE_SETS) {
+  for (const set of [...GAME_OFFENSE_SETS, ...GAME_OFFENSE_SETS_11]) {
     const i = set.indexOf(play);
     if (i >= 0) return (['run', 'short', 'long'] as const)[i];
   }
@@ -162,4 +175,26 @@ export const GAME_DEFENSE_SETS: { coverage: string; plays: DefensivePlay[] }[] =
 export const GAME_DEFENSE: DefensivePlay[] = GAME_DEFENSE_SETS.flatMap((s) => s.plays);
 
 /** The formation part of a defensive call's name ("Press", "Base" or "Prevent"). */
-export const defenseFormation = (play: DefensivePlay) => DEFENSIVE_FORMATIONS.find((f) => play.name.startsWith(f.name))?.name ?? '';
+export const defenseFormation = (play: DefensivePlay) => [...DEFENSIVE_FORMATIONS, ...DEFENSIVE_FORMATIONS_11].find((f) => play.name.startsWith(f.name))?.name ?? '';
+
+
+/** One set per coverage: that coverage in the Press, Base and Prevent formations (11v11). */
+export const GAME_DEFENSE_SETS_11: { coverage: string; plays: DefensivePlay[] }[] = COVERAGES_11.map((c) => ({
+  coverage: c.name,
+  plays: DEFENSIVE_FORMATIONS_11.map((f) => inFormation11(c, f)),
+}));
+
+export interface Playbook {
+  offenseSets: [OffensivePlay, OffensivePlay, OffensivePlay][];
+  offense: OffensivePlay[];
+  defenseSets: { coverage: string; plays: DefensivePlay[] }[];
+  defense: DefensivePlay[];
+}
+
+/** The exhibition playbook for a game mode. */
+export function playbookFor(mode: GameMode): Playbook {
+  if (mode === '11v11') {
+    return { offenseSets: GAME_OFFENSE_SETS_11, offense: GAME_OFFENSE_SETS_11.flat(), defenseSets: GAME_DEFENSE_SETS_11, defense: GAME_DEFENSE_SETS_11.flatMap((s) => s.plays) };
+  }
+  return { offenseSets: GAME_OFFENSE_SETS, offense: GAME_OFFENSE, defenseSets: GAME_DEFENSE_SETS, defense: GAME_DEFENSE };
+}

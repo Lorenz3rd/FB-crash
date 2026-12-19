@@ -304,7 +304,7 @@ export function initDesigner(hooks: DesignerHooks) {
       g.textAlign = 'center';
       for (const slot of DEF_SLOTS) {
         const a = def.alignment[slot];
-        const y = a.over ? diagram.formation[a.over].y : a.y ?? FIELD.center;
+        const y = a.over ? diagram.formation[a.over as OffSlot].y : a.y ?? FIELD.center;
         const p = { dx: Math.max(DEF_MIN_DX, a.dx), y };
         g.fillStyle = 'rgba(231,76,60,.55)';
         g.beginPath();
