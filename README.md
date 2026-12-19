@@ -8,7 +8,7 @@ This repo currently holds **step 1: the play simulation**. Each snap is simulate
 
 1. **Stats-driven play simulation** (this step)
 2. Watch plays in 3D
-3. Phone play calling
+3. Phone play calling (Head-To-Head, first version)
 4. Game setup and character creation
 
 ## Playing a game
@@ -16,9 +16,28 @@ This repo currently holds **step 1: the play simulation**. Each snap is simulate
 Open **https://lorenz3rd.github.io/FB-crash/**. The home screen has two options:
 
 - **Exhibition Game:** **Play game** starts right away with default stats; **Customize rosters** opens a table of every position's nine stats for your team and the CPU team, then **Confirm rosters and start**. You call the coin toss; the winner chooses to receive (offense first) or defer. Each team gets two drives, alternating, and every drive starts at the offense's own 20. Four downs to gain 10 yards. A touchdown is 7 points (no kicking yet, so the extra point is automatic), a safety is 2 for the defense, and an interception, fumble or failed 4th down ends the drive. Before each snap you pick one of 12 offensive plays or 12 defensive calls (every formation with every coverage); the CPU picks at random. Each play is shown in 3D, then the scoreboard updates. Most points after four drives wins (a tie is possible for now).
+- **Head-To-Head:** two players call plays from their phones (see below).
 - **Developer:** the sim test page below (`dev.html`).
 
 The rules are in `src/game/exhibition.ts` (no UI, tested in `tests/exhibition.test.ts`), the game's 12 + 12 plays in `src/game/playbook.ts`, and the screens in `web/index.html` and `web/game.ts`. The three extra offensive plays (Jet Sweep, QB Power, Verticals) and the Cover 2 coverage live only in the game playbook, so the developer page's lists are unchanged.
+
+## Head-To-Head (phone play calling)
+
+Two players each use a phone as a controller; the PC shows only the join screen, the coin toss and the 3D game. Phones talk to the PC through a small game server, so this mode needs it running (the GitHub Pages copy can't host it):
+
+```bash
+npm install
+npm run h2h        # builds the pages and serves them on http://localhost:8080
+```
+
+On the PC open **http://localhost:8080**, pick **Head-To-Head** and scan the QR code with each phone (phones must be on the same Wi-Fi as the PC). Set `PORT` to use another port, or `PUBLIC_URL` when the server is hosted at a public address.
+
+1. Each phone picks a team name and colors (a color the other player took is greyed out), then can change any of its seven players' stats and taps **Ready**.
+2. When both are ready the PC starts the game. Player 1 (first to join) calls the coin toss on their phone; the winner chooses receive or defer.
+3. Each snap, both phones pick a play on the **Play sheet** tab: three plays at a time with ▲ / ▼ to see more, or **Coach's Call** to draw one. The snap runs on the PC as soon as both have called. While it runs the play sheet is greyed out, and it brightens again when the next call is open. The **Tactics** tab is a placeholder for now.
+4. After four drives the PC shows the final score and offers a rematch with the same teams.
+
+How it fits together: `server/h2h.ts` serves `site/` and relays JSON messages between the PC and the phones in a room (it knows nothing about football). `web/h2h.ts` (the PC) runs the game with the same rules and sim as the exhibition and sends each phone everything it shows after every change; `web/phone.ts` draws the phone screens from that. The messages are typed in `web/h2h-protocol.ts`. The play cards are shared with the exhibition in `web/playcards.ts`. Head-To-Head is 7 v 7 for now.
 
 ## Test page (Developer)
 

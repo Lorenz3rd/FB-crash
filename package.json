@@ -15,20 +15,25 @@
     "formations": "tsx scripts/formations.ts",
     "hot-read-test": "tsx scripts/hot-read-test.ts",
     "build:web": "node scripts/build-web.mjs",
-    "draw-play": "tsx scripts/draw-play.ts"
+    "draw-play": "tsx scripts/draw-play.ts",
+    "h2h": "node scripts/build-web.mjs && tsx server/h2h.ts"
   },
   "license": "UNLICENSED",
   "devDependencies": {
     "@types/node": "^26.6.12",
+    "@types/qrcode": "^1.5.6",
+    "@types/three": "^0.187.0",
+    "@types/ws": "^8.18.2",
     "esbuild": "^0.28.2",
     "tsx": "^4.23.16",
     "typescript": "^7.0.2",
-    "vitest": "^5.1.2",
-    "@types/three": "^0.187.0"
+    "vitest": "^5.1.2"
   },
   "private": true,
   "type": "module",
   "dependencies": {
-    "three": "^0.187.0"
+    "qrcode": "^1.5.4",
+    "three": "^0.187.0",
+    "ws": "^8.23.4"
   }
 }
