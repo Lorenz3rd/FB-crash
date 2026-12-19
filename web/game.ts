@@ -81,7 +81,6 @@ function setMode(m: GameMode) {
   teams.home = newTeam('home');
   teams.away = newTeam('away');
   syncDiag();
-  for (const b of document.querySelectorAll<HTMLElement>('[data-coach]')) b.hidden = m !== '7v7';
   for (const b of document.querySelectorAll<HTMLElement>('#mode-tabs [data-mode]')) b.classList.toggle('active', b.dataset.mode === m);
   $('mode-blurb').textContent = m === '11v11' ? '11 v 11 on a 100 x 55 yard field.' : '7 v 7 on an 80 x 40 yard field.';
 }
@@ -628,7 +627,7 @@ const coachDialog = $<HTMLDialogElement>('coach-call');
 let coachTools: { off: ReturnType<typeof initDesigner>; def: ReturnType<typeof initDefDesigner> } | null = null;
 
 function openCoachCall() {
-  if (busy || game.over || mode !== '7v7') return;
+  if (busy || game.over) return;
   const onOffense = game.offense === user;
   $('cc-title').textContent = onOffense ? "Coach's Call: draw your offense" : "Coach's Call: draw your defense";
   $('cc-off').hidden = !onOffense;
@@ -646,7 +645,9 @@ function openCoachCall() {
       def: initDefDesigner({ calls: pb().defense, offense: pb().offense, run: (play) => callCoach(play) }),
     };
   }
-  // Opens on whatever was drawn last; the first time, on the basic Inside Run formation.
+  coachTools.off.setMode(game.mode, pb().offense);
+  coachTools.def.setBook(pb().defense, pb().offense);
+  // Opens on whatever was drawn last in this mode; the first time, on the basic Inside Run formation.
   const saved = loadCoachDraft();
   if (saved.off) coachTools.off.diagram = saved.off;
   else {
@@ -668,14 +669,14 @@ function openCoachCall() {
 const COACH_KEY = 'fbcrash.coachCall';
 function loadCoachDraft(): { off?: ReturnType<typeof initDesigner>['diagram']; def?: ReturnType<typeof initDefDesigner>['diagram'] } {
   try {
-    return JSON.parse(localStorage.getItem(COACH_KEY) ?? '{}') ?? {};
+    return JSON.parse(localStorage.getItem(`${COACH_KEY}.${game.mode}`) ?? '{}') ?? {};
   } catch {
     return {};
   }
 }
 /** Remember both drawings so Coach's Call reopens on the last one (also after a reload). */
 function saveCoachDraft() {
-  if (coachTools) localStorage.setItem(COACH_KEY, JSON.stringify({ off: coachTools.off.diagram, def: coachTools.def.diagram }));
+  if (coachTools) localStorage.setItem(`${COACH_KEY}.${game.mode}`, JSON.stringify({ off: coachTools.off.diagram, def: coachTools.def.diagram }));
 }
 coachDialog.addEventListener('close', saveCoachDraft);
 
