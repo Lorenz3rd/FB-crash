@@ -6,19 +6,22 @@
 import {
   allowedLines,
   DefensivePlay,
-  DEF_SLOTS,
+  ALL_DEF_SLOTS,
+  AnyOffSlot,
+  diagramMode,
+  fieldFor,
+  formationMode,
+  GameMode,
+  offSlotsFor,
   DiagramLine,
   DROP_DX,
   dropDx,
   emptyDiagram,
   BODY,
-  FIELD,
   impliedBlockers,
   isLineman,
   LineKind,
-  OFF_SLOTS,
   OffensivePlay,
-  OffSlot,
   parsePlay,
   PlayDiagram,
   playType,
@@ -37,6 +40,8 @@ import {
   offMaxDx,
   DEF_MIN_DX,
 } from '../src/sim';
+
+type OffSlot = AnyOffSlot;
 
 type Tool = 'move' | LineKind | 'motion' | 'read' | 'erase';
 
@@ -157,17 +162,20 @@ const COLORS = {
   read: '#e8443a',
 };
 
-export function loadSaved(): OffensivePlay[] {
+/** Saved plays and the draft are kept apart for each game mode. */
+const keyFor = (key: string, mode: GameMode) => (mode === '11v11' ? `${key}.11v11` : key);
+
+export function loadSaved(mode: GameMode = '7v7'): OffensivePlay[] {
   try {
-    const raw = JSON.parse(localStorage.getItem(SAVED_KEY) ?? '[]');
+    const raw = JSON.parse(localStorage.getItem(keyFor(SAVED_KEY, mode)) ?? '[]');
     return Array.isArray(raw) ? raw.flatMap((p) => { try { return [parsePlay(p)]; } catch { return []; } }) : [];
   } catch {
     return [];
   }
 }
 
-function storeSaved(plays: OffensivePlay[]) {
-  localStorage.setItem(SAVED_KEY, JSON.stringify(plays));
+function storeSaved(plays: OffensivePlay[], mode: GameMode) {
+  localStorage.setItem(keyFor(SAVED_KEY, mode), JSON.stringify(plays));
 }
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -209,18 +217,23 @@ export function initDesigner(hooks: DesignerHooks) {
   const hintEl = $('dz-hint');
   const showDef = $<HTMLInputElement>('dz-showdef');
 
-  let diagram: PlayDiagram = loadDraft() ?? toDiagram(hooks.playbook[0]);
+  let playbook = hooks.playbook;
+  /** The page's game mode, from its playbook. Diagrams of the other mode aren't loaded. */
+  let mode: GameMode = formationMode(playbook[0].formation);
+  let diagram: PlayDiagram = loadDraft() ?? toDiagram(playbook[0]);
+  const F = () => fieldFor(diagramMode(diagram));
+  const slots = () => offSlotsFor(diagramMode(diagram));
   let tool: Tool = 'route';
   const undo: string[] = [];
   let s = 14; // pixels per yard
   const th: DesignerTheme = { ...DEV_THEME, ...hooks.theme };
   const VIEW = { back: VIEW_DEFAULT.back, deep: th.deep ?? VIEW_DEFAULT.deep };
-  let saved = loadSaved();
+  let saved = loadSaved(mode);
 
   function loadDraft(): PlayDiagram | null {
     try {
-      const d = JSON.parse(localStorage.getItem(DRAFT_KEY) ?? 'null');
-      return d && d.formation && d.lines ? d : null;
+      const d = JSON.parse(localStorage.getItem(keyFor(DRAFT_KEY, mode)) ?? 'null');
+      return d && d.formation && d.lines && diagramMode(d) === mode ? d : null;
     } catch {
       return null;
     }
@@ -238,8 +251,8 @@ export function initDesigner(hooks: DesignerHooks) {
 
   function resize() {
     const room = canvas.parentElement!.clientWidth || 600;
-    s = Math.max(7, Math.min(room / FIELD.width, 640 / (VIEW.deep - VIEW.back)));
-    canvas.width = Math.round(FIELD.width * s);
+    s = Math.max(7, Math.min(room / F().width, 640 / (VIEW.deep - VIEW.back)));
+    canvas.width = Math.round(F().width * s);
     canvas.height = Math.round((VIEW.deep - VIEW.back) * s);
     draw();
   }
@@ -253,7 +266,7 @@ export function initDesigner(hooks: DesignerHooks) {
   }
 
   function changed() {
-    localStorage.setItem(DRAFT_KEY, JSON.stringify(diagram));
+    localStorage.setItem(keyFor(DRAFT_KEY, mode), JSON.stringify(diagram));
     nameInput.value = diagram.name;
     dropSel.value = String(diagram.drop);
     if (![...dropSel.options].some((o) => o.value === dropSel.value)) {
@@ -287,7 +300,7 @@ export function initDesigner(hooks: DesignerHooks) {
     if (run) {
       const c = carrierOf(diagram)!;
       const take = c === 'QB' ? 'keeps the ball from the snap and' : play.toss ? "catches the QB's toss and" : 'takes the handoff and';
-      lines.push(`<b>Run play.</b> ${c === 'RB' ? 'The back' : c} ${take} hits the line at ${play.runLaneY} (middle of the field is 20).`);
+      lines.push(`<b>Run play.</b> ${c === 'RB' ? 'The back' : c} ${take} hits the line at ${play.runLaneY} (middle of the field is ${F().center}).`);
       if (play.toss) lines.push(`Toss: the run line stays more than ${TOSS_DISTANCE} yards from the QB, so he pitches it.`);
       if (play.pullers) lines.push(`Pulling: ${play.pullers.join(', ')}.`);
       const decoys = Object.keys(play.routes ?? {});
@@ -375,7 +388,7 @@ export function initDesigner(hooks: DesignerHooks) {
     }
     // Hash marks every yard.
     for (let dx = VIEW.back; dx <= VIEW.deep; dx++) {
-      for (const y of [FIELD.center - 4, FIELD.center + 4]) {
+      for (const y of [F().center - 4, F().center + 4]) {
         g.beginPath();
         g.moveTo(SX(y) - s * 0.3, SY(dx));
         g.lineTo(SX(y) + s * 0.3, SY(dx));
@@ -395,9 +408,10 @@ export function initDesigner(hooks: DesignerHooks) {
       const def = hooks.defense();
       g.font = `bold ${Math.max(8, Math.round(s * 0.42))}px sans-serif`;
       g.textAlign = 'center';
-      for (const slot of DEF_SLOTS) {
+      for (const slot of ALL_DEF_SLOTS) {
         const a = def.alignment[slot];
-        const y = a.over ? diagram.formation[a.over as OffSlot].y : a.y ?? FIELD.center;
+        if (!a) continue;
+        const y = a.over ? diagram.formation[a.over]?.y ?? F().center : a.y ?? F().center;
         const p = { dx: Math.max(DEF_MIN_DX, a.dx), y };
         g.fillStyle = th.def.fill;
         g.strokeStyle = th.def.ring;
@@ -416,7 +430,7 @@ export function initDesigner(hooks: DesignerHooks) {
     // Lines.
     const blockers = new Set(impliedBlockers(diagram));
     if (diagram.motion) drawLine(diagram.formation[diagram.motion.slot], { kind: 'motion', pts: diagram.motion.pts }, COLORS.motion, true);
-    for (const slot of OFF_SLOTS) {
+    for (const slot of slots()) {
       const line = diagram.lines[slot];
       const start = lineStart(diagram, slot);
       if (line) {
@@ -431,7 +445,7 @@ export function initDesigner(hooks: DesignerHooks) {
 
     // Players.
     g.textAlign = 'center';
-    for (const slot of OFF_SLOTS) {
+    for (const slot of slots()) {
       const p = diagram.formation[slot];
       drawChip(g, SX(p.y), SY(p.dx), s, slot, th.off, !!th.chunky);
     }
@@ -488,7 +502,7 @@ export function initDesigner(hooks: DesignerHooks) {
   const playerAt = (p: Spot, reach = 1.3): OffSlot | null => {
     let best: OffSlot | null = null;
     let bd = reach;
-    for (const slot of OFF_SLOTS) {
+    for (const slot of slots()) {
       const f = diagram.formation[slot];
       const d = Math.hypot(f.dx - p.dx, f.y - p.y);
       if (d < bd) {
@@ -572,7 +586,7 @@ export function initDesigner(hooks: DesignerHooks) {
     if (dragging) {
       const f = diagram.formation[dragging.slot];
       const nx = Math.min(offMaxDx(dragging.slot), snap(Math.max(VIEW.back + 1, dragging.orig.dx + at.dx - dragging.from.dx)));
-      const ny = snap(Math.min(FIELD.width - 1, Math.max(1, dragging.orig.y + at.y - dragging.from.y)));
+      const ny = snap(Math.min(F().width - 1, Math.max(1, dragging.orig.y + at.y - dragging.from.y)));
       const ddx = nx - f.dx;
       const ddy = ny - f.y;
       if (!ddx && !ddy) return;
@@ -583,13 +597,13 @@ export function initDesigner(hooks: DesignerHooks) {
       const motionPts = diagram.motion?.slot === dragging.slot ? diagram.motion.pts : [];
       for (const p of [...(line?.pts ?? []), ...motionPts]) {
         p.dx += ddx;
-        p.y = Math.min(FIELD.width - 0.5, Math.max(0.5, p.y + ddy));
+        p.y = Math.min(F().width - 0.5, Math.max(0.5, p.y + ddy));
       }
       draw();
       return;
     }
     if (stroke) {
-      const p = { dx: Math.min(VIEW.deep, Math.max(VIEW.back, at.dx)), y: Math.min(FIELD.width - 0.5, Math.max(0.5, at.y)) };
+      const p = { dx: Math.min(VIEW.deep, Math.max(VIEW.back, at.dx)), y: Math.min(F().width - 0.5, Math.max(0.5, at.y)) };
       const last = stroke.raw[stroke.raw.length - 1];
       if (Math.hypot(p.dx - last.dx, p.y - last.y) < 0.25) return;
       stroke.raw.push(p);
@@ -637,7 +651,7 @@ export function initDesigner(hooks: DesignerHooks) {
         const line = diagram.lines[st.slot];
         if (line) for (const p of line.pts) {
           p.dx += end.dx - old.dx;
-          p.y = Math.min(FIELD.width - 0.5, Math.max(0.5, p.y + end.y - old.y));
+          p.y = Math.min(F().width - 0.5, Math.max(0.5, p.y + end.y - old.y));
         }
       });
       return hint(`${st.slot} goes in motion. The ball is snapped as he gets to the end of it.`);
@@ -645,7 +659,7 @@ export function initDesigner(hooks: DesignerHooks) {
     const kind = st.kind;
     commit(() => {
       // A new run line replaces any other ball carrier's path; drawing on anyone replaces his old line.
-      if (kind === 'run') for (const o of OFF_SLOTS) if (o !== st.slot && diagram.lines[o]?.kind === 'run') delete diagram.lines[o];
+      if (kind === 'run') for (const o of slots()) if (o !== st.slot && diagram.lines[o]?.kind === 'run') delete diagram.lines[o];
       diagram.lines[st.slot] = { kind, pts };
       if (kind === 'run') delete diagram.toss; // a new run line: handoff or toss comes from where it goes
       if (kind !== 'route') diagram.reads = diagram.reads.filter((r) => r !== st.slot);
@@ -681,7 +695,7 @@ export function initDesigner(hooks: DesignerHooks) {
 
   nameInput.oninput = () => {
     diagram.name = nameInput.value;
-    localStorage.setItem(DRAFT_KEY, JSON.stringify(diagram));
+    localStorage.setItem(keyFor(DRAFT_KEY, mode), JSON.stringify(diagram));
     draw();
   };
   dropSel.onchange = () => commit(() => (diagram.drop = dropSel.value === 'auto' ? 'auto' : Number(dropSel.value)));
@@ -716,7 +730,7 @@ export function initDesigner(hooks: DesignerHooks) {
     startSel.append(new Option('Blank (default formation)', 'blank'));
     const book = document.createElement('optgroup');
     book.label = 'Playbook';
-    for (const p of hooks.playbook) book.append(new Option(p.name, `book:${p.id}`));
+    for (const p of playbook) book.append(new Option(p.name, `book:${p.id}`));
     startSel.append(book);
     if (saved.length) {
       const mine = document.createElement('optgroup');
@@ -730,10 +744,10 @@ export function initDesigner(hooks: DesignerHooks) {
     startSel.value = '';
     if (!v) return;
     commit(() => {
-      if (v === 'blank') diagram = emptyDiagram();
+      if (v === 'blank') diagram = emptyDiagram('New Play', mode);
       else {
         const [src, id] = v.split(/:(.*)/);
-        const play = (src === 'book' ? hooks.playbook : saved).find((p) => p.id === id);
+        const play = (src === 'book' ? playbook : saved).find((p) => p.id === id);
         if (play) {
           diagram = toDiagram(play);
           // Editing a playbook play makes a new play unless it is saved under its own name.
@@ -760,7 +774,7 @@ export function initDesigner(hooks: DesignerHooks) {
     if (i >= 0) saved[i] = play;
     else saved.push(play);
     diagram.id = play.id;
-    storeSaved(saved);
+    storeSaved(saved, mode);
     refreshStartList();
     hooks.savedChanged(saved);
     hint(`Saved "${play.name}" to My plays. It's in the Offense list now.`);
@@ -772,7 +786,7 @@ export function initDesigner(hooks: DesignerHooks) {
     if (i < 0) return hint("This play isn't in My plays.", true);
     if (!confirm(`Delete "${saved[i].name}" from My plays?`)) return;
     saved.splice(i, 1);
-    storeSaved(saved);
+    storeSaved(saved, mode);
     refreshStartList();
     hooks.savedChanged(saved);
     hint('Deleted.');
@@ -805,6 +819,7 @@ export function initDesigner(hooks: DesignerHooks) {
     try {
       const raw = text.value.includes('// JSON') ? text.value.split(/\/\/ JSON[^\n]*\n/)[1] : text.value;
       const play = parsePlay(JSON.parse(raw));
+      if (formationMode(play.formation) !== mode) throw new Error(`that is a ${formationMode(play.formation)} play and the designer is in ${mode}.`);
       commit(() => (diagram = toDiagram(play)));
       dialog.close();
       hint(`Imported "${play.name}".`);
@@ -837,6 +852,19 @@ export function initDesigner(hooks: DesignerHooks) {
 
   return {
     redraw: draw,
+    /** Switch the designer to 7v7 or 11v11 with that mode's playbook (each mode keeps its own saved plays). */
+    setMode(m: GameMode, book: OffensivePlay[]) {
+      playbook = book;
+      if (m === mode) return refreshStartList();
+      mode = m;
+      saved = loadSaved(mode);
+      undo.length = 0;
+      diagram = loadDraft() ?? toDiagram(playbook[0]);
+      refreshStartList();
+      hooks.savedChanged(saved);
+      changed();
+      resize();
+    },
     /** For tests and debugging. */
     get diagram() {
       return clone(diagram);

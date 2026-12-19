@@ -81,7 +81,6 @@ function setMode(m: GameMode) {
   teams.home = newTeam('home');
   teams.away = newTeam('away');
   syncDiag();
-  for (const b of document.querySelectorAll<HTMLElement>('[data-coach]')) b.hidden = m !== '7v7';
   for (const b of document.querySelectorAll<HTMLElement>('#mode-tabs [data-mode]')) b.classList.toggle('active', b.dataset.mode === m);
   $('mode-blurb').textContent = m === '11v11' ? '11 v 11 on a 100 x 55 yard field.' : '7 v 7 on an 80 x 40 yard field.';
 }
@@ -628,7 +627,7 @@ const coachDialog = $<HTMLDialogElement>('coach-call');
 let coachTools: { off: ReturnType<typeof initDesigner>; def: ReturnType<typeof initDefDesigner> } | null = null;
 
 function openCoachCall() {
-  if (busy || game.over || mode !== '7v7') return;
+  if (busy || game.over) return;
   const onOffense = game.offense === user;
   $('cc-title').textContent = onOffense ? "Coach's Call: draw your offense" : "Coach's Call: draw your defense";
   $('cc-off').hidden = !onOffense;
@@ -646,6 +645,8 @@ function openCoachCall() {
       def: initDefDesigner({ calls: pb().defense, offense: pb().offense, run: (play) => callCoach(play) }),
     };
   }
+  coachTools.off.setMode(game.mode, pb().offense);
+  coachTools.def.setBook(pb().defense, pb().offense);
   // Offense always starts from the basic Inside Run formation.
   const base = pb().offense.find((p) => p.id === 'inside-run') ?? pb().offense[0];
   const d = toDiagram(base as OffensivePlay);

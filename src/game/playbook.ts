@@ -191,10 +191,15 @@ export interface Playbook {
   defense: DefensivePlay[];
 }
 
+const PLAYBOOK_11: Playbook = {
+  offenseSets: GAME_OFFENSE_SETS_11,
+  offense: GAME_OFFENSE_SETS_11.flat(),
+  defenseSets: GAME_DEFENSE_SETS_11,
+  defense: GAME_DEFENSE_SETS_11.flatMap((s) => s.plays),
+};
+
 /** The exhibition playbook for a game mode. */
 export function playbookFor(mode: GameMode): Playbook {
-  if (mode === '11v11') {
-    return { offenseSets: GAME_OFFENSE_SETS_11, offense: GAME_OFFENSE_SETS_11.flat(), defenseSets: GAME_DEFENSE_SETS_11, defense: GAME_DEFENSE_SETS_11.flatMap((s) => s.plays) };
-  }
+  if (mode === '11v11') return PLAYBOOK_11;
   return { offenseSets: GAME_OFFENSE_SETS, offense: GAME_OFFENSE, defenseSets: GAME_DEFENSE_SETS, defense: GAME_DEFENSE };
 }

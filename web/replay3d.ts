@@ -1204,10 +1204,12 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
       const list = [...bySide[side]].sort((a, b) => Number(b.slot === 'QB') - Number(a.slot === 'QB'));
       const cx = huddleX[side];
       const cz = F.width / 2;
+      // Bigger huddles (11v11) get a wider ring so nobody overlaps.
+      const r = HUDDLE_R * Math.max(1, list.length / 7);
       list.forEach((p, k) => {
         const a = (side === 'off' ? 0 : Math.PI) + (k / list.length) * Math.PI * 2;
-        const tx = cx + Math.cos(a) * HUDDLE_R;
-        const tz = cz - Math.sin(a) * HUDDLE_R;
+        const tx = cx + Math.cos(a) * r;
+        const tz = cz - Math.sin(a) * r;
         const face = Math.atan2(-(cz - tz), cx - tx);
         let c = chars.get(p.id);
         let sx: number;
