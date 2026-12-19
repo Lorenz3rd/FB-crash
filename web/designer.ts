@@ -62,6 +62,62 @@ export interface DesignerTheme {
   off: { fill: string; ring: string; text: string };
   /** Defense (reference dots). */
   def: { fill: string; ring: string; text: string };
+  /** Big glossy kid-friendly player tokens instead of true-size dots. */
+  chunky?: boolean;
+}
+
+/**
+ * A player token. The dev look is a plain dot; the game look (`chunky`) is a big glossy
+ * button with a white rim and navy outline, like the exhibition's menus.
+ */
+export function drawChip(g: CanvasRenderingContext2D, x: number, y: number, s: number, label: string, c: { fill: string; ring: string; text: string }, chunky: boolean) {
+  g.textAlign = 'center';
+  if (!chunky) {
+    g.fillStyle = c.fill;
+    g.strokeStyle = c.ring;
+    g.lineWidth = Math.max(2, s * 0.14);
+    g.beginPath();
+    g.arc(x, y, s * 0.5, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+    g.fillStyle = c.text;
+    g.font = `bold ${Math.max(7, Math.round(s * 0.42))}px sans-serif`;
+    g.fillText(label, x, y + s * 0.15);
+    return;
+  }
+  const r = s * 1.0;
+  g.fillStyle = 'rgba(23,51,107,.28)'; // drop shadow
+  g.beginPath();
+  g.ellipse(x, y + r * 0.35, r, r * 0.9, 0, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = '#17336b'; // navy outline
+  g.beginPath();
+  g.arc(x, y, r + Math.max(1.5, s * 0.08), 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = '#fff'; // white rim
+  g.beginPath();
+  g.arc(x, y, r, 0, Math.PI * 2);
+  g.fill();
+  const grad = g.createLinearGradient(x, y - r, x, y + r);
+  grad.addColorStop(0, '#ffffff');
+  grad.addColorStop(0.3, c.fill);
+  grad.addColorStop(0.75, c.fill);
+  grad.addColorStop(1, c.ring);
+  g.fillStyle = grad;
+  g.beginPath();
+  g.arc(x, y, r * 0.86, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = 'rgba(255,255,255,.7)'; // shine
+  g.beginPath();
+  g.ellipse(x - r * 0.25, y - r * 0.4, r * 0.35, r * 0.18, -0.4, 0, Math.PI * 2);
+  g.fill();
+  g.font = `700 ${Math.max(9, Math.round(s * 0.66))}px Fredoka, 'Arial Rounded MT Bold', sans-serif`;
+  g.lineWidth = Math.max(2, s * 0.16);
+  g.strokeStyle = '#fff';
+  g.lineJoin = 'round';
+  g.strokeText(label, x, y + s * 0.2);
+  g.fillStyle = c.text;
+  g.fillText(label, x, y + s * 0.2);
 }
 
 export const DEV_THEME: DesignerTheme = {
@@ -79,8 +135,9 @@ export const GAME_THEME: DesignerTheme = {
   grassB: '#43a843',
   lines: 'rgba(255,255,255,.7)',
   los: '#3aa0ff',
-  off: { fill: '#ffc928', ring: '#2b5bd7', text: '#17336b' },
-  def: { fill: '#e8413c', ring: '#8a1c1c', text: '#fff' },
+  off: { fill: '#ffe14a', ring: '#ffb000', text: '#17336b' },
+  def: { fill: '#ff6b5e', ring: '#c8322e', text: '#17336b' },
+  chunky: true,
 };
 
 const SAVED_KEY = 'fbcrash.myPlays';
@@ -373,17 +430,7 @@ export function initDesigner(hooks: DesignerHooks) {
     g.textAlign = 'center';
     for (const slot of OFF_SLOTS) {
       const p = diagram.formation[slot];
-      g.fillStyle = th.off.fill;
-      g.strokeStyle = th.off.ring;
-      g.lineWidth = Math.max(2, s * 0.14);
-      g.beginPath();
-      // True size: bodies are one yard wide in the sim (BODY.width), same as the replay draws them.
-      g.arc(SX(p.y), SY(p.dx), s * BODY.width * 0.5, 0, Math.PI * 2);
-      g.fill();
-      g.stroke();
-      g.fillStyle = th.off.text;
-      g.font = `bold ${Math.max(7, Math.round(s * 0.42))}px sans-serif`;
-      g.fillText(slot, SX(p.y), SY(p.dx) + s * 0.15);
+      drawChip(g, SX(p.y), SY(p.dx), s, slot, th.off, !!th.chunky);
     }
     // QB drop spot on pass plays.
     if (playType(diagram) === 'pass' && !validate(diagram).some((m) => m.includes('route'))) {

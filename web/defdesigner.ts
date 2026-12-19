@@ -6,7 +6,7 @@
  *   Rush      click a defender to send him after the QB
  * The drawing becomes a DefensivePlay (src/sim/defdesigner.ts) that the simulator runs.
  */
-import { DesignerTheme, GAME_THEME } from './designer';
+import { DesignerTheme, drawChip, GAME_THEME } from './designer';
 import {
   BODY,
   clampRadius,
@@ -311,29 +311,14 @@ export function initDefDesigner(hooks: DefDesignerHooks) {
     g.font = `bold ${Math.max(7, Math.round(s * 0.42))}px sans-serif`;
     for (const slot of OFF_SLOTS) {
       const p = offSpot(slot);
-      g.fillStyle = th.off.fill;
-      g.strokeStyle = th.off.ring;
-      g.globalAlpha = 0.7;
-      g.lineWidth = 1.5;
-      g.beginPath();
-      g.arc(SX(p.y), SY(p.dx), s * BODY.width * 0.5, 0, Math.PI * 2);
-      g.fill();
-      g.stroke();
+      g.globalAlpha = 0.85;
+      drawChip(g, SX(p.y), SY(p.dx), s * 0.85, slot, th.off, !!th.chunky);
       g.globalAlpha = 1;
-      g.fillStyle = th.off.text;
-      g.fillText(slot, SX(p.y), SY(p.dx) + s * 0.15);
     }
     for (const slot of DEF_SLOTS) {
       const p = diagram.spots[slot];
-      g.fillStyle = diagram.jobs[slot] ? th.def.fill : '#8a8a8a';
-      g.strokeStyle = th.def.ring;
-      g.lineWidth = Math.max(2, s * 0.14);
-      g.beginPath();
-      g.arc(SX(p.y), SY(p.dx), s * BODY.width * 0.5, 0, Math.PI * 2);
-      g.fill();
-      g.stroke();
-      g.fillStyle = th.def.text;
-      g.fillText(slot, SX(p.y), SY(p.dx) + s * 0.15);
+      const c = diagram.jobs[slot] ? th.def : { fill: '#d0d0d0', ring: '#8a8a8a', text: '#17336b' };
+      drawChip(g, SX(p.y), SY(p.dx), s, slot, c, !!th.chunky);
     }
     g.textAlign = 'left';
   }
