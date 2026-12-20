@@ -23,27 +23,18 @@ The rules are in `src/game/exhibition.ts` (no UI, tested in `tests/exhibition.te
 
 ## Head-To-Head (phone play calling)
 
-Two players each use a phone as a controller; the PC shows only the join screen, the coin toss and the 3D game. Phones talk to the PC through a small game server, so this mode needs it running (the GitHub Pages copy can't host it):
+Two players each use a phone as a controller; the PC shows only the join screen, character select, the coin toss and the 3D game. Nothing to install: open **https://lorenz3rd.github.io/FB-crash/** on the PC, click **Head-To-Head**, and scan the QR code with each phone. Phones can be on any network, Wi-Fi or mobile data.
 
-```bash
-npm install
-npm run h2h        # builds the pages and serves them on http://localhost:8080
-```
+The PC and phones talk through a free public MQTT broker over a secure WebSocket (`web/relay.ts`; the PC tries `public.cloud.shiftr.io` on port 443 first, then HiveMQ and EMQX, and puts the one it reached in the phone link). Rooms have random six-character codes, but game messages (team names, plays) are not private. If the PC can't reach any broker (some work or school networks block them) it says so; another network or a phone hotspot works.
 
-On the PC open **http://localhost:8080**, pick **Head-To-Head** and scan the QR code with each phone (phones must be on the same Wi-Fi as the PC). Set `PORT` to use another port, or `PUBLIC_URL` when the server is hosted at a public address.
+Offline option: `npm run h2h` serves the pages on http://localhost:8080 with its own relay (`server/h2h.ts`); open `http://localhost:8080/h2h.html?relay=local`. Phones then need the same Wi-Fi as the PC and Windows Firewall must allow Node.js on private networks.
 
 1. Each phone picks a team name and colors (a color the other player took is greyed out), then can change any of its seven players' stats and taps **Ready**.
 2. When both are ready the PC starts the game. Player 1 (first to join) calls the coin toss on their phone; the winner chooses receive or defer.
 3. Each snap, both phones pick a play on the **Play sheet** tab: three plays at a time with ▲ / ▼ to see more, or **Coach's Call** to draw one. The snap runs on the PC as soon as both have called. While it runs the play sheet is greyed out, and it brightens again when the next call is open. The **Tactics** tab is a placeholder for now.
 4. After four drives the PC shows the final score and offers a rematch with the same teams.
 
-If phones time out on the QR link:
-
-- **Try another address.** Under the QR code, "Phones can't connect? Try:" lists every network address of the PC (the console lists them too). Pick the one that matches your Wi-Fi adapter's IPv4 address in `ipconfig`, and the QR code switches to it. To always use one, start with `set HOST_IP=192.168.1.42` (Windows) before `npm run h2h`.
-- **Windows Firewall.** The first time, Windows asks whether Node.js may use the network; allow it on **Private networks**, and make sure your Wi-Fi is set to Private (Settings > Network & internet > Wi-Fi > your network). If you dismissed the prompt, allow "Node.js JavaScript Runtime" under Windows Security > Firewall & network protection > Allow an app through firewall.
-- **Guest or office Wi-Fi** often blocks devices from talking to each other. A home network or a phone hotspot that the PC also joins works.
-
-How it fits together: `server/h2h.ts` serves `site/` and relays JSON messages between the PC and the phones in a room (it knows nothing about football). `web/h2h.ts` (the PC) runs the game with the same rules and sim as the exhibition and sends each phone everything it shows after every change; `web/phone.ts` draws the phone screens from that. The messages are typed in `web/h2h-protocol.ts`. The play cards are shared with the exhibition in `web/playcards.ts`. Head-To-Head is 7 v 7 for now.
+How it fits together: `web/relay.ts` carries JSON messages between the PC and the phones in a room (through the broker, or `server/h2h.ts` offline); neither knows anything about football. `web/h2h.ts` (the PC) runs the game with the same rules and sim as the exhibition and sends each phone everything it shows after every change; `web/phone.ts` draws the phone screens from that. The messages are typed in `web/h2h-protocol.ts`. The play cards are shared with the exhibition in `web/playcards.ts`. Head-To-Head is 7 v 7 for now.
 
 ## Test page (Developer)
 

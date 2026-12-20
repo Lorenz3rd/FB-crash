@@ -224,7 +224,7 @@ if (process.argv[1] && resolve(process.argv[1]).replace(/\.ts$/, '') === resolve
   const port = Number(process.env.PORT) || 8080;
   startH2HServer({ port, publicUrl: process.env.PUBLIC_URL }).then(({ port }) => {
     console.log(`FB Crash is running.`);
-    console.log(`  On this PC open:  http://localhost:${port}/  and choose Head-To-Head`);
+    console.log(`  On this PC open:  http://localhost:${port}/h2h.html?relay=local`);
     const [best, ...others] = process.env.HOST_IP ? [process.env.HOST_IP] : lanAddresses();
     console.log(`  Phones join at:   http://${best}:${port}/phone.html  (scan the code on screen)`);
     if (others.length) console.log(`  Other addresses of this PC, if phones can't connect: ${others.join(', ')}`);
