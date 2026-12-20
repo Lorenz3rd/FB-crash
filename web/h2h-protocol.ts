@@ -44,8 +44,8 @@ export type JoinStage = 'setup' | 'roster' | 'ready';
 /** Everything a phone shows, sent whole after every change. */
 export interface PhoneView {
   k: 'state';
-  /** lobby: joining; toss; call: pick a play; running: a play is on the TV; over: final score; full: room has two players. */
-  phase: 'lobby' | 'toss' | 'call' | 'running' | 'over' | 'full';
+  /** lobby: joining; select: characters are being picked on the TV; toss; call: pick a play; running: a play is on the TV; over: final score; full: room has two players. */
+  phase: 'lobby' | 'select' | 'toss' | 'call' | 'running' | 'over' | 'full';
   stage: JoinStage;
   /** Player 1 (first to join) or 2. */
   seat: 1 | 2;
