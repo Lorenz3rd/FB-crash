@@ -162,9 +162,33 @@ export interface PlayerLook {
   label: string;
   /** Height in inches; the model is built for LOOK_BASE_HEIGHT and scaled from there. */
   height: number;
+  /** Character id (src/game/characters.ts); picks a custom outfit and hair if there is one. */
+  kind?: string;
 }
+
+/**
+ * Original designs for some roster characters: an undershirt/shorts accent, hair that pokes out
+ * under the helmet, and a build. The jersey and helmet always stay in the team's colors.
+ */
+interface Outfit {
+  accent: number;
+  hair: number;
+  hairStyle: 'short' | 'long' | 'ponytail' | 'bob';
+  skin: number;
+  nose?: boolean;
+  /** Torso/limb thickness multiplier. */
+  build: number;
+  /** A small bow or flower on the helmet side. */
+  charm?: number;
+}
+const OUTFITS: Record<string, Outfit> = {
+  mario: { accent: 0x2f5fd0, hair: 0x4a2a14, hairStyle: 'short', skin: 0xffcf9f, nose: true, build: 1.15 },
+  luigi: { accent: 0x2e9a4a, hair: 0x3a2412, hairStyle: 'short', skin: 0xffcf9f, nose: true, build: 0.95 },
+  peach: { accent: 0xff8fc8, hair: 0xf5d24a, hairStyle: 'long', skin: 0xffe0c8, build: 0.9, charm: 0x4aa8ff },
+  daisy: { accent: 0xffa83a, hair: 0x9a4a1e, hairStyle: 'ponytail', skin: 0xf0c090, build: 0.9, charm: 0xffe14a },
+};
 export const LOOK_BASE_HEIGHT = 72;
-const lookKey = (l?: PlayerLook) => (l ? `${l.label}|${l.height}` : '');
+const lookKey = (l?: PlayerLook) => (l ? `${l.label}|${l.height}|${l.kind ?? ''}` : '');
 
 export interface TeamColors {
   jersey: number;
@@ -182,7 +206,8 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
 
   const jersey = toon(team.jersey);
   const trim = toon(team.trim);
-  const skin = toon(COLORS.skin[index % COLORS.skin.length]);
+  const outfit = look?.kind ? OUTFITS[look.kind] : undefined;
+  const skin = toon(outfit ? outfit.skin : COLORS.skin[index % COLORS.skin.length]);
 
   // Legs pivot at the hip.
   const leg = (dz: number) => {
@@ -262,6 +287,48 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
   face.castShadow = true;
   helmet.castShadow = true;
   head.add(face, helmet, stripe, mask);
+  if (outfit) {
+    const hairMat = toon(outfit.hair);
+    const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, sx = 1, sy = 1, sz = 1) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.scale.set(sx, sy, sz);
+      m.castShadow = true;
+      head.add(m);
+      return m;
+    };
+    // Hair pokes out under the back of the helmet.
+    if (outfit.hairStyle === 'short') {
+      add(new THREE.SphereGeometry(W * 0.2, 10, 8), hairMat, -W * 0.22, -W * 0.2, 0, 1, 0.7, 1.5);
+    } else if (outfit.hairStyle === 'bob') {
+      add(new THREE.SphereGeometry(W * 0.3, 12, 10), hairMat, -W * 0.12, -W * 0.18, 0, 0.8, 0.7, 1.1);
+    } else if (outfit.hairStyle === 'long') {
+      add(new THREE.CapsuleGeometry(W * 0.17, W * 0.5, 4, 10), hairMat, -W * 0.3, -W * 0.38, 0, 0.8, 1, 1.5);
+    } else {
+      const tail = add(new THREE.CapsuleGeometry(W * 0.09, W * 0.4, 4, 8), hairMat, -W * 0.42, -W * 0.3, 0);
+      tail.rotation.z = 0.6;
+    }
+    if (outfit.nose) add(new THREE.SphereGeometry(W * 0.075, 8, 6), skin, W * 0.4, -W * 0.03, 0, 1, 1, 1);
+    if (outfit.charm !== undefined) {
+      const c = toon(outfit.charm);
+      for (const dz of [-1, 1]) add(new THREE.SphereGeometry(W * 0.07, 8, 6), c, W * 0.05, W * 0.12, dz * W * 0.31);
+    }
+    // Undershirt sleeves and shorts in the character's accent color.
+    const acc = toon(outfit.accent);
+    const forearm = (a: THREE.Object3D) => {
+      const m = new THREE.Mesh(new THREE.CapsuleGeometry(W * 0.085, H * 0.07, 4, 8), acc);
+      m.position.y = -H * 0.2;
+      a.add(m);
+    };
+    forearm(armL);
+    forearm(armR);
+    for (const lg of [legL, legR]) {
+      const shorts = new THREE.Mesh(new THREE.CapsuleGeometry(W * 0.145, H * 0.08, 4, 8), acc);
+      shorts.position.y = -H * 0.1;
+      lg.add(shorts);
+    }
+    body.scale.set(1, 1, outfit.build);
+  }
   body.add(head);
 
   // Waist pivot: move the torso, arms and head onto a group at hip height.
@@ -279,7 +346,7 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
   root.add(ring);
 
   // Taller or shorter characters: the whole body scales with height (the ring on the ground doesn't).
-  if (look) body.scale.setScalar(look.height / LOOK_BASE_HEIGHT);
+  if (look) body.scale.multiplyScalar(look.height / LOOK_BASE_HEIGHT);
 
   const heading = p.side === 'off' ? 0 : Math.PI;
   root.rotation.y = heading;

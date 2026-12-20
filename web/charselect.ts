@@ -147,12 +147,12 @@ export function renderCharacterSelect(root: HTMLElement, opts: { home: SelectSid
  * Jersey name and height for a player id in the 3D view (web/replay3d.ts `looks`).
  * Humans keep their position on the jersey and the standard height.
  */
-export function lookOf(teams: Team[], id: string): { label: string; height: number } | undefined {
+export function lookOf(teams: Team[], id: string): { label: string; height: number; kind: string } | undefined {
   for (const team of teams) {
     const c = team.find((p) => p.id === id);
     if (!c) continue;
     const kind = kindOf(c.kind);
-    return kind.id === HUMAN ? undefined : { label: kind.name, height: kind.height };
+    return kind.id === HUMAN ? undefined : { label: kind.name, height: kind.height, kind: kind.id };
   }
   return undefined;
 }
