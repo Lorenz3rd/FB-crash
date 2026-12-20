@@ -172,7 +172,8 @@ export interface PlayerLook {
  * with boots; `dress` is a slim build in a long gown with gloves.
  */
 interface Outfit {
-  style: 'overalls' | 'dress';
+  /** `creature`: no clothes; fur or scales (`top`) with a lighter face and belly (`skin`, `belly`). */
+  style: 'overalls' | 'dress' | 'creature';
   /** Shirt (overalls) or bodice and gown (dress). */
   top: number;
   /** Overalls, or the gown's trim and puffed sleeves. */
@@ -182,18 +183,33 @@ interface Outfit {
   /** Gloves (dress) or hands (overalls, skin when missing). */
   gloves?: number;
   hair: number;
-  hairStyle: 'short' | 'long' | 'ponytail';
+  hairStyle: 'short' | 'long' | 'ponytail' | 'none';
   skin: number;
   nose?: boolean;
   /** Torso and arm thickness: > 1 stocky, < 1 slim. */
   build: number;
   /** Small charms on the sides of the helmet. */
   charm?: number;
+  /** Creature parts. */
+  belly?: number;
+  /** Spiked shell on the back: shell color, spike color. */
+  shell?: [number, number];
+  tail?: boolean;
+  /** Swept-back quills behind the head. */
+  quills?: boolean;
+  muzzle?: boolean;
+  ears?: boolean;
+  /** Arm length multiplier (long-armed apes). */
+  reach?: number;
 }
 const OUTFITS: Record<string, Outfit> = {
   mario: { style: 'overalls', top: 0xf4efe2, bottom: 0xd8312a, shoes: 0x6b3b1c, hair: 0x4a2a14, hairStyle: 'short', skin: 0xffcf9f, nose: true, build: 1.25 },
   luigi: { style: 'overalls', top: 0xf4efe2, bottom: 0x2e9a4a, shoes: 0x6b3b1c, hair: 0x3a2412, hairStyle: 'short', skin: 0xffcf9f, nose: true, build: 0.95 },
   peach: { style: 'dress', top: 0xff8fc8, bottom: 0xff5fae, shoes: 0xe0408a, gloves: 0xffffff, hair: 0xf5d24a, hairStyle: 'long', skin: 0xffe0c8, build: 0.72, charm: 0x4aa8ff },
+  wario: { style: 'overalls', top: 0xffd83a, bottom: 0x3a3a48, shoes: 0x3b6b2c, gloves: 0xffffff, hair: 0x2a1a10, hairStyle: 'short', skin: 0xffc890, nose: true, build: 1.6 },
+  bowser: { style: 'creature', top: 0xe89a3a, bottom: 0xe89a3a, belly: 0xfff0b8, shoes: 0xfff0b8, hair: 0, hairStyle: 'none', skin: 0xf0b050, muzzle: true, build: 1.55, shell: [0x6b4a2a, 0xf4efe2], tail: true },
+  'donkey-kong': { style: 'creature', top: 0x6b3f22, bottom: 0x6b3f22, belly: 0xd9a878, shoes: 0x4a2a14, hair: 0, hairStyle: 'none', skin: 0xd9a878, muzzle: true, ears: true, build: 1.5, reach: 1.3 },
+  sonic: { style: 'creature', top: 0x2a6cf0, bottom: 0x2a6cf0, belly: 0xffe0b8, shoes: 0x2fb84a, gloves: 0xffffff, hair: 0, hairStyle: 'none', skin: 0xffe0b8, muzzle: true, ears: true, build: 0.82, quills: true },
   daisy: { style: 'dress', top: 0xffb347, bottom: 0xff8a1f, shoes: 0xff8a1f, gloves: 0xffffff, hair: 0x9a4a1e, hairStyle: 'ponytail', skin: 0xf0c090, build: 0.72, charm: 0x4fd06a },
 };
 export const LOOK_BASE_HEIGHT = 72;
@@ -285,11 +301,12 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
 
   const outfit = look?.kind ? OUTFITS[look.kind] : undefined;
   const dress = outfit?.style === 'dress';
+  const creature = outfit?.style === 'creature';
   const skin = toon(outfit ? outfit.skin : COLORS.skin[index % COLORS.skin.length]);
   // Jersey and pants: the team's, or the character's own clothes (only the helmet stays team-colored).
   const jersey = toon(outfit ? outfit.top : team.jersey);
   const trim = outfit ? (dress ? skin : toon(outfit.bottom)) : toon(team.trim);
-  const handMat = outfit?.gloves !== undefined ? toon(outfit.gloves) : skin;
+  const handMat = outfit?.gloves !== undefined ? toon(outfit.gloves) : creature ? jersey : skin;
 
   // Legs pivot at the hip.
   const leg = (dz: number) => {
@@ -317,10 +334,10 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
   pads.castShadow = true;
   body.add(torso, pads);
 
-  // Jersey label on the back and chest.
+  // Jersey label on the back and chest (characters with their own model wear no jersey, so no name).
   const text = look?.label ?? p.slot;
-  const label = textTexture(text, 256, 64, '#ffffff', Math.min(46, Math.floor(480 / Math.max(4, text.length))));
-  for (const sx of [-1, 1]) {
+  const label = outfit ? undefined : textTexture(text, 256, 64, '#ffffff', Math.min(46, Math.floor(480 / Math.max(4, text.length))));
+  if (label) for (const sx of [-1, 1]) {
     const tag = new THREE.Mesh(new THREE.PlaneGeometry(W * 0.9, W * 0.225), new THREE.MeshBasicMaterial({ map: label, transparent: true }));
     tag.position.set(sx * W * 0.28, H * 0.6, 0);
     tag.rotation.y = (sx * Math.PI) / 2;
@@ -379,7 +396,7 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
     } else if (outfit.hairStyle === 'long') {
       // Long hair down the back, past the shoulders.
       add(head, new THREE.CapsuleGeometry(W * 0.2, W * 0.75, 4, 10), hairMat, -W * 0.3, -W * 0.5, 0, 0.7, 1, 1.45);
-    } else {
+    } else if (outfit.hairStyle === 'ponytail') {
       add(head, new THREE.SphereGeometry(W * 0.24, 10, 8), hairMat, -W * 0.2, -W * 0.18, 0, 0.9, 0.8, 1.35);
       const tail = add(head, new THREE.CapsuleGeometry(W * 0.1, W * 0.42, 4, 8), hairMat, -W * 0.46, -W * 0.32, 0);
       tail.rotation.z = 0.5;
@@ -404,6 +421,39 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
       for (const a of [armL, armR]) add(a, new THREE.CapsuleGeometry(W * 0.105, H * 0.04, 4, 8), skin, 0, -H * 0.2, 0);
       // Chunky boots.
       for (const lg of [legL, legR]) add(lg, new THREE.SphereGeometry(W * 0.17, 10, 8), toon(outfit.shoes), W * 0.08, -H * 0.39, 0, 1.2, 0.7, 0.9);
+    } else if (outfit.style === 'creature') {
+      pads.visible = false;
+      torso.scale.set(0.95, 1.05, 1);
+      // Lighter belly and chest.
+      add(body, new THREE.SphereGeometry(W * 0.3, 14, 10), toon(outfit.belly ?? outfit.skin), W * 0.1, H * 0.56, 0, 0.75, 1.15, 0.85);
+      // Round shoulders instead of pads, and big feet.
+      for (const dz of [-1, 1]) add(body, new THREE.SphereGeometry(W * 0.17, 10, 8), jersey, 0, H * 0.69, dz * W * 0.36);
+      for (const lg of [legL, legR]) add(lg, new THREE.SphereGeometry(W * 0.17, 10, 8), toon(outfit.shoes), W * 0.1, -H * 0.39, 0, 1.4, 0.65, 0.95);
+      if (outfit.reach) for (const a of [armL, armR]) a.scale.y = outfit.reach;
+      if (outfit.muzzle) add(head, new THREE.SphereGeometry(W * 0.15, 12, 8), skin, W * 0.3, -W * 0.13, 0, 0.8, 0.7, 1.1);
+      add(head, new THREE.SphereGeometry(W * 0.05, 8, 6), toon(0x1a1a1a), W * 0.42, -W * 0.08, 0);
+      if (outfit.ears) for (const dz of [-1, 1]) add(head, new THREE.SphereGeometry(W * 0.09, 8, 6), jersey, -W * 0.02, -W * 0.05, dz * W * 0.36, 0.5, 1, 0.6);
+      if (outfit.quills) {
+        // Three big quills swept back from under the helmet, and a short one down the back.
+        const qm = jersey;
+        for (const [y, dz, tilt] of [[-0.05, 0, 0], [-0.25, 0.16, 0.25], [-0.25, -0.16, -0.25], [-0.45, 0, 0]]) {
+          const q = add(head, new THREE.ConeGeometry(W * 0.11, W * 0.5, 8), qm, -W * 0.45, W * y, W * dz);
+          q.rotation.set(tilt, 0, Math.PI / 2 + 0.35);
+        }
+      }
+      if (outfit.shell) {
+        // Domed shell on the back with a rim and rows of spikes.
+        const [shellC, spikeC] = outfit.shell;
+        add(body, new THREE.SphereGeometry(W * 0.42, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2), toon(shellC), -W * 0.22, H * 0.6, 0, 0.75, 1.1, 1.05).rotation.z = Math.PI / 2;
+        add(body, new THREE.TorusGeometry(W * 0.4, W * 0.05, 6, 20), toon(spikeC), -W * 0.22, H * 0.6, 0, 1, 1.1, 1.05).rotation.y = Math.PI / 2;
+        const spikeMat = toon(spikeC);
+        for (const [y, dz] of [[0.72, 0], [0.6, 0.2], [0.6, -0.2], [0.48, 0], [0.62, 0]] as const) {
+          const sp = add(body, new THREE.ConeGeometry(W * 0.07, W * 0.18, 8), spikeMat, -W * 0.52, H * y, W * dz);
+          sp.rotation.z = Math.PI / 2;
+        }
+        // Spiked cuffs on the wrists.
+        for (const a of [armL, armR]) add(a, new THREE.TorusGeometry(W * 0.11, W * 0.035, 6, 12), toon(0x222222), 0, -H * 0.2, 0).rotation.x = Math.PI / 2;
+      }
     } else {
       // Slim bodice with a wide, floor-length gown.
       torso.scale.set(0.62, 1, 0.66);
@@ -427,6 +477,13 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
   body.add(upper);
   upper.updateMatrixWorld(true);
   for (const child of [...body.children]) if (child !== legL && child !== legR && child !== upper) upper.attach(child);
+  if (outfit?.tail) {
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(W * 0.16, W * 0.75, 10), toon(outfit.top));
+    tail.position.set(-W * 0.45, H * 0.3, 0);
+    tail.rotation.z = Math.PI / 2 + 0.7;
+    tail.castShadow = true;
+    body.add(tail);
+  }
   if (outfit?.style === 'dress') {
     // The gown hangs from the hips (stays put when the upper body bends) and flares to the ankles.
     const gown = new THREE.Mesh(new THREE.CylinderGeometry(W * 0.22, W * 0.5, H * 0.4, 20, 1, true), toon(outfit.top));
