@@ -14,6 +14,8 @@ cpSync('web/game.css', 'site/game.css');
 cpSync('web/h2h.css', 'site/h2h.css');
 cpSync('web/phone.css', 'site/phone.css');
 cpSync('web/fonts', 'site/fonts', { recursive: true });
+// Character model files (web/models/README.md). Templates stay in the repo only.
+cpSync('web/models', 'site/models', { recursive: true, filter: (src) => !src.includes('templates') && !src.endsWith('.md') });
 // Tag scripts and stylesheets with the build time so browsers fetch the new build instead of a cached one.
 const v = Date.now().toString(36);
 const tag = (html) => html.replace(/(href|src)="([\w-]+\.(?:css|js))"/g, `$1="$2?v=${v}"`);
