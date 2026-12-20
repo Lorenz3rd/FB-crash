@@ -3,16 +3,18 @@
  * call the coin toss and call (or draw) plays. Bundled into site/phone.html. Every screen is
  * drawn from the PhoneView the PC sends after each change (web/h2h.ts runs the game).
  */
-import { DefensivePlay, OffensivePlay, Stats, STAT_KEYS, StatKey, toDiagram } from '../src/sim';
+import { DefensivePlay, OffensivePlay, STAT_KEYS, toDiagram } from '../src/sim';
 import { playbookFor } from '../src/game/playbook';
 import { callSets, drawDefense, drawOffense } from './playcards';
-import { CallChoice, PhoneToHost, PhoneView, RosterRow, TEAM_PALETTE } from './h2h-protocol';
+import { face, STAT_SHORT } from './charselect';
+import { CHARACTER_KINDS, heightText, HUMAN, kindOf } from '../src/game/characters';
+import { CallChoice, PhoneToHost, PhoneView, TEAM_PALETTE } from './h2h-protocol';
 import { openRelay } from './relay';
 import { GAME_THEME, initDesigner } from './designer';
 import { initDefDesigner } from './defdesigner';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-type Screen = 'ph-msg' | 'ph-setup' | 'ph-roster' | 'ph-wait' | 'ph-toss' | 'ph-game' | 'ph-over';
+type Screen = 'ph-msg' | 'ph-setup' | 'ph-wait' | 'ph-select' | 'ph-toss' | 'ph-game' | 'ph-over';
 let screen: Screen = 'ph-msg';
 function show(s: Screen) {
   if (s !== screen) window.scrollTo(0, 0);
@@ -71,15 +73,10 @@ function render(v: PhoneView) {
   document.documentElement.style.setProperty('--team-ink', TEAM_PALETTE[v.color].ink);
   if (v.phase === 'lobby') {
     if (v.stage === 'setup') return renderSetup(v, prev?.stage !== 'setup' || prev.phase !== 'lobby');
-    if (v.stage === 'roster') {
-      const fresh = prev?.stage !== 'roster' || prev.phase !== 'lobby';
-      // Don't redraw the list under the player's thumb when only the other player changed.
-      if (!fresh && screen === 'ph-roster') return;
-      return renderRoster(v, fresh);
-    }
     return renderWait(v);
   }
-  if (v.phase === 'select') return message('Pick your characters on the TV.');
+  if (v.phase === 'select') return renderSelect(v);
+  closePreview();
   if (v.phase === 'toss') return renderToss(v);
   if (v.phase === 'over') return renderOver(v);
   renderGame(v, prev);
@@ -130,95 +127,126 @@ $<HTMLInputElement>('ph-name').onkeydown = (e) => {
   if (e.key === 'Enter') $('ph-join').click();
 };
 
-// ---- step 2: roster stats
-
-const STAT_LABELS: Record<StatKey, string> = {
-  offensiveInsight: 'Off Insight',
-  defensiveInsight: 'Def Insight',
-  strength: 'Strength',
-  speed: 'Speed',
-  agility: 'Agility',
-  catch: 'Catch',
-  throw: 'Throw',
-  tackle: 'Tackle',
-  block: 'Block',
-};
-const STEP = 5;
-let roster: RosterRow[] = [];
-let open = -1;
-
-function renderRoster(v: PhoneView, fresh: boolean) {
-  if (fresh) roster = v.roster.map((r) => ({ ...r, stats: { ...r.stats } }));
-  teamBadge($('ph-roster-team'), v.name, v.color);
-  const list = $('ph-roster-list');
-  list.innerHTML = '';
-  roster.forEach((row, i) => {
-    const base = v.defaults[i]?.stats;
-    const card = document.createElement('div');
-    card.className = 'ph-player' + (i === open ? ' open' : '');
-    const head = document.createElement('button');
-    head.className = 'ph-player-head';
-    const changed = base ? STAT_KEYS.filter((k) => row.stats[k] !== base[k]).length : 0;
-    head.innerHTML = '<span class="ph-pos"></span><span class="ph-pname"></span><span class="ph-chg"></span><span class="ph-caret">▾</span>';
-    head.querySelector('.ph-pos')!.textContent = `${row.off} / ${row.def}`;
-    head.querySelector('.ph-pname')!.textContent = row.name;
-    head.querySelector('.ph-chg')!.textContent = changed ? `${changed} changed` : '';
-    head.onclick = () => {
-      open = open === i ? -1 : i;
-      renderRoster(view!, false);
-    };
-    card.append(head);
-    if (i === open) {
-      const grid = document.createElement('div');
-      grid.className = 'ph-stats';
-      for (const k of STAT_KEYS) grid.append(statRow(row.stats, k, base?.[k]));
-      card.append(grid);
-    }
-    list.append(card);
-  });
-  show('ph-roster');
-}
-
-function statRow(stats: Stats, k: StatKey, base: number | undefined) {
-  const line = document.createElement('div');
-  line.className = 'ph-stat';
-  const label = Object.assign(document.createElement('span'), { textContent: STAT_LABELS[k] });
-  const minus = Object.assign(document.createElement('button'), { textContent: '−', className: 'ph-step' });
-  const plus = Object.assign(document.createElement('button'), { textContent: '+', className: 'ph-step' });
-  const input = Object.assign(document.createElement('input'), { type: 'number', inputMode: 'numeric', min: '0', max: '100', value: String(stats[k]) });
-  const mark = () => input.classList.toggle('changed', base !== undefined && stats[k] !== base);
-  const set = (n: number) => {
-    stats[k] = Math.max(0, Math.min(100, Math.round(n)));
-    input.value = String(stats[k]);
-    mark();
-  };
-  minus.onclick = () => set(stats[k] - STEP);
-  plus.onclick = () => set(stats[k] + STEP);
-  input.onchange = () => set(Number(input.value) || 0);
-  input.onblur = () => renderRoster(view!, false);
-  mark();
-  line.append(label, minus, input, plus);
-  return line;
-}
-
-$('ph-reset').onclick = () => {
-  if (!view) return;
-  roster = view.defaults.map((r) => ({ ...r, stats: { ...r.stats } }));
-  renderRoster(view, false);
-};
-$('ph-ready').onclick = () => send({ k: 'ready', stats: roster.map((r) => r.stats) });
+// ---- waiting for the other player
 
 function renderWait(v: PhoneView) {
   teamBadge($('ph-wait-team'), v.name, v.color);
   const o = v.opponent;
-  $('ph-wait-text').textContent = !o
-    ? 'You’re in! Waiting for the other player to scan the code…'
-    : o.stage === 'ready'
-      ? `${o.name} is ready too. Starting!`
-      : `You’re ready! Waiting for ${o.stage === 'setup' ? 'the other player' : o.name}…`;
+  $('ph-wait-text').textContent = !o ? 'You’re in! Waiting for the other player to scan the code…' : `Waiting for ${o.stage === 'setup' ? 'the other player' : o.name} to pick a team…`;
   show('ph-wait');
 }
-$('ph-unready').onclick = () => send({ k: 'unready' });
+
+// ---- character select
+// The picked character's stats and a turning 3D preview on top, your roster on the left,
+// every character on the right. Tap a character, then a roster spot. Picks made on the TV
+// show up here too: the roster is redrawn from every state the PC sends.
+
+let selKind: string | null = null;
+let preview: { show(kind: string): void; dispose(): void } | null = null;
+let previewLoading = false;
+let previewColor = -1;
+
+function closePreview() {
+  preview?.dispose();
+  preview = null;
+  previewColor = -1;
+}
+
+function renderSelect(v: PhoneView) {
+  const ready = v.picksReady;
+  $('ph-select').classList.toggle('done', ready);
+  // Roster (left)
+  const roster = $('ph-sel-roster');
+  roster.innerHTML = '';
+  const head = Object.assign(document.createElement('div'), { className: 'ph-sel-team' });
+  teamBadge(head, v.name, v.color);
+  roster.append(head);
+  v.roster.forEach((row, i) => {
+    const kind = kindOf(row.kind);
+    const b = document.createElement('button');
+    b.className = 'chs-spot ph-sel-spot';
+    const text = document.createElement('span');
+    text.className = 'chs-spot-text';
+    text.append(Object.assign(document.createElement('b'), { textContent: kind.name }), Object.assign(document.createElement('small'), { textContent: `${row.off} / ${row.def}` }));
+    b.append(face(kind, 'small'), text);
+    b.onclick = () => {
+      if (ready) return;
+      if (selKind) send({ k: 'kind', index: i, kind: selKind });
+      else pickKind(row.kind); // nothing picked: show who's in this spot
+    };
+    roster.append(b);
+  });
+  // Characters (right)
+  const grid = $('ph-sel-grid');
+  if (!grid.childElementCount) {
+    for (const kind of CHARACTER_KINDS) {
+      const b = document.createElement('button');
+      b.className = 'chs-pick';
+      b.dataset.kind = kind.id;
+      b.append(face(kind, 'big'), Object.assign(document.createElement('span'), { className: 'chs-pick-name', textContent: kind.name }));
+      b.onclick = () => !view?.picksReady && pickKind(kind.id);
+      grid.append(b);
+    }
+  }
+  if (previewColor !== v.color) closePreview();
+  if (!selKind) pickKind(v.roster[0]?.kind ?? HUMAN, false);
+  else syncPicked();
+  const btn = $<HTMLButtonElement>('ph-picks-ready');
+  btn.textContent = ready ? '✏️ Change picks' : '✔ Ready';
+  btn.classList.toggle('primary', !ready);
+  $('ph-sel-hint').textContent = ready
+    ? v.oppPicksReady
+      ? 'Both teams are ready!'
+      : `Waiting for ${v.opponent?.name ?? 'the other player'}…`
+    : 'Tap a character, then tap a spot on your roster.';
+  show('ph-select');
+}
+
+/** Show a character on top. `chosen` marks it as the one the next roster tap places. */
+function pickKind(id: string, chosen = true) {
+  selKind = chosen ? id : null;
+  const kind = kindOf(id);
+  syncPicked();
+  $('ph-sel-name').textContent = kind.name;
+  $('ph-sel-height').textContent = `Height ${heightText(kind.height)}`;
+  const chips = $('ph-sel-chips');
+  chips.innerHTML = '';
+  if (!kind.stats) chips.append(Object.assign(document.createElement('span'), { className: 'ph-sel-blurb', textContent: "Plays with each spot's default stats." }));
+  else
+    for (const k of STAT_KEYS) {
+      const val = kind.stats[k];
+      chips.append(Object.assign(document.createElement('span'), { className: `chs-chip ${val >= 85 ? 'up' : val < 50 ? 'down' : ''}`, textContent: `${STAT_SHORT[k]} ${val}` }));
+    }
+  showPreview(kind.id);
+}
+
+function syncPicked() {
+  for (const p of $('ph-sel-grid').querySelectorAll<HTMLElement>('.chs-pick')) p.classList.toggle('picked', p.dataset.kind === selKind);
+  $('ph-select').classList.toggle('placing', !!selKind);
+}
+
+/** The 3D preview loads with the 3D view's code the first time it's needed. */
+function showPreview(kind: string) {
+  if (preview) return preview.show(kind);
+  if (previewLoading || !view) return;
+  previewLoading = true;
+  const color = view.color;
+  import('./replay3d')
+    .then(({ openCharacterPreview }) => {
+      const pal = TEAM_PALETTE[color];
+      preview = openCharacterPreview($<HTMLCanvasElement>('ph-sel-3d'), { jersey: pal.jersey, trim: pal.trim, helmet: pal.helmet });
+      previewColor = color;
+      preview.show(selKind ?? kind);
+    })
+    .catch((e) => console.warn('3D preview unavailable', e))
+    .finally(() => (previewLoading = false));
+}
+
+$('ph-picks-ready').onclick = () => {
+  if (!view) return;
+  selKind = null;
+  send({ k: 'picks-ready', ready: !view.picksReady });
+};
 
 // ---- coin toss
 

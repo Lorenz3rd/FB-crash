@@ -19,6 +19,7 @@ import { BODY, fieldFor, FieldSpec, GameMode } from '../src/sim';
 let F: FieldSpec = fieldFor('7v7');
 import { Action, choreograph, Choreography, looseBallAt, ragdollAt } from './anim';
 import { hasModel, instantiateModel, preloadModels } from './models';
+import { HUMAN, kindOf } from '../src/game/characters';
 
 // ---------------------------------------------------------------- look & feel
 
@@ -1726,4 +1727,76 @@ function disposeTree(root: THREE.Object3D) {
       }
     }
   });
+}
+
+// ---------------------------------------------------------------- character preview
+
+/**
+ * A small turntable of one character in team colors, for character select on the phones
+ * (web/phone.ts). Uses the same model as the 3D game. Call `show()` to switch characters.
+ */
+export function openCharacterPreview(canvas: HTMLCanvasElement, colors: TeamColors) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  const scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x3a6b3a, 1.8));
+  const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+  sun.position.set(3, 6, 4);
+  scene.add(sun);
+  const pad = new THREE.Mesh(new THREE.CircleGeometry(0.9, 32), new THREE.MeshBasicMaterial({ color: 0x5cc84a }));
+  pad.rotation.x = -Math.PI / 2;
+  scene.add(pad);
+  const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 50);
+
+  let current: { root: THREE.Object3D; kind: string } | null = null;
+  let kindShown = '';
+  const build = (kind: string) => {
+    if (current) scene.remove(current.root);
+    const k = kindOf(kind);
+    const player: FramePlayer = { id: 'preview', slot: 'QB', side: 'off', x: 0, y: 0, engaged: false };
+    const look: PlayerLook | undefined = k.id === HUMAN ? undefined : { label: k.name, height: k.height, kind: k.id };
+    const c = buildCharacter(player, 0, { off: colors }, look);
+    c.ring.visible = false;
+    scene.add(c.root);
+    current = { root: c.root, kind };
+    // Frame the whole body: taller characters move the camera back.
+    const h = BODY.height * (k.height / LOOK_BASE_HEIGHT) + 0.35;
+    const dist = h / 2 / Math.tan(THREE.MathUtils.degToRad(16)) + 0.6;
+    camera.position.set(0, h * 0.55, dist);
+    camera.lookAt(0, h * 0.47, 0);
+  };
+  // A model file that finishes loading replaces the built-in look.
+  preloadModels((kind) => {
+    if (kind === kindShown) build(kindShown);
+  });
+
+  let raf = 0;
+  let angle = -0.6;
+  const tick = () => {
+    raf = requestAnimationFrame(tick);
+    const w = canvas.clientWidth;
+    const hpx = canvas.clientHeight;
+    if (!w || !hpx) return;
+    if (canvas.width !== Math.round(w * renderer.getPixelRatio()) || canvas.height !== Math.round(hpx * renderer.getPixelRatio())) {
+      renderer.setSize(w, hpx, false);
+      camera.aspect = w / hpx;
+      camera.updateProjectionMatrix();
+    }
+    angle += 0.012;
+    if (current) current.root.rotation.y = angle;
+    renderer.render(scene, camera);
+  };
+  tick();
+
+  return {
+    show(kind: string) {
+      kindShown = kind;
+      build(kind);
+    },
+    dispose() {
+      cancelAnimationFrame(raf);
+      renderer.dispose();
+    },
+  };
 }

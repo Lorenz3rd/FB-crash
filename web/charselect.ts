@@ -20,7 +20,7 @@ export interface SelectSide {
   ink: string;
 }
 
-const SHORT: Record<StatKey, string> = {
+export const STAT_SHORT: Record<StatKey, string> = {
   offensiveInsight: 'OFF IQ',
   defensiveInsight: 'DEF IQ',
   strength: 'STR',
@@ -39,19 +39,23 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text 
   return e;
 };
 
-function face(kind: CharacterKind, size: 'big' | 'small') {
+export function face(kind: CharacterKind, size: 'big' | 'small') {
   const f = el('span', `chs-face chs-face-${size}`, kind.id === HUMAN ? '🧑' : initials(kind.name));
   f.style.background = kind.color;
   return f;
 }
 
 /** Draw the character select screen into `root`. Call again to redraw with new teams. */
-export function renderCharacterSelect(root: HTMLElement, opts: { home: SelectSide; away: SelectSide; mode: GameMode }) {
+export function renderCharacterSelect(
+  root: HTMLElement,
+  opts: { home: SelectSide; away: SelectSide; mode: GameMode; /** A spot changed here (not via refresh). */ onChange?: () => void },
+): { refresh(): void } {
   let picked: string | null = null;
   root.innerHTML = '';
   root.classList.add('chs-root');
 
   const rosterEls: HTMLElement[] = [];
+  const redraws: (() => void)[] = [];
   const roster = (side: SelectSide, where: 'home' | 'away') => {
     const panel = el('div', `chs-roster ${where}`);
     const head = el('div', 'chs-roster-head', side.label);
@@ -74,16 +78,19 @@ export function renderCharacterSelect(root: HTMLElement, opts: { home: SelectSid
           if (!picked) return flashHint();
           setKind(side.team, i, picked, opts.mode);
           draw();
+          opts.onChange?.();
         };
         spot.oncontextmenu = (e) => {
           e.preventDefault();
           setKind(side.team, i, HUMAN, opts.mode);
           draw();
+          opts.onChange?.();
         };
         list.append(spot);
       });
     };
     draw();
+    redraws.push(draw);
     rosterEls.push(panel);
     return panel;
   };
@@ -125,7 +132,7 @@ export function renderCharacterSelect(root: HTMLElement, opts: { home: SelectSid
     }
     for (const k of STAT_KEYS) {
       const v = kind.stats[k];
-      chips.append(el('span', `chs-chip ${v >= 85 ? 'up' : v < 50 ? 'down' : ''}`, `${SHORT[k]} ${v}`));
+      chips.append(el('span', `chs-chip ${v >= 85 ? 'up' : v < 50 ? 'down' : ''}`, `${STAT_SHORT[k]} ${v}`));
     }
     info.append(head, chips);
   }
@@ -141,6 +148,8 @@ export function renderCharacterSelect(root: HTMLElement, opts: { home: SelectSid
   }
 
   root.append(roster(opts.home, 'home'), middle, roster(opts.away, 'away'));
+  // Redraw both rosters after their teams changed somewhere else (a Head-To-Head phone).
+  return { refresh: () => redraws.forEach((d) => d()) };
 }
 
 /**

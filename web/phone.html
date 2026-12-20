@@ -34,24 +34,30 @@
   </div>
 </section>
 
-<!-- Step 2: roster stats -->
-<section class="screen ph-screen" id="ph-roster" hidden>
-  <div class="ph-head">
-    <div class="ph-team" id="ph-roster-team"></div>
-    <button class="ph-small" id="ph-reset">Reset stats</button>
-  </div>
-  <p class="ph-hint">Tap a player to change their stats (0 to 100). Each player plays offense and defense.</p>
-  <div class="ph-roster" id="ph-roster-list"></div>
-  <div class="ph-foot"><button class="big primary" id="ph-ready">✔ Ready</button></div>
-</section>
-
-<!-- Waiting for the other player -->
+<!-- Waiting for the other player to join -->
 <section class="screen ph-screen" id="ph-wait" hidden>
   <div class="ph-center">
     <div class="ph-team" id="ph-wait-team"></div>
     <p class="tag" id="ph-wait-text">Waiting for the other player…</p>
-    <button class="back" id="ph-unready">✏️ Edit roster</button>
   </div>
+</section>
+
+<!-- Character select: picked character on top, your roster on the left, characters on the right -->
+<section class="screen ph-screen ph-select" id="ph-select" hidden>
+  <div class="ph-sel-info" id="ph-sel-info">
+    <canvas class="ph-sel-3d" id="ph-sel-3d"></canvas>
+    <div class="ph-sel-text">
+      <div class="ph-sel-name" id="ph-sel-name"></div>
+      <div class="ph-sel-height" id="ph-sel-height"></div>
+      <div class="chs-chips ph-sel-chips" id="ph-sel-chips"></div>
+    </div>
+  </div>
+  <p class="ph-sel-hint" id="ph-sel-hint">Tap a character, then tap a spot on your roster.</p>
+  <div class="ph-sel-cols">
+    <div class="ph-sel-roster" id="ph-sel-roster"></div>
+    <div class="ph-sel-grid" id="ph-sel-grid"></div>
+  </div>
+  <div class="ph-foot"><button class="big primary" id="ph-picks-ready">✔ Ready</button></div>
 </section>
 
 <!-- Coin toss -->

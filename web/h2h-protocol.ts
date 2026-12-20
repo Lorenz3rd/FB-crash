@@ -25,8 +25,10 @@ export type CallChoice = { book: number } | { custom: OffensivePlay | DefensiveP
 export type PhoneToHost =
   | { k: 'hello' }
   | { k: 'team'; name: string; color: number }
-  | { k: 'ready'; stats: Stats[] }
-  | { k: 'unready' }
+  /** Put a character (src/game/characters.ts id) in roster spot `index`. */
+  | { k: 'kind'; index: number; kind: string }
+  /** Done (or not done) picking characters. */
+  | { k: 'picks-ready'; ready: boolean }
   | { k: 'toss-call'; call: 'heads' | 'tails' }
   | { k: 'toss-choose'; choice: 'receive' | 'defer' }
   | { k: 'call'; play: CallChoice };
@@ -36,15 +38,17 @@ export interface RosterRow {
   off: AnyOffSlot;
   def: AnyDefSlot;
   stats: Stats;
+  /** Character id (src/game/characters.ts). */
+  kind: string;
 }
 
-/** Where the player is in joining: picking a name and colors, editing stats, or done. */
-export type JoinStage = 'setup' | 'roster' | 'ready';
+/** Where the player is in joining: picking a name and colors, or done. */
+export type JoinStage = 'setup' | 'ready';
 
 /** Everything a phone shows, sent whole after every change. */
 export interface PhoneView {
   k: 'state';
-  /** lobby: joining; select: characters are being picked on the TV; toss; call: pick a play; running: a play is on the TV; over: final score; full: room has two players. */
+  /** lobby: joining; select: picking characters (on the phone or the TV); toss; call: pick a play; running: a play is on the TV; over: final score; full: room has two players. */
   phase: 'lobby' | 'select' | 'toss' | 'call' | 'running' | 'over' | 'full';
   stage: JoinStage;
   /** Player 1 (first to join) or 2. */
@@ -54,7 +58,9 @@ export interface PhoneView {
   /** Colors the other player already took. */
   taken: number[];
   roster: RosterRow[];
-  defaults: RosterRow[];
+  /** Character select: this player, and the other one, said they're done picking. */
+  picksReady: boolean;
+  oppPicksReady: boolean;
   opponent: { name: string; color: number; stage: JoinStage; connected: boolean } | null;
   toss?: { caller: boolean; call?: 'heads' | 'tails'; result?: 'heads' | 'tails'; youWon?: boolean; choice?: 'receive' | 'defer' };
   game?: {
