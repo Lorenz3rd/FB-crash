@@ -205,6 +205,76 @@ export interface TeamColors {
   helmet: number;
 }
 
+/**
+ * A football helmet of radius r, facing +x: a glossy shell in the team color with a face opening,
+ * a center stripe, ear holes, a gray cage face mask (two bars across, one down the middle,
+ * side mounts) and a white chin cup.
+ */
+function buildHelmet(r: number, color: number): THREE.Group {
+  const g = new THREE.Group();
+  const shellMat = new THREE.MeshPhongMaterial({ color, shininess: 90, specular: 0x666666, side: THREE.DoubleSide });
+  const shell = (geo: THREE.BufferGeometry) => {
+    const m = new THREE.Mesh(geo, shellMat);
+    m.castShadow = true;
+    g.add(m);
+    return m;
+  };
+  // Crown all round down to the brow, then the sides and back down past the ears with the face
+  // left open (three.js spheres put phi = PI at +x). Slightly long front to back, like a real shell.
+  const brow = 1.2;
+  shell(new THREE.SphereGeometry(r, 28, 12, 0, Math.PI * 2, 0, brow));
+  const open = 1.25;
+  shell(new THREE.SphereGeometry(r, 28, 12, Math.PI + open / 2, Math.PI * 2 - open, brow, 2.25 - brow));
+  g.scale.set(1.08, 1, 0.98);
+  // Brow edge and the rim of the face opening.
+  const rimMat = toon(0x222222);
+  const browRim = new THREE.Mesh(new THREE.TorusGeometry(r * Math.sin(brow), r * 0.035, 6, 20, open + 0.15), rimMat);
+  browRim.position.y = r * Math.cos(brow);
+  browRim.rotation.set(Math.PI / 2, 0, -(open + 0.15) / 2);
+  g.add(browRim);
+
+  // Center stripe over the crown, front to back.
+  const stripe = new THREE.Mesh(new THREE.TorusGeometry(r * 1.005, r * 0.07, 6, 28, Math.PI * 0.82), toon(0xffffff));
+  stripe.scale.z = 0.5;
+  stripe.rotation.z = Math.PI * 0.09;
+  g.add(stripe);
+
+  // Ear holes.
+  for (const sz of [-1, 1]) {
+    const ear = new THREE.Mesh(new THREE.CircleGeometry(r * 0.12, 12), toon(0x1a1a1a));
+    ear.position.set(-r * 0.05, -r * 0.3, sz * r * 0.985);
+    if (sz < 0) ear.rotation.y = Math.PI;
+    g.add(ear);
+  }
+
+  // Face mask: two curved bars across the front and a center bar down to the chin.
+  const barMat = new THREE.MeshPhongMaterial({ color: 0xb8bcc2, shininess: 60 });
+  const bar = (y: number, radius: number, arc: number) => {
+    const m = new THREE.Mesh(new THREE.TorusGeometry(radius, r * 0.045, 6, 20, arc), barMat);
+    m.position.y = y;
+    m.rotation.set(Math.PI / 2, 0, -arc / 2);
+    m.castShadow = true;
+    g.add(m);
+  };
+  bar(-r * 0.12, r * 1.08, 1.9);
+  bar(-r * 0.42, r * 1.02, 1.7);
+  const center = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.045, r * 0.045, r * 0.42, 6), barMat);
+  center.position.set(r * 1.06, -r * 0.3, 0);
+  g.add(center);
+  // Mounts where the bars meet the shell, beside the cheeks.
+  for (const sz of [-1, 1]) {
+    const mount = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.045, r * 0.045, r * 0.4, 6), barMat);
+    mount.position.set(r * 0.62, -r * 0.27, sz * r * 0.84);
+    g.add(mount);
+  }
+  // Chin cup and strap.
+  const cup = new THREE.Mesh(new THREE.SphereGeometry(r * 0.2, 10, 8), toon(0xffffff));
+  cup.position.set(r * 0.62, -r * 0.72, 0);
+  cup.scale.set(0.7, 0.55, 1);
+  g.add(cup);
+  return g;
+}
+
 function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'off' | 'def', TeamColors>>, look?: PlayerLook): Character {
   const team = colors?.[p.side] ?? COLORS[p.side];
   const H = BODY.height; // 2 yards tall
@@ -279,26 +349,19 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
   // Big cartoon head with a helmet and face.
   const head = new THREE.Group();
   head.position.y = H * 0.86;
-  // Helmet shell all round, with the face peeking out the front (+x).
-  const helmet = new THREE.Mesh(new THREE.SphereGeometry(W * 0.33, 18, 14), toon(team.helmet));
-  helmet.scale.set(1, 0.95, 0.95);
+  head.add(buildHelmet(W * 0.33, team.helmet));
+  // The face sits in the helmet's front opening (+x).
   const face = new THREE.Mesh(new THREE.SphereGeometry(W * 0.24, 16, 12), skin);
-  face.position.set(W * 0.14, -W * 0.03, 0);
-  const stripe = new THREE.Mesh(new THREE.BoxGeometry(W * 0.62, W * 0.07, W * 0.09), toon(team.jersey));
-  stripe.position.set(-W * 0.02, W * 0.29, 0);
+  face.position.set(W * 0.1, -W * 0.05, 0);
+  face.castShadow = true;
   const eyeMat = new THREE.MeshBasicMaterial({ color: 0x111111 });
-  for (const dz of [-W * 0.1, W * 0.1]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(W * 0.05, 8, 6), eyeMat);
-    eye.position.set(W * 0.36, W * 0.02, dz);
+  for (const dz of [-W * 0.09, W * 0.09]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(W * 0.045, 8, 6), eyeMat);
+    eye.position.set(W * 0.325, W * 0.0, dz);
     eye.scale.set(0.6, 1.4, 1);
     head.add(eye);
   }
-  const mask = new THREE.Mesh(new THREE.TorusGeometry(W * 0.22, W * 0.025, 6, 16, Math.PI), toon(0xdddddd));
-  mask.position.set(W * 0.36, -W * 0.06, 0);
-  mask.rotation.set(0, Math.PI / 2, Math.PI);
-  face.castShadow = true;
-  helmet.castShadow = true;
-  head.add(face, helmet, stripe, mask);
+  head.add(face);
   if (outfit) {
     const hairMat = toon(outfit.hair);
     const add = (parent: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, sx = 1, sy = 1, sz = 1) => {
