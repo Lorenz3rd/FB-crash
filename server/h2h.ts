@@ -9,7 +9,7 @@
  *
  * Wire protocol (JSON over one WebSocket at /ws):
  *   host  -> server  {t:'host'}                          open a room
- *   server -> host   {t:'room', code, joinUrl}
+ *   server -> host   {t:'room', code, joinUrl, joinUrls}   joinUrls: every address of this PC, best first
  *   phone -> server  {t:'join', room, clientId}          clientId is kept by the phone, so a
  *   server -> phone  {t:'joined'} | {t:'error', message}  reconnect takes over its old spot
  *   server -> host   {t:'phone', clientId}  /  {t:'left', clientId}
@@ -36,7 +36,8 @@ interface Room {
   code: string;
   host: WebSocket;
   phones: Map<string, WebSocket>;
-  joinUrl: string;
+  /** Join links to try, best first: one per address of this PC (only one with a public URL). */
+  joinUrls: string[];
 }
 
 const MIME: Record<string, string> = {
@@ -50,12 +51,37 @@ const MIME: Record<string, string> = {
   '.txt': 'text/plain; charset=utf-8',
 };
 
-/** This PC's first private IPv4 address, which phones on the same Wi-Fi can reach. */
-export function lanAddress(): string {
-  for (const list of Object.values(networkInterfaces())) {
-    for (const a of list ?? []) if (a.family === 'IPv4' && !a.internal) return a.address;
+// Adapters phones can't reach: virtual switches (Hyper-V/WSL, VirtualBox, VMware, Docker) and VPNs.
+const VIRTUAL = /vethernet|wsl|hyper-?v|virtualbox|vbox|vmware|vmnet|docker|br-|veth|virbr|tailscale|zerotier|vpn|tun|tap|utun|bluetooth|loopback|npcap/i;
+// Adapters that usually are the Wi-Fi or wired network.
+const REAL = /wi-?fi|wlan|wireless|ethernet|^en\d|^eth\d|^wl/i;
+
+/**
+ * This PC's IPv4 addresses that phones on the same network might reach, best guess first:
+ * Wi-Fi or wired adapters before virtual ones (Windows often has a Hyper-V or WSL adapter
+ * listed first), and home-network ranges (192.168.x, then 10.x) before others.
+ */
+export function lanAddresses(): string[] {
+  const found: { address: string; score: number }[] = [];
+  for (const [name, list] of Object.entries(networkInterfaces())) {
+    for (const a of list ?? []) {
+      if (a.family !== 'IPv4' || a.internal || a.address.startsWith('169.254.')) continue;
+      let score = 0;
+      if (VIRTUAL.test(name)) score -= 100;
+      if (REAL.test(name)) score += 20;
+      if (a.address.startsWith('192.168.')) score += 10;
+      else if (a.address.startsWith('10.')) score += 5;
+      else if (/^172\.(1[6-9]|2\d|3[01])\./.test(a.address)) score += 1; // also the usual WSL/Docker range
+      found.push({ address: a.address, score });
+    }
   }
-  return 'localhost';
+  const list = found.sort((x, y) => y.score - x.score).map((f) => f.address);
+  return list.length ? list : ['localhost'];
+}
+
+/** The best guess from lanAddresses(), or HOST_IP if set. */
+export function lanAddress(): string {
+  return process.env.HOST_IP || lanAddresses()[0];
 }
 
 const LOCAL = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])(:\d+)?$/;
@@ -66,13 +92,16 @@ export function startH2HServer(opts: H2HServerOptions = {}): Promise<{ server: S
   const root = resolve(opts.root ?? 'site');
   const rooms = new Map<string, Room>();
 
-  /** Where phones should go: the given public address, the address the PC opened, or (for localhost) the LAN address. */
-  function baseUrl(req: IncomingMessage, port: number) {
-    if (opts.publicUrl) return opts.publicUrl.replace(/\/$/, '');
+  /** Where phones should go: the given public address, the address the PC opened, or (for localhost) this PC's network addresses. */
+  function baseUrls(req: IncomingMessage, port: number): string[] {
+    if (opts.publicUrl) return [opts.publicUrl.replace(/\/$/, '')];
     const host = req.headers.host ?? `localhost:${port}`;
     const secure = (req.headers['x-forwarded-proto'] ?? '') === 'https';
-    if (LOCAL.test(host)) return `http://${lanAddress()}:${port}`;
-    return `${secure ? 'https' : 'http'}://${host}`;
+    if (LOCAL.test(host)) {
+      const all = process.env.HOST_IP ? [process.env.HOST_IP, ...lanAddresses()] : lanAddresses();
+      return [...new Set(all)].map((ip) => `http://${ip}:${port}`);
+    }
+    return [`${secure ? 'https' : 'http'}://${host}`];
   }
 
   function newCode() {
@@ -92,7 +121,8 @@ export function startH2HServer(opts: H2HServerOptions = {}): Promise<{ server: S
         res.writeHead(404).end('No such room');
         return;
       }
-      const svg = await QRCode.toString(room.joinUrl, { type: 'svg', margin: 1, color: { dark: '#17336b', light: '#ffffff' } });
+      const alt = Math.max(0, Math.min(room.joinUrls.length - 1, Number(url.searchParams.get('alt')) || 0));
+      const svg = await QRCode.toString(room.joinUrls[alt], { type: 'svg', margin: 1, color: { dark: '#17336b', light: '#ffffff' } });
       res.writeHead(200, { 'content-type': MIME['.svg'], 'cache-control': 'no-store' }).end(svg);
       return;
     }
@@ -123,10 +153,10 @@ export function startH2HServer(opts: H2HServerOptions = {}): Promise<{ server: S
       }
       if (m.t === 'host' && !hosted && !joined) {
         const code = newCode();
-        const joinUrl = `${baseUrl(req, (server.address() as { port: number }).port)}/phone.html?room=${code}`;
-        hosted = { code, host: ws, phones: new Map(), joinUrl };
+        const joinUrls = baseUrls(req, (server.address() as { port: number }).port).map((b) => `${b}/phone.html?room=${code}`);
+        hosted = { code, host: ws, phones: new Map(), joinUrls };
         rooms.set(code, hosted);
-        send(ws, { t: 'room', code, joinUrl });
+        send(ws, { t: 'room', code, joinUrl: joinUrls[0], joinUrls });
       } else if (m.t === 'join' && !hosted && !joined) {
         const room = rooms.get(String(m.room ?? '').toUpperCase());
         const clientId = String(m.clientId ?? '').slice(0, 64);
@@ -195,7 +225,9 @@ if (process.argv[1] && resolve(process.argv[1]).replace(/\.ts$/, '') === resolve
   startH2HServer({ port, publicUrl: process.env.PUBLIC_URL }).then(({ port }) => {
     console.log(`FB Crash is running.`);
     console.log(`  On this PC open:  http://localhost:${port}/  and choose Head-To-Head`);
-    console.log(`  Phones join at:   http://${lanAddress()}:${port}/phone.html  (scan the code on screen)`);
+    const [best, ...others] = process.env.HOST_IP ? [process.env.HOST_IP] : lanAddresses();
+    console.log(`  Phones join at:   http://${best}:${port}/phone.html  (scan the code on screen)`);
+    if (others.length) console.log(`  Other addresses of this PC, if phones can't connect: ${others.join(', ')}`);
     console.log(`Phones must be on the same Wi-Fi as this PC. Press Ctrl+C to stop.`);
   });
 }

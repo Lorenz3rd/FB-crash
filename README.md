@@ -37,6 +37,12 @@ On the PC open **http://localhost:8080**, pick **Head-To-Head** and scan the QR 
 3. Each snap, both phones pick a play on the **Play sheet** tab: three plays at a time with ▲ / ▼ to see more, or **Coach's Call** to draw one. The snap runs on the PC as soon as both have called. While it runs the play sheet is greyed out, and it brightens again when the next call is open. The **Tactics** tab is a placeholder for now.
 4. After four drives the PC shows the final score and offers a rematch with the same teams.
 
+If phones time out on the QR link:
+
+- **Try another address.** Under the QR code, "Phones can't connect? Try:" lists every network address of the PC (the console lists them too). Pick the one that matches your Wi-Fi adapter's IPv4 address in `ipconfig`, and the QR code switches to it. To always use one, start with `set HOST_IP=192.168.1.42` (Windows) before `npm run h2h`.
+- **Windows Firewall.** The first time, Windows asks whether Node.js may use the network; allow it on **Private networks**, and make sure your Wi-Fi is set to Private (Settings > Network & internet > Wi-Fi > your network). If you dismissed the prompt, allow "Node.js JavaScript Runtime" under Windows Security > Firewall & network protection > Allow an app through firewall.
+- **Guest or office Wi-Fi** often blocks devices from talking to each other. A home network or a phone hotspot that the PC also joins works.
+
 How it fits together: `server/h2h.ts` serves `site/` and relays JSON messages between the PC and the phones in a room (it knows nothing about football). `web/h2h.ts` (the PC) runs the game with the same rules and sim as the exhibition and sends each phone everything it shows after every change; `web/phone.ts` draws the phone screens from that. The messages are typed in `web/h2h-protocol.ts`. The play cards are shared with the exhibition in `web/playcards.ts`. Head-To-Head is 7 v 7 for now.
 
 ## Test page (Developer)

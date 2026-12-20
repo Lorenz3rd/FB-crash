@@ -82,8 +82,7 @@ const relay = openRelay({
       const fresh = !!roomCode;
       roomCode = String(m.code);
       $('room-code').textContent = roomCode;
-      $('join-url').textContent = String(m.joinUrl);
-      $('qr').innerHTML = `<img alt="QR code to join" src="/api/qr?room=${encodeURIComponent(roomCode)}">`;
+      showJoinLinks((m.joinUrls as string[] | undefined) ?? [String(m.joinUrl)]);
       if (fresh) resetToLobby();
       else show('lobby');
       renderLobby();
@@ -96,6 +95,31 @@ const relay = openRelay({
     }
   },
 });
+
+/**
+ * The QR code and link for phones. A PC can have several network addresses (Wi-Fi, wired,
+ * virtual adapters); the server lists its best guess first, and the others are buttons here
+ * in case phones time out on the first one.
+ */
+function showJoinLinks(urls: string[]) {
+  const pickLink = (i: number) => {
+    $('join-url').textContent = urls[i];
+    $('qr').innerHTML = `<img alt="QR code to join" src="/api/qr?room=${encodeURIComponent(roomCode)}&alt=${i}">`;
+    for (const [j, b] of [...$('join-alts').querySelectorAll('button')].entries()) b.classList.toggle('active', j === i);
+  };
+  const alts = $('join-alts');
+  alts.innerHTML = '';
+  alts.hidden = urls.length < 2;
+  if (urls.length > 1) {
+    alts.append(Object.assign(document.createElement('span'), { textContent: "Phones can't connect? Try:" }));
+    urls.forEach((u, i) => {
+      const b = Object.assign(document.createElement('button'), { textContent: new URL(u).hostname });
+      b.onclick = () => pickLink(i);
+      alts.append(b);
+    });
+  }
+  pickLink(0);
+}
 
 const sendTo = (clientId: string, data: unknown) => relay.send({ t: 'send', to: clientId, data });
 
