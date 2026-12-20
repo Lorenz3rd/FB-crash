@@ -14,7 +14,7 @@
 <section class="screen" id="lobby">
   <div class="menu">
     <h2 class="menu-title">Head-To-Head</h2>
-    <p class="tag">Scan the code with your phone to join. Two players, phones on the same Wi-Fi as this PC.</p>
+    <p class="tag">Scan the code with your phone to join. Two players, on Wi-Fi or mobile data.</p>
     <div class="h2h-lobby">
       <div class="h2h-slot" id="slot-1"></div>
       <div class="h2h-qr">
@@ -30,17 +30,12 @@
   </div>
 </section>
 
-<!-- Shown when this page isn't served by the game server (e.g. the GitHub Pages copy) -->
+<!-- Shown when the PC can't reach the game relay -->
 <section class="screen" id="offline" hidden>
   <div class="menu">
     <h2 class="menu-title">Head-To-Head</h2>
-    <p class="tag">Head-To-Head needs the game server running on this PC so phones can connect.</p>
-    <div class="h2h-help">
-      <p>In the game folder, run:</p>
-      <pre>npm install
-npm run h2h</pre>
-      <p>Then open <b>http://localhost:8080</b> on this PC and choose Head-To-Head.</p>
-    </div>
+    <p class="tag">Can't reach the game relay, which Head-To-Head uses to talk to the phones. Check that this PC is online. If you're on a work or school network, it may block the relay; try another network or a phone hotspot.</p>
+    <button class="big primary" id="retry">↻ Try again</button>
     <a class="back" href="index.html">← Back</a>
   </div>
 </section>

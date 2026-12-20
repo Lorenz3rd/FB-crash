@@ -15,6 +15,7 @@ import { playbookFor } from '../src/game/playbook';
 import { defaultTeam, lineups, Team } from '../src/game/team';
 import { describe } from './playcards';
 import { CallChoice, JoinStage, MAX_TEAM_NAME, PhoneToHost, PhoneView, RosterRow, TEAM_PALETTE } from './h2h-protocol';
+import QRCode from 'qrcode';
 import { openRelay } from './relay';
 import { lookOf, renderCharacterSelect } from './charselect';
 import type { GameView, HuddleSpec, TeamColors } from './replay3d';
@@ -104,7 +105,7 @@ const relay = openRelay({
 function showJoinLinks(urls: string[]) {
   const pickLink = (i: number) => {
     $('join-url').textContent = urls[i];
-    $('qr').innerHTML = `<img alt="QR code to join" src="/api/qr?room=${encodeURIComponent(roomCode)}&alt=${i}">`;
+    QRCode.toString(urls[i], { type: 'svg', margin: 1, color: { dark: '#17336b', light: '#ffffff' } }).then((svg) => ($('qr').innerHTML = svg));
     for (const [j, b] of [...$('join-alts').querySelectorAll('button')].entries()) b.classList.toggle('active', j === i);
   };
   const alts = $('join-alts');
@@ -515,3 +516,5 @@ $('again').onclick = () => {
 
 // Exposed for automated checks.
 (window as unknown as { fbH2H: unknown }).fbH2H = { state: () => ({ phase, game, players, toss, running, calls }), view: () => view };
+
+$('retry').onclick = () => location.reload();
