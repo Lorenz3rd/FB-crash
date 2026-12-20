@@ -79,6 +79,7 @@ function render(v: PhoneView) {
     }
     return renderWait(v);
   }
+  if (v.phase === 'select') return message('Pick your characters on the TV.');
   if (v.phase === 'toss') return renderToss(v);
   if (v.phase === 'over') return renderOver(v);
   renderGame(v, prev);

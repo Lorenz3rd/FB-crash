@@ -33,6 +33,8 @@ import {
   winner,
 } from '../src/game/exhibition';
 import { defaultTeam, lineups, Team } from '../src/game/team';
+import { lookOf, renderCharacterSelect } from './charselect';
+import { HUMAN, kindOf, statsFor } from '../src/game/characters';
 import { GAME_THEME, initDesigner } from './designer';
 import { initDefDesigner } from './defdesigner';
 import type { GameView, HuddleSpec, TeamColors } from './replay3d';
@@ -41,7 +43,7 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 
 // ---------------------------------------------------------------- screens
 
-type Screen = 'home' | 'exhibition' | 'rosters' | 'toss' | 'game' | 'final';
+type Screen = 'home' | 'exhibition' | 'rosters' | 'characters' | 'toss' | 'game' | 'final';
 function show(screen: Screen) {
   for (const el of document.querySelectorAll<HTMLElement>('.screen')) el.hidden = el.id !== screen;
   window.scrollTo(0, 0);
@@ -106,9 +108,9 @@ function statTable(table: HTMLTableElement, team: Team) {
   for (const t of ['Character', 'Offense', 'Defense']) head.append(Object.assign(document.createElement('th'), { textContent: t }));
   for (const k of STAT_KEYS) head.append(Object.assign(document.createElement('th'), { textContent: STAT_LABELS[k] }));
   team.forEach((c, i) => {
-    const base = defaults[i].stats;
+    const base = statsFor(c.kind ?? HUMAN, defaults[i].stats);
     const row = table.insertRow();
-    row.insertCell().textContent = c.name;
+    row.insertCell().textContent = c.kind && c.kind !== HUMAN ? `${kindOf(c.kind).name} (${c.name})` : c.name;
     row.insertCell().textContent = c.off;
     row.insertCell().textContent = c.def;
     for (const k of STAT_KEYS) {
@@ -140,8 +142,18 @@ $('roster-reset').onclick = () => {
   renderRosters();
 };
 document.querySelector<HTMLElement>('[data-go=rosters]')!.addEventListener('click', renderRosters);
-$('confirm-rosters').onclick = startToss;
-$('play-game').onclick = startToss;
+$('confirm-rosters').onclick = showCharacters;
+$('play-game').onclick = showCharacters;
+
+// ---------------------------------------------------------------- character select
+
+const cssColor = (n: number) => `#${n.toString(16).padStart(6, '0')}`;
+function showCharacters() {
+  const side = (t: TeamId) => ({ label: TEAM_NAME[t] === 'You' ? 'Your team' : 'CPU team', team: teams[t], color: cssColor(TEAM_COLORS[t].jersey), ink: cssColor(TEAM_COLORS[t].helmet) });
+  renderCharacterSelect($('chs-select'), { home: side('home'), away: side('away'), mode });
+  show('characters');
+}
+$('chs-continue').onclick = startToss;
 
 // ---------------------------------------------------------------- coin toss
 
@@ -236,7 +248,7 @@ function openView(): Promise<GameView> {
   viewLoading = import('./replay3d')
     .then(({ openGameView }) => {
       viewMode = mode;
-      view = openGameView({ closeLabel: '✕ Quit game', confirmClose: () => confirm('Quit this game and go back to the home screen?'), closeOnEsc: false, onClose: onViewClosed, mode });
+      view = openGameView({ closeLabel: '✕ Quit game', confirmClose: () => confirm('Quit this game and go back to the home screen?'), closeOnEsc: false, onClose: onViewClosed, mode, looks: (id) => lookOf([teams.home, teams.away], id) });
       return view;
     })
     .finally(() => {

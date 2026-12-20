@@ -148,9 +148,23 @@ interface Character {
   ring: THREE.Mesh;
   /** Point in the right hand where a carried ball sits. */
   ballAnchor: THREE.Object3D;
+  /** The look it was built with (lookKey), to rebuild it when the roster changes. */
+  look: string;
   phase: number;
   heading: number;
 }
+
+/**
+ * How one player looks: the name on their jersey and their height. Players without one
+ * show their position on the jersey and are built at the standard height.
+ */
+export interface PlayerLook {
+  label: string;
+  /** Height in inches; the model is built for LOOK_BASE_HEIGHT and scaled from there. */
+  height: number;
+}
+export const LOOK_BASE_HEIGHT = 72;
+const lookKey = (l?: PlayerLook) => (l ? `${l.label}|${l.height}` : '');
 
 export interface TeamColors {
   jersey: number;
@@ -158,7 +172,7 @@ export interface TeamColors {
   helmet: number;
 }
 
-function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'off' | 'def', TeamColors>>): Character {
+function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'off' | 'def', TeamColors>>, look?: PlayerLook): Character {
   const team = colors?.[p.side] ?? COLORS[p.side];
   const H = BODY.height; // 2 yards tall
   const W = BODY.width; // 1 yard wide
@@ -197,9 +211,10 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
   body.add(torso, pads);
 
   // Jersey label on the back and chest.
-  const label = textTexture(p.slot, 128, 64, '#ffffff', 46);
+  const text = look?.label ?? p.slot;
+  const label = textTexture(text, 256, 64, '#ffffff', Math.min(46, Math.floor(480 / Math.max(4, text.length))));
   for (const sx of [-1, 1]) {
-    const tag = new THREE.Mesh(new THREE.PlaneGeometry(W * 0.6, W * 0.3), new THREE.MeshBasicMaterial({ map: label, transparent: true }));
+    const tag = new THREE.Mesh(new THREE.PlaneGeometry(W * 0.9, W * 0.225), new THREE.MeshBasicMaterial({ map: label, transparent: true }));
     tag.position.set(sx * W * 0.28, H * 0.6, 0);
     tag.rotation.y = (sx * Math.PI) / 2;
     body.add(tag);
@@ -263,9 +278,12 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
   ring.position.y = 0.03;
   root.add(ring);
 
+  // Taller or shorter characters: the whole body scales with height (the ring on the ground doesn't).
+  if (look) body.scale.setScalar(look.height / LOOK_BASE_HEIGHT);
+
   const heading = p.side === 'off' ? 0 : Math.PI;
   root.rotation.y = heading;
-  return { root, body, upper, legL, legR, armL, armR, ring, ballAnchor, phase: (index * 1.7) % (Math.PI * 2), heading };
+  return { root, body, upper, legL, legR, armL, armR, ring, ballAnchor, look: lookKey(look), phase: (index * 1.7) % (Math.PI * 2), heading };
 }
 
 function buildBall() {
@@ -307,6 +325,8 @@ export interface Replay3DOptions {
   camera?: CameraMode;
   /** Which game mode's field to draw (default 7v7: 80 x 40 yards; 11v11: 100 x 55). */
   mode?: GameMode;
+  /** Jersey name and height for each player id. Asked again whenever a player is built. */
+  looks?: (id: string) => PlayerLook | undefined;
 }
 
 /** Who will be on the field for the next snap, and where the teams huddle up. */
@@ -512,7 +532,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   const teamOf = (id: string) => id.slice(0, id.lastIndexOf('-'));
   let charIndex = 0;
   function addChar(p: { id: string; slot: string; side: 'off' | 'def' }, colors?: Partial<Record<'off' | 'def', TeamColors>>) {
-    const c = buildCharacter(p as FramePlayer, charIndex++, colors);
+    const c = buildCharacter(p as FramePlayer, charIndex++, colors, opts.looks?.(p.id));
     chars.set(p.id, c);
     scene.add(c.root);
     return c;
@@ -1197,6 +1217,8 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     huddleFocus.set((huddleX.off + huddleX.def) / 2, 0, F.width / 2);
     ballSpot.set(Math.max(0.5, Math.min(F.length - 0.5, spec.ballX)), 0.17, F.width / 2);
     movers.clear();
+    // A player whose name or height changed (new character picks) is built again.
+    for (const p of spec.players) if (chars.get(p.id) && chars.get(p.id)!.look !== lookKey(opts.looks?.(p.id))) removeChar(p.id);
     const bySide = { off: spec.players.filter((p) => p.side === 'off'), def: spec.players.filter((p) => p.side === 'def') };
     const usedOld = new Map<string, number>();
     for (const side of ['off', 'def'] as const) {
@@ -1288,7 +1310,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     for (const id of [...chars.keys()]) if (!ids.includes(id)) removeChar(id);
     const fresh: string[] = [];
     for (const p of frames[0].players) {
-      if (chars.has(p.id) && sideOf.get(p.id) === p.side) continue;
+      if (chars.has(p.id) && sideOf.get(p.id) === p.side && chars.get(p.id)!.look === lookKey(opts.looks?.(p.id))) continue;
       removeChar(p.id);
       addChar(p, o.colors ?? opts.colors);
       sideOf.set(p.id, p.side);

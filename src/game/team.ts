@@ -5,6 +5,7 @@
  * Default pairing:
  *   RG = DL1, C = DL2, LG = LB1, QB = LB2, WR1 (X) = CB1, WR2 (Z) = CB2, RB = S
  */
+import { HUMAN, kindOf, statsFor } from './characters';
 import { AnyDefSlot, AnyOffSlot, DEF_POSITIONS, DefenseLineup, GameMode, OFF_POSITIONS, OffenseLineup, PlayerDef, POSITION_TEMPLATES, Position, Stats } from '../sim';
 
 export interface Character {
@@ -14,6 +15,8 @@ export interface Character {
   off: AnyOffSlot;
   def: AnyDefSlot;
   stats: Stats;
+  /** Which character plays this spot (src/game/characters.ts). Missing means Human. */
+  kind?: string;
 }
 
 /** One character per offensive spot and per defensive spot: seven in 7v7, eleven in 11v11. */
@@ -80,7 +83,7 @@ export const DEFAULT_CHARACTERS_11: readonly Omit<Character, 'id'>[] = PAIRS_11.
 
 /** A fresh copy of the default team. `team` prefixes every id, e.g. "HOME". */
 export function defaultTeam(team: string, mode: GameMode = '7v7'): Team {
-  return (mode === '11v11' ? DEFAULT_CHARACTERS_11 : DEFAULT_CHARACTERS).map((c) => ({ ...c, id: `${team}-${c.off}`, stats: { ...c.stats } }));
+  return (mode === '11v11' ? DEFAULT_CHARACTERS_11 : DEFAULT_CHARACTERS).map((c) => ({ ...c, id: `${team}-${c.off}`, stats: { ...c.stats }, kind: HUMAN }));
 }
 
 const asPlayer = (c: Character, position: Position): PlayerDef => ({ id: c.id, name: c.name, position, stats: c.stats });
@@ -94,4 +97,16 @@ export function lineups(team: Team): { off: OffenseLineup; def: DefenseLineup } 
     (def as Record<string, PlayerDef>)[c.def] = asPlayer(c, DEF_POSITIONS[c.def]);
   }
   return { off, def };
+}
+
+/**
+ * Put a character in one spot of the team: the spot gets that character's stats, built
+ * from the spot's default stats. Picking Human (the default) resets the spot.
+ */
+export function setKind(team: Team, index: number, kindId: string, mode: GameMode = '7v7'): void {
+  const c = team[index];
+  const base = (mode === '11v11' ? DEFAULT_CHARACTERS_11 : DEFAULT_CHARACTERS)[index];
+  if (!c || !base) return;
+  c.kind = kindOf(kindId).id;
+  c.stats = statsFor(c.kind, base.stats);
 }

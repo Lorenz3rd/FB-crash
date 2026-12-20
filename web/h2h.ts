@@ -16,10 +16,11 @@ import { defaultTeam, lineups, Team } from '../src/game/team';
 import { describe } from './playcards';
 import { CallChoice, JoinStage, MAX_TEAM_NAME, PhoneToHost, PhoneView, RosterRow, TEAM_PALETTE } from './h2h-protocol';
 import { openRelay } from './relay';
+import { lookOf, renderCharacterSelect } from './charselect';
 import type { GameView, HuddleSpec, TeamColors } from './replay3d';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-type Screen = 'lobby' | 'offline' | 'toss' | 'game' | 'final';
+type Screen = 'lobby' | 'offline' | 'characters' | 'toss' | 'game' | 'final';
 function show(screen: Screen) {
   for (const el of document.querySelectorAll<HTMLElement>('.screen')) el.hidden = el.id !== screen;
 }
@@ -50,7 +51,7 @@ const colorsOf = (p: Player): TeamColors => {
 const asRows = (team: Team): RosterRow[] => team.map((c) => ({ name: c.name, off: c.off, def: c.def, stats: { ...c.stats } }));
 const DEFAULT_ROWS = asRows(defaultTeam('X', MODE));
 
-type Phase = 'lobby' | 'toss' | 'game' | 'over';
+type Phase = 'lobby' | 'select' | 'toss' | 'game' | 'over';
 let phase: Phase = 'lobby';
 
 interface Toss {
@@ -155,7 +156,7 @@ function onPhoneMessage(clientId: string, msg: PhoneToHost) {
         }
       });
       p.stage = 'ready';
-      if (players.length === 2 && players.every((q) => q.stage === 'ready')) setTimeout(startToss, 1200);
+      if (players.length === 2 && players.every((q) => q.stage === 'ready')) setTimeout(startSelect, 1200);
       break;
     }
     case 'unready':
@@ -184,7 +185,7 @@ function viewFor(p: Player): PhoneView {
   const opp = opponentOf(p);
   const v: PhoneView = {
     k: 'state',
-    phase: phase === 'lobby' ? 'lobby' : phase === 'toss' ? 'toss' : phase === 'over' ? 'over' : running ? 'running' : 'call',
+    phase: phase === 'lobby' ? 'lobby' : phase === 'select' ? 'select' : phase === 'toss' ? 'toss' : phase === 'over' ? 'over' : running ? 'running' : 'call',
     stage: p.stage,
     seat: seatOf(p),
     name: p.name,
@@ -251,10 +252,27 @@ function renderLobby() {
     n < 2 ? (n ? 'Waiting for Player 2…' : 'Waiting for players…') : players.every((p) => p.stage === 'ready') ? 'Both teams are ready. Starting!' : 'Set up your teams on your phones.';
 }
 
+// ---------------------------------------------------------------- character select
+
+/** Both teams are ready: pick characters on the TV, then the coin toss. */
+function startSelect() {
+  if (phase !== 'lobby' || players.length < 2 || !players.every((p) => p.stage === 'ready')) return;
+  phase = 'select';
+  const side = (t: TeamId) => {
+    const p = byTeam(t);
+    const pal = TEAM_PALETTE[p.color];
+    return { label: p.name, team: p.roster, color: pal.css, ink: pal.ink };
+  };
+  renderCharacterSelect($('chs-select'), { home: side('home'), away: side('away'), mode: MODE });
+  show('characters');
+  broadcast();
+}
+$('chs-continue').onclick = startToss;
+
 // ---------------------------------------------------------------- coin toss
 
 function startToss() {
-  if (phase !== 'lobby' || players.length < 2 || !players.every((p) => p.stage === 'ready')) return;
+  if (phase !== 'select' || players.length < 2) return;
   phase = 'toss';
   toss = {};
   $('coin').className = 'coin';
@@ -348,6 +366,7 @@ function openView(): Promise<GameView> {
         closeOnEsc: false,
         onClose: onViewClosed,
         mode: MODE,
+        looks: (id) => lookOf(players.map((p) => p.roster), id),
       });
       return view;
     })
@@ -465,7 +484,7 @@ function showFinal() {
 // Rematch: same teams and rosters, new coin toss.
 $('again').onclick = () => {
   if (players.length < 2) return resetToLobby();
-  phase = 'lobby';
+  phase = 'select';
   for (const p of players) p.stage = 'ready';
   startToss();
 };
