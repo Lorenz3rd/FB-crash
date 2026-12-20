@@ -18,6 +18,7 @@ import { BODY, fieldFor, FieldSpec, GameMode } from '../src/sim';
 /** The field being drawn: 7v7 by default, set by each open*() call from its `mode` option. */
 let F: FieldSpec = fieldFor('7v7');
 import { Action, choreograph, Choreography, looseBallAt, ragdollAt } from './anim';
+import { hasModel, instantiateModel, preloadModels } from './models';
 
 // ---------------------------------------------------------------- look & feel
 
@@ -213,7 +214,8 @@ const OUTFITS: Record<string, Outfit> = {
   daisy: { style: 'dress', top: 0xffb347, bottom: 0xff8a1f, shoes: 0xff8a1f, gloves: 0xffffff, hair: 0x9a4a1e, hairStyle: 'ponytail', skin: 0xf0c090, build: 0.72, charm: 0x4fd06a },
 };
 export const LOOK_BASE_HEIGHT = 72;
-const lookKey = (l?: PlayerLook) => (l ? `${l.label}|${l.height}|${l.kind ?? ''}` : '');
+// A character is built again once its model file loads (hasModel turns true).
+const lookKey = (l?: PlayerLook) => (l ? `${l.label}|${l.height}|${l.kind ?? ''}|${hasModel(l.kind) ? 'file' : 'code'}` : '');
 
 export interface TeamColors {
   jersey: number;
@@ -291,8 +293,66 @@ function buildHelmet(r: number, color: number): THREE.Group {
   return g;
 }
 
+/**
+ * A character from a model file (web/models.ts): the file's limbs on the same hip and shoulder
+ * pivots the code-built body uses, so every animation works the same, plus the team helmet.
+ */
+function buildModelCharacter(p: FramePlayer, index: number, team: TeamColors, look: PlayerLook): Character | undefined {
+  // Fitted so the top of the head (under the helmet) is where the built-in body's is.
+  const m = look.kind ? instantiateModel(look.kind, BODY.height * 0.95) : undefined;
+  if (!m) return undefined;
+  const W = BODY.width;
+  const root = new THREE.Group();
+  const { body, legL, legR, armL, armR } = m;
+  root.add(body);
+
+  // Team helmet: at the "Helmet" empty (its size sets the helmet's), else fitted around "Head".
+  const helmetR = W * 0.33;
+  if (m.helmet) {
+    const helmet = buildHelmet(helmetR, team.helmet);
+    helmet.scale.setScalar(1 / m.scale); // the empty's own size in the file sets the helmet's
+    m.helmet.add(helmet);
+  } else if (m.head) {
+    body.updateMatrixWorld(true);
+    const hb = new THREE.Box3().setFromObject(m.head);
+    const c = hb.getCenter(new THREE.Vector3());
+    const size = hb.getSize(new THREE.Vector3());
+    const helmet = buildHelmet(helmetR, team.helmet);
+    helmet.position.copy(c);
+    helmet.scale.setScalar((Math.max(size.y, size.z) * 0.55) / helmetR);
+    body.add(helmet);
+  }
+
+  // Ball sits at the bottom of the right arm.
+  body.updateMatrixWorld(true);
+  const armBox = new THREE.Box3().setFromObject(armR);
+  const ballAnchor = new THREE.Object3D();
+  ballAnchor.position.set(W * 0.12, armBox.isEmpty() ? -BODY.height * 0.25 : armBox.min.y - armR.position.y + W * 0.08, -W * 0.08);
+  armR.add(ballAnchor);
+
+  // Hip pieces stay with the legs; everything else bends at the waist.
+  const upper = new THREE.Group();
+  upper.position.y = WAIST;
+  body.add(upper);
+  body.updateMatrixWorld(true);
+  for (const h of m.hips) body.attach(h);
+  for (const child of [...body.children]) if (child !== legL && child !== legR && child !== upper && !m.hips.includes(child)) upper.attach(child);
+
+  const ring = new THREE.Mesh(new THREE.RingGeometry(W * 0.5, W * 0.62, 24), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0 }));
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.03;
+  root.add(ring);
+
+  body.scale.setScalar(look.height / LOOK_BASE_HEIGHT);
+  const heading = p.side === 'off' ? 0 : Math.PI;
+  root.rotation.y = heading;
+  return { root, body, upper, legL, legR, armL, armR, ring, ballAnchor, look: lookKey(look), phase: (index * 1.7) % (Math.PI * 2), heading };
+}
+
 function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'off' | 'def', TeamColors>>, look?: PlayerLook): Character {
   const team = colors?.[p.side] ?? COLORS[p.side];
+  const fromFile = look && buildModelCharacter(p, index, team, look);
+  if (fromFile) return fromFile;
   const H = BODY.height; // 2 yards tall
   const W = BODY.width; // 1 yard wide
   const root = new THREE.Group();
@@ -323,6 +383,8 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
   };
   const legL = leg(-W * 0.17);
   const legR = leg(W * 0.17);
+  legL.name = 'LegL';
+  legR.name = 'LegR';
 
   // Torso: a rounded barrel with shoulder pads.
   const torso = new THREE.Mesh(new THREE.CapsuleGeometry(W * 0.34, H * 0.16, 6, 12), jersey);
@@ -359,6 +421,8 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
   };
   const armL = arm(-W * 0.5);
   const armR = arm(W * 0.5);
+  armL.name = 'ArmL';
+  armR.name = 'ArmR';
   const ballAnchor = new THREE.Object3D();
   ballAnchor.position.set(W * 0.12, -H * 0.25, -W * 0.08);
   armR.add(ballAnchor);
@@ -366,7 +430,11 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
   // Big cartoon head with a helmet and face.
   const head = new THREE.Group();
   head.position.y = H * 0.86;
-  head.add(buildHelmet(W * 0.33, team.helmet));
+  head.name = 'Head';
+  const helmetSpot = new THREE.Group();
+  helmetSpot.name = 'Helmet';
+  helmetSpot.add(buildHelmet(W * 0.33, team.helmet));
+  head.add(helmetSpot);
   // The face sits in the helmet's front opening (+x).
   const face = new THREE.Mesh(new THREE.SphereGeometry(W * 0.24, 16, 12), skin);
   face.position.set(W * 0.1, -W * 0.05, 0);
@@ -482,6 +550,7 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
     tail.position.set(-W * 0.45, H * 0.3, 0);
     tail.rotation.z = Math.PI / 2 + 0.7;
     tail.castShadow = true;
+    tail.name = 'HipsTail';
     body.add(tail);
   }
   if (outfit?.style === 'dress') {
@@ -496,6 +565,9 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
     const ruffle = new THREE.Mesh(new THREE.CylinderGeometry(W * 0.3, W * 0.38, H * 0.08, 20, 1, true), toon(outfit.bottom));
     (ruffle.material as THREE.Material).side = THREE.DoubleSide;
     ruffle.position.y = H * 0.36;
+    gown.name = 'HipsGown';
+    hem.name = 'HipsHem';
+    ruffle.name = 'HipsRuffle';
     body.add(gown, hem, ruffle);
   }
 
@@ -662,6 +734,7 @@ interface Mover {
 
 function createView(opts: Replay3DOptions, live: boolean): GameView {
   F = fieldFor(opts.mode);
+  preloadModels();
   // ---- the current play (empty until run() is called)
   let result: PlayResult | null = null;
   let describe: (r: PlayResult) => string = () => '';
