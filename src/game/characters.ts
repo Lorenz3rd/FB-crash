@@ -2,45 +2,51 @@
  * The characters a team can pick on the character select screen.
  *
  * "Human" is the default: a plain humanoid with the position's default stats
- * (src/game/team.ts). Every other character is a stat adjustment on top of the
- * spot's default stats, so a stone golem is a great lineman and a poor receiver
- * but still a better lineman than receiver wherever you put him. Each character's
- * adjustments add up to zero, so picking one is a trade-off rather than an upgrade.
+ * (src/game/team.ts). Every other character has fixed stats that replace the
+ * spot's stats wherever they play. Height (in inches) scales the 3D model.
  *
- * Faces are emoji on a colored disc for now; real portraits can replace them later.
+ * Faces are initials on a colored tile for now; real portraits can replace them later.
  */
-import { Stats, STAT_KEYS } from '../sim';
+import { Stats } from '../sim';
 
 export interface CharacterKind {
   id: string;
   name: string;
-  /** The world they come from. */
-  world: string;
-  /** One line about how they play. */
-  blurb: string;
-  /** Face shown on the select screen and the roster. */
-  face: string;
-  /** Background color of the face disc (CSS). */
+  /** Height in inches. Scales the 3D model (Human is the reference). */
+  height: number;
+  /** Background color of the face tile (CSS). */
   color: string;
-  /** Added to the spot's default stats. */
-  mods: Partial<Stats>;
+  /** The character's stats. Missing (Human) means the spot's default stats. */
+  stats?: Stats;
 }
 
 export const HUMAN = 'human';
+/** Human height, and the height the 3D model is built at (scale 1). */
+export const HUMAN_HEIGHT = 72;
 
 export const CHARACTER_KINDS: readonly CharacterKind[] = [
-  { id: HUMAN, name: 'Human', world: 'Hometown', blurb: 'The standard player for every spot.', face: '🧑', color: '#ffd9a8', mods: {} },
-  { id: 'brick', name: 'Brick', world: 'Rockfall Canyon', blurb: 'A stone golem. Immovable on the line, slow in space.', face: '🗿', color: '#b7a58c', mods: { strength: 16, block: 12, tackle: 8, speed: -14, agility: -14, catch: -8 } },
-  { id: 'big-mo', name: 'Big Mo', world: 'Frost Peaks', blurb: 'A friendly yeti who hits like an avalanche.', face: '🐻‍❄️', color: '#cfeefe', mods: { strength: 18, tackle: 12, speed: -10, catch: -10, agility: -10 } },
-  { id: 'sir-roar', name: 'Sir Roar', world: 'Castle Kingdom', blurb: 'A lion knight. Strong blocker and sure tackler.', face: '🦁', color: '#ffcf5a', mods: { block: 10, strength: 8, tackle: 6, speed: -8, agility: -8, catch: -8 } },
-  { id: 'blaze', name: 'Blaze', world: 'Volcano Isle', blurb: 'A fire dragon. Fast and fierce, not much of a thinker.', face: '🐲', color: '#ff8a5c', mods: { speed: 8, strength: 6, tackle: 6, offensiveInsight: -10, defensiveInsight: -10 } },
-  { id: 'professor-hoot', name: 'Professor Hoot', world: 'Moonlit Woods', blurb: 'An owl wizard who reads every play before the snap.', face: '🦉', color: '#b49be8', mods: { offensiveInsight: 14, defensiveInsight: 14, throw: 6, strength: -12, speed: -12, agility: -10 } },
-  { id: 'astra', name: 'Astra', world: 'Star Station', blurb: 'A space explorer with a laser-guided arm.', face: '👩‍🚀', color: '#9fc3ff', mods: { throw: 14, offensiveInsight: 8, catch: 6, tackle: -10, strength: -10, block: -8 } },
-  { id: 'captain-gill', name: 'Captain Gill', world: 'Coral Cove', blurb: 'A pirate fish with the stickiest fins on the sea.', face: '🐠', color: '#7fe0d8', mods: { catch: 14, throw: 6, agility: 4, tackle: -10, strength: -8, defensiveInsight: -6 } },
-  { id: 'zip', name: 'Zip', world: 'Neon City', blurb: 'A speedy robot. Fast hands, light frame.', face: '🤖', color: '#c4d0dc', mods: { speed: 12, agility: 8, catch: 4, strength: -12, block: -8, tackle: -4 } },
-  { id: 'bolt', name: 'Bolt', world: 'Carrot Fields', blurb: 'The fastest bunny alive. Hard to catch, easy to knock over.', face: '🐰', color: '#ffd1e6', mods: { speed: 14, agility: 10, strength: -12, tackle: -6, block: -6 } },
-  { id: 'mimi', name: 'Mimi', world: 'Bamboo Valley', blurb: 'A ninja cat who always lands on her feet.', face: '🐱', color: '#ffe08a', mods: { agility: 14, speed: 6, defensiveInsight: 6, strength: -12, block: -8, throw: -6 } },
-  { id: 'sprout', name: 'Sprout', world: 'Mushroom Meadow', blurb: 'A nimble mushroom kid with soft hands.', face: '🍄', color: '#ff9e9e', mods: { agility: 10, catch: 8, defensiveInsight: 4, strength: -10, block: -6, throw: -6 } },
+  { id: HUMAN, name: 'Human', height: HUMAN_HEIGHT, color: '#ffd9a8' },
+  { id: 'lil-shawty', name: 'Lil Shawty', height: 71, color: '#ff9ecb', stats: { offensiveInsight: 70, defensiveInsight: 95, strength: 60, speed: 85, agility: 100, catch: 80, throw: 75, tackle: 85, block: 25 } },
+  { id: 'levon', name: 'Levon', height: 73, color: '#8fd3ff', stats: { offensiveInsight: 90, defensiveInsight: 90, strength: 90, speed: 70, agility: 65, catch: 75, throw: 60, tackle: 65, block: 70 } },
+  { id: 'mario', name: 'Mario', height: 61, color: '#ff5a4e', stats: { offensiveInsight: 80, defensiveInsight: 80, strength: 75, speed: 75, agility: 80, catch: 80, throw: 80, tackle: 65, block: 60 } },
+  { id: 'luigi', name: 'Luigi', height: 69, color: '#4fd06a', stats: { offensiveInsight: 80, defensiveInsight: 80, strength: 60, speed: 80, agility: 90, catch: 80, throw: 80, tackle: 65, block: 60 } },
+  { id: 'peach', name: 'Peach', height: 67, color: '#ffb3d9', stats: { offensiveInsight: 95, defensiveInsight: 85, strength: 50, speed: 75, agility: 95, catch: 95, throw: 90, tackle: 45, block: 45 } },
+  { id: 'daisy', name: 'Daisy', height: 67, color: '#ffb347', stats: { offensiveInsight: 85, defensiveInsight: 90, strength: 60, speed: 80, agility: 90, catch: 90, throw: 75, tackle: 60, block: 45 } },
+  { id: 'yoshi', name: 'Yoshi', height: 63, color: '#7ee07e', stats: { offensiveInsight: 75, defensiveInsight: 75, strength: 70, speed: 85, agility: 90, catch: 90, throw: 75, tackle: 65, block: 50 } },
+  { id: 'donkey-kong', name: 'Donkey Kong', height: 89, color: '#b07a4a', stats: { offensiveInsight: 65, defensiveInsight: 80, strength: 100, speed: 60, agility: 50, catch: 65, throw: 65, tackle: 95, block: 95 } },
+  { id: 'diddy-kong', name: 'Diddy Kong', height: 41, color: '#e0a060', stats: { offensiveInsight: 85, defensiveInsight: 80, strength: 45, speed: 100, agility: 100, catch: 90, throw: 75, tackle: 55, block: 45 } },
+  { id: 'wario', name: 'Wario', height: 69, color: '#ffe14a', stats: { offensiveInsight: 70, defensiveInsight: 75, strength: 100, speed: 55, agility: 50, catch: 65, throw: 70, tackle: 95, block: 95 } },
+  { id: 'bowser', name: 'Bowser', height: 98, color: '#f0a030', stats: { offensiveInsight: 80, defensiveInsight: 85, strength: 100, speed: 50, agility: 40, catch: 55, throw: 70, tackle: 100, block: 95 } },
+  { id: 'bowser-jr', name: 'Bowser Jr.', height: 50, color: '#9be060', stats: { offensiveInsight: 90, defensiveInsight: 85, strength: 60, speed: 75, agility: 80, catch: 75, throw: 90, tackle: 60, block: 60 } },
+  { id: 'king-k-rool', name: 'King K. Rool', height: 90, color: '#7fb04a', stats: { offensiveInsight: 70, defensiveInsight: 80, strength: 100, speed: 45, agility: 35, catch: 70, throw: 80, tackle: 100, block: 95 } },
+  { id: 'sonic', name: 'Sonic', height: 39, color: '#4a8cff', stats: { offensiveInsight: 85, defensiveInsight: 80, strength: 55, speed: 100, agility: 100, catch: 85, throw: 70, tackle: 60, block: 40 } },
+  { id: 'king-dedede', name: 'King Dedede', height: 84, color: '#ff6f6f', stats: { offensiveInsight: 75, defensiveInsight: 85, strength: 95, speed: 45, agility: 40, catch: 65, throw: 75, tackle: 95, block: 100 } },
+  { id: 'kirby', name: 'Kirby', height: 31, color: '#ffc0e0', stats: { offensiveInsight: 80, defensiveInsight: 80, strength: 65, speed: 80, agility: 90, catch: 90, throw: 75, tackle: 65, block: 50 } },
+  { id: 'meta-knight', name: 'Meta Knight', height: 39, color: '#6c7ad8', stats: { offensiveInsight: 80, defensiveInsight: 85, strength: 65, speed: 90, agility: 95, catch: 95, throw: 75, tackle: 50, block: 40 } },
+  { id: 'link', name: 'Link', height: 67, color: '#6fcf6f', stats: { offensiveInsight: 80, defensiveInsight: 85, strength: 75, speed: 75, agility: 80, catch: 80, throw: 80, tackle: 70, block: 50 } },
+  { id: 'zelda', name: 'Zelda', height: 67, color: '#e8c8ff', stats: { offensiveInsight: 100, defensiveInsight: 95, strength: 50, speed: 65, agility: 80, catch: 85, throw: 100, tackle: 45, block: 55 } },
+  { id: 'sheik', name: 'Sheik', height: 67, color: '#8090b0', stats: { offensiveInsight: 85, defensiveInsight: 90, strength: 50, speed: 95, agility: 95, catch: 90, throw: 80, tackle: 55, block: 35 } },
+  { id: 'ganondorf', name: 'Ganondorf', height: 92, color: '#b05050', stats: { offensiveInsight: 85, defensiveInsight: 90, strength: 100, speed: 35, agility: 35, catch: 55, throw: 80, tackle: 100, block: 95 } },
 ];
 
 const BY_ID = new Map(CHARACTER_KINDS.map((k) => [k.id, k]));
@@ -48,12 +54,19 @@ const BY_ID = new Map(CHARACTER_KINDS.map((k) => [k.id, k]));
 /** The character with this id, or Human if there is none. */
 export const kindOf = (id: string | undefined): CharacterKind => BY_ID.get(id ?? HUMAN) ?? BY_ID.get(HUMAN)!;
 
-const clamp = (v: number) => Math.max(0, Math.min(100, Math.round(v)));
-
-/** A spot's default stats with the character's adjustments, kept within 0 to 100. */
+/** The stats a character plays with in a spot: their own, or the spot's defaults for Human. */
 export function statsFor(kindId: string, spotDefaults: Stats): Stats {
-  const mods = kindOf(kindId).mods;
-  const out = {} as Stats;
-  for (const k of STAT_KEYS) out[k] = clamp(spotDefaults[k] + (mods[k] ?? 0));
-  return out;
+  return { ...(kindOf(kindId).stats ?? spotDefaults) };
 }
+
+/** 5' 11" */
+export const heightText = (inches: number) => `${Math.floor(inches / 12)}' ${inches % 12}"`;
+
+/** Up to two initials for the face tile: "DK" for Donkey Kong, "M" for Mario. */
+export const initials = (name: string) =>
+  name
+    .split(/[\s.]+/)
+    .filter(Boolean)
+    .map((w) => w[0].toUpperCase())
+    .slice(0, 2)
+    .join('');

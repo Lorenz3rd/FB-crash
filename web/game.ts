@@ -33,7 +33,7 @@ import {
   winner,
 } from '../src/game/exhibition';
 import { defaultTeam, lineups, Team } from '../src/game/team';
-import { renderCharacterSelect } from './charselect';
+import { lookOf, renderCharacterSelect } from './charselect';
 import { HUMAN, kindOf, statsFor } from '../src/game/characters';
 import { GAME_THEME, initDesigner } from './designer';
 import { initDefDesigner } from './defdesigner';
@@ -248,7 +248,7 @@ function openView(): Promise<GameView> {
   viewLoading = import('./replay3d')
     .then(({ openGameView }) => {
       viewMode = mode;
-      view = openGameView({ closeLabel: '✕ Quit game', confirmClose: () => confirm('Quit this game and go back to the home screen?'), closeOnEsc: false, onClose: onViewClosed, mode });
+      view = openGameView({ closeLabel: '✕ Quit game', confirmClose: () => confirm('Quit this game and go back to the home screen?'), closeOnEsc: false, onClose: onViewClosed, mode, looks: (id) => lookOf([teams.home, teams.away], id) });
       return view;
     })
     .finally(() => {

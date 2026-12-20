@@ -5,9 +5,10 @@
  * Home roster on the left, away roster on the right, every character's face in the
  * middle. Click a face, then click spots on either roster to put that character there.
  * Right-click a spot to put a Human (the default) back.
+ * Characters have fixed stats; Human plays with each spot's default stats.
  */
 import { GameMode, STAT_KEYS, StatKey } from '../src/sim';
-import { CHARACTER_KINDS, CharacterKind, HUMAN, kindOf } from '../src/game/characters';
+import { CHARACTER_KINDS, CharacterKind, heightText, HUMAN, initials, kindOf } from '../src/game/characters';
 import { setKind, Team } from '../src/game/team';
 
 export interface SelectSide {
@@ -39,7 +40,7 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text 
 };
 
 function face(kind: CharacterKind, size: 'big' | 'small') {
-  const f = el('span', `chs-face chs-face-${size}`, kind.face);
+  const f = el('span', `chs-face chs-face-${size}`, kind.id === HUMAN ? '🧑' : initials(kind.name));
   f.style.background = kind.color;
   return f;
 }
@@ -115,16 +116,18 @@ export function renderCharacterSelect(root: HTMLElement, opts: { home: SelectSid
     const kind = kindOf(picked);
     const head = el('div', 'chs-info-head');
     const text = el('div');
-    text.append(el('h3', '', kind.name), el('div', 'chs-world', kind.world));
+    text.append(el('h3', '', kind.name), el('div', 'chs-world', `Height ${heightText(kind.height)}`));
     head.append(face(kind, 'small'), text);
     const chips = el('div', 'chs-chips');
-    const mods = STAT_KEYS.filter((k) => kind.mods[k]).sort((a, b) => kind.mods[b]! - kind.mods[a]!);
-    if (!mods.length) chips.append(el('span', 'chs-chip', 'Default stats'));
-    for (const k of mods) {
-      const v = kind.mods[k]!;
-      chips.append(el('span', `chs-chip ${v > 0 ? 'up' : 'down'}`, `${SHORT[k]} ${v > 0 ? '+' : ''}${v}`));
+    if (!kind.stats) {
+      info.append(head, el('p', 'chs-blurb', "Plays with each spot's default stats."));
+      return;
     }
-    info.append(head, el('p', 'chs-blurb', kind.blurb), chips);
+    for (const k of STAT_KEYS) {
+      const v = kind.stats[k];
+      chips.append(el('span', `chs-chip ${v >= 85 ? 'up' : v < 50 ? 'down' : ''}`, `${SHORT[k]} ${v}`));
+    }
+    info.append(head, chips);
   }
   drawInfo();
 
@@ -138,4 +141,18 @@ export function renderCharacterSelect(root: HTMLElement, opts: { home: SelectSid
   }
 
   root.append(roster(opts.home, 'home'), middle, roster(opts.away, 'away'));
+}
+
+/**
+ * Jersey name and height for a player id in the 3D view (web/replay3d.ts `looks`).
+ * Humans keep their position on the jersey and the standard height.
+ */
+export function lookOf(teams: Team[], id: string): { label: string; height: number } | undefined {
+  for (const team of teams) {
+    const c = team.find((p) => p.id === id);
+    if (!c) continue;
+    const kind = kindOf(c.kind);
+    return kind.id === HUMAN ? undefined : { label: kind.name, height: kind.height };
+  }
+  return undefined;
 }

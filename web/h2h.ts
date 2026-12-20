@@ -16,7 +16,7 @@ import { defaultTeam, lineups, Team } from '../src/game/team';
 import { describe } from './playcards';
 import { CallChoice, JoinStage, MAX_TEAM_NAME, PhoneToHost, PhoneView, RosterRow, TEAM_PALETTE } from './h2h-protocol';
 import { openRelay } from './relay';
-import { renderCharacterSelect } from './charselect';
+import { lookOf, renderCharacterSelect } from './charselect';
 import type { GameView, HuddleSpec, TeamColors } from './replay3d';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -366,6 +366,7 @@ function openView(): Promise<GameView> {
         closeOnEsc: false,
         onClose: onViewClosed,
         mode: MODE,
+        looks: (id) => lookOf(players.map((p) => p.roster), id),
       });
       return view;
     })
