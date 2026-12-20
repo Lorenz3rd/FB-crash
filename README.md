@@ -29,8 +29,8 @@ The PC and phones talk through a free public MQTT broker over a secure WebSocket
 
 Offline option: `npm run h2h` serves the pages on http://localhost:8080 with its own relay (`server/h2h.ts`); open `http://localhost:8080/h2h.html?relay=local`. Phones then need the same Wi-Fi as the PC and Windows Firewall must allow Node.js on private networks.
 
-1. Each phone picks a team name and colors (a color the other player took is greyed out), then can change any of its seven players' stats and taps **Ready**.
-2. When both are ready the PC starts the game. Player 1 (first to join) calls the coin toss on their phone; the winner chooses receive or defer.
+1. Each phone picks a team name and colors (a color the other player took is greyed out) and joins.
+2. Character select, on the phones or the TV (picks on either show up on both). On a phone, the picked character's stats and a turning 3D preview are on top, your roster on the left and every character on the right: tap a character, then a spot. Tap **Ready** on both phones (or **To the coin toss** on the TV). Player 1 (first to join) calls the coin toss on their phone; the winner chooses receive or defer.
 3. Each snap, both phones pick a play on the **Play sheet** tab: three plays at a time with ▲ / ▼ to see more, or **Coach's Call** to draw one. The snap runs on the PC as soon as both have called. While it runs the play sheet is greyed out, and it brightens again when the next call is open. The **Tactics** tab is a placeholder for now.
 4. After four drives the PC shows the final score and offers a rematch with the same teams.
 

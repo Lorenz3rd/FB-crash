@@ -9,10 +9,11 @@
  *
  * Player 1 (first to join) is the home team and calls the coin toss.
  */
-import { ALL_DEF_SLOTS, ALL_OFF_SLOTS, DefensivePlay, OffensivePlay, PlayResult, simulatePlay, Stats, STAT_KEYS } from '../src/sim';
+import { ALL_DEF_SLOTS, ALL_OFF_SLOTS, DefensivePlay, OffensivePlay, PlayResult, simulatePlay } from '../src/sim';
 import { applyPlay, downAndDistance, GameState, newGame, other, spotName, TeamId, teamDriveNumber, DRIVES_PER_TEAM, winner } from '../src/game/exhibition';
 import { playbookFor } from '../src/game/playbook';
-import { defaultTeam, lineups, Team } from '../src/game/team';
+import { defaultTeam, lineups, setKind, Team } from '../src/game/team';
+import { HUMAN } from '../src/game/characters';
 import { describe } from './playcards';
 import { CallChoice, JoinStage, MAX_TEAM_NAME, PhoneToHost, PhoneView, RosterRow, TEAM_PALETTE } from './h2h-protocol';
 import QRCode from 'qrcode';
@@ -38,6 +39,8 @@ interface Player {
   color: number;
   stage: JoinStage;
   roster: Team;
+  /** Done picking characters. */
+  picksReady: boolean;
   connected: boolean;
 }
 
@@ -49,8 +52,7 @@ const colorsOf = (p: Player): TeamColors => {
   const c = TEAM_PALETTE[p.color];
   return { jersey: c.jersey, trim: c.trim, helmet: c.helmet };
 };
-const asRows = (team: Team): RosterRow[] => team.map((c) => ({ name: c.name, off: c.off, def: c.def, stats: { ...c.stats } }));
-const DEFAULT_ROWS = asRows(defaultTeam('X', MODE));
+const asRows = (team: Team): RosterRow[] => team.map((c) => ({ name: c.name, off: c.off, def: c.def, stats: { ...c.stats }, kind: c.kind ?? HUMAN }));
 
 type Phase = 'lobby' | 'select' | 'toss' | 'game' | 'over';
 let phase: Phase = 'lobby';
@@ -134,7 +136,7 @@ function onPhone(clientId: string) {
     const team: TeamId = players.some((q) => q.team === 'home') ? 'away' : 'home';
     const taken = players.map((q) => q.color);
     const color = TEAM_PALETTE.findIndex((_, i) => !taken.includes(i));
-    p = { clientId, team, name: team === 'home' ? 'Player 1' : 'Player 2', color: Math.max(0, color), stage: 'setup', roster: defaultTeam(team.toUpperCase(), MODE), connected: true };
+    p = { clientId, team, name: team === 'home' ? 'Player 1' : 'Player 2', color: Math.max(0, color), stage: 'setup', roster: defaultTeam(team.toUpperCase(), MODE), picksReady: false, connected: true };
     players.push(p);
   }
   p.connected = true;
@@ -168,24 +170,21 @@ function onPhoneMessage(clientId: string, msg: PhoneToHost) {
       if (!(color >= 0 && color < TEAM_PALETTE.length) || (opp && opp.stage !== 'setup' && opp.color === color)) return;
       p.name = name || (p.team === 'home' ? 'Player 1' : 'Player 2');
       p.color = color;
-      p.stage = 'roster';
-      break;
-    }
-    case 'ready': {
-      if (phase !== 'lobby' || p.stage === 'setup' || !Array.isArray(msg.stats)) return;
-      p.roster.forEach((c, i) => {
-        const s = msg.stats[i] as Partial<Stats> | undefined;
-        for (const k of STAT_KEYS) {
-          const v = Number(s?.[k]);
-          if (Number.isFinite(v)) c.stats[k] = Math.max(0, Math.min(100, Math.round(v)));
-        }
-      });
       p.stage = 'ready';
       if (players.length === 2 && players.every((q) => q.stage === 'ready')) setTimeout(startSelect, 1200);
       break;
     }
-    case 'unready':
-      if (phase === 'lobby' && p.stage === 'ready') p.stage = 'roster';
+    case 'kind': {
+      const i = Number(msg.index);
+      if (phase !== 'select' || p.picksReady || !(i >= 0 && i < p.roster.length) || typeof msg.kind !== 'string') return;
+      setKind(p.roster, i, msg.kind, MODE);
+      select?.refresh();
+      break;
+    }
+    case 'picks-ready':
+      if (phase !== 'select') return;
+      p.picksReady = !!msg.ready;
+      if (players.length === 2 && players.every((q) => q.picksReady)) setTimeout(startToss, 800);
       break;
     case 'toss-call':
       if (phase === 'toss' && p.team === 'home' && !toss.call && (msg.call === 'heads' || msg.call === 'tails')) flipCoin(msg.call);
@@ -203,7 +202,7 @@ function onPhoneMessage(clientId: string, msg: PhoneToHost) {
 // ---------------------------------------------------------------- what each phone sees
 
 function fullView(): PhoneView {
-  return { k: 'state', phase: 'full', stage: 'setup', seat: 2, name: '', color: 0, taken: [], roster: [], defaults: DEFAULT_ROWS, opponent: null };
+  return { k: 'state', phase: 'full', stage: 'setup', seat: 2, name: '', color: 0, taken: [], roster: [], picksReady: false, oppPicksReady: false, opponent: null };
 }
 
 function viewFor(p: Player): PhoneView {
@@ -217,7 +216,8 @@ function viewFor(p: Player): PhoneView {
     color: p.color,
     taken: opp && opp.stage !== 'setup' ? [opp.color] : [],
     roster: asRows(p.roster),
-    defaults: DEFAULT_ROWS,
+    picksReady: p.picksReady,
+    oppPicksReady: !!opp?.picksReady,
     opponent: opp ? { name: opp.name, color: opp.color, stage: opp.stage, connected: opp.connected } : null,
   };
   if (phase === 'toss') {
@@ -250,7 +250,7 @@ function broadcast() {
 
 // ---------------------------------------------------------------- lobby screen
 
-const STAGE_TEXT: Record<JoinStage, string> = { setup: 'Picking a team name…', roster: 'Editing the roster…', ready: 'Ready!' };
+const STAGE_TEXT: Record<JoinStage, string> = { setup: 'Picking a team name…', ready: 'Ready!' };
 
 function renderLobby() {
   for (const seat of [1, 2] as const) {
@@ -279,7 +279,8 @@ function renderLobby() {
 
 // ---------------------------------------------------------------- character select
 
-/** Both teams are ready: pick characters on the TV, then the coin toss. */
+/** Both teams have joined: pick characters on the phones or the TV, then the coin toss. */
+let select: { refresh(): void } | null = null;
 function startSelect() {
   if (phase !== 'lobby' || players.length < 2 || !players.every((p) => p.stage === 'ready')) return;
   phase = 'select';
@@ -288,7 +289,9 @@ function startSelect() {
     const pal = TEAM_PALETTE[p.color];
     return { label: p.name, team: p.roster, color: pal.css, ink: pal.ink };
   };
-  renderCharacterSelect($('chs-select'), { home: side('home'), away: side('away'), mode: MODE });
+  for (const p of players) p.picksReady = false;
+  // Picks made on the TV go to the phones; picks made on a phone redraw the TV (select.refresh()).
+  select = renderCharacterSelect($('chs-select'), { home: side('home'), away: side('away'), mode: MODE, onChange: broadcast });
   show('characters');
   broadcast();
 }
@@ -407,16 +410,17 @@ function onViewClosed() {
   if (phase === 'game') resetToLobby(true);
 }
 
-/** Back to the join screen. `keepPlayers` keeps both teams but sends them back to their rosters. */
+/** Back to the join screen. `keepPlayers` keeps both teams and goes back to character select. */
 function resetToLobby(keepPlayers = false) {
   phase = 'lobby';
   running = false;
   calls = {};
   toss = {};
-  if (keepPlayers) for (const p of players) p.stage = 'roster';
-  else players.length = 0;
+  if (!keepPlayers) players.length = 0;
   show('lobby');
   broadcast();
+  // Quitting a game keeps both teams: straight back to character select.
+  if (keepPlayers && players.length === 2) startSelect();
 }
 
 const lineupFor = (state: GameState) => {
