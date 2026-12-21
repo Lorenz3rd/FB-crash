@@ -175,7 +175,8 @@ export interface PlayerLook {
  */
 interface Outfit {
   /** `creature`: no clothes; fur or scales (`top`) with a lighter face and belly (`skin`, `belly`). */
-  style: 'overalls' | 'dress' | 'creature';
+  /** `round`: a ball-shaped body (stubby limbs). `tunic`: a short belted tunic over tights. */
+  style: 'overalls' | 'dress' | 'creature' | 'round' | 'tunic';
   /** Shirt (overalls) or bodice and gown (dress). */
   top: number;
   /** Overalls, or the gown's trim and puffed sleeves. */
@@ -185,7 +186,7 @@ interface Outfit {
   /** Gloves (dress) or hands (overalls, skin when missing). */
   gloves?: number;
   hair: number;
-  hairStyle: 'short' | 'long' | 'ponytail' | 'none';
+  hairStyle: 'short' | 'long' | 'ponytail' | 'spiky' | 'bun' | 'none';
   skin: number;
   nose?: boolean;
   /** Torso and arm thickness: > 1 stocky, < 1 slim. */
@@ -203,6 +204,20 @@ interface Outfit {
   ears?: boolean;
   /** Arm length multiplier (long-armed apes). */
   reach?: number;
+  /** A cape down the back. */
+  cape?: number;
+  /** Long pointed ears (skin colored). */
+  pointyEars?: boolean;
+  /** A belt at the waist. */
+  belt?: number;
+  /** Covers the face (a mask or wrap) in this color, leaving the eyes. */
+  mask?: number;
+  /** One armored shoulder. */
+  pauldron?: number;
+  /** A sword or blade on the back. */
+  sword?: number;
+  /** Quill color when not the body color. */
+  quillColor?: number;
 }
 const OUTFITS: Record<string, Outfit> = {
   mario: { style: 'overalls', top: 0xf4efe2, bottom: 0xd8312a, shoes: 0x6b3b1c, hair: 0x4a2a14, hairStyle: 'short', skin: 0xffcf9f, nose: true, build: 1.25 },
@@ -212,6 +227,19 @@ const OUTFITS: Record<string, Outfit> = {
   bowser: { style: 'creature', top: 0xe89a3a, bottom: 0xe89a3a, belly: 0xfff0b8, shoes: 0xfff0b8, hair: 0, hairStyle: 'none', skin: 0xf0b050, muzzle: true, build: 1.55, shell: [0x6b4a2a, 0xf4efe2], tail: true },
   'donkey-kong': { style: 'creature', top: 0x6b3f22, bottom: 0x6b3f22, belly: 0xd9a878, shoes: 0x4a2a14, hair: 0, hairStyle: 'none', skin: 0xd9a878, muzzle: true, ears: true, build: 1.5, reach: 1.3 },
   sonic: { style: 'creature', top: 0x2a6cf0, bottom: 0x2a6cf0, belly: 0xffe0b8, shoes: 0x2fb84a, gloves: 0xffffff, hair: 0, hairStyle: 'none', skin: 0xffe0b8, muzzle: true, ears: true, build: 0.82, quills: true },
+  yoshi: { style: 'creature', top: 0x5ac85a, bottom: 0x5ac85a, belly: 0xfafaf0, shoes: 0xe8642a, hair: 0, hairStyle: 'none', skin: 0x5ac85a, muzzle: true, build: 1.05, shell: [0xd83a2a, 0xfafaf0], tail: true },
+  'diddy-kong': { style: 'creature', top: 0x7a4a26, bottom: 0x7a4a26, belly: 0xe8b888, shoes: 0x7a4a26, hair: 0, hairStyle: 'none', skin: 0xe8b888, muzzle: true, ears: true, build: 0.85, reach: 1.2, tail: true },
+  'bowser-jr': { style: 'creature', top: 0xf0b040, bottom: 0xf0b040, belly: 0xfff0b8, shoes: 0xfff0b8, hair: 0, hairStyle: 'none', skin: 0xf4c060, muzzle: true, build: 1.1, shell: [0x3a8a3a, 0xfafaf0], tail: true },
+  'king-k-rool': { style: 'creature', top: 0x6fa040, bottom: 0x6fa040, belly: 0xf0d060, shoes: 0x6fa040, hair: 0, hairStyle: 'none', skin: 0x7fb04a, muzzle: true, build: 1.6, cape: 0xc02a2a, tail: true },
+  'king-dedede': { style: 'creature', top: 0x3a5cc8, bottom: 0xd83a3a, belly: 0xfafaf0, shoes: 0xe8b830, hair: 0, hairStyle: 'none', skin: 0xfafaf0, muzzle: true, build: 1.6, cape: 0xd83a3a, belt: 0xe8b830 },
+  kirby: { style: 'round', top: 0xffa8c8, bottom: 0xffa8c8, shoes: 0xd8303a, hair: 0, hairStyle: 'none', skin: 0xffc0d8, build: 1.25 },
+  'meta-knight': { style: 'round', top: 0x2a3a8a, bottom: 0x2a3a8a, shoes: 0x8a3a9a, hair: 0, hairStyle: 'none', skin: 0x1a1a2a, mask: 0xc8ccd4, build: 1.15, cape: 0x3a2a6a, sword: 0xe8d040 },
+  link: { style: 'tunic', top: 0x3a9a3a, bottom: 0xf0ead8, shoes: 0x6b3b1c, gloves: 0x8a5a2a, hair: 0xe8c860, hairStyle: 'short', skin: 0xffd8b0, pointyEars: true, build: 0.95, belt: 0x6b3b1c, sword: 0x4a6ad8 },
+  zelda: { style: 'dress', top: 0xf4eef0, bottom: 0xd860a0, shoes: 0xd860a0, gloves: 0xffffff, hair: 0x7a4a26, hairStyle: 'long', skin: 0xffe0c8, pointyEars: true, build: 0.72, charm: 0xe8c840 },
+  sheik: { style: 'creature', top: 0x34426a, bottom: 0x34426a, belly: 0xf0ead8, shoes: 0x34426a, gloves: 0xf0ead8, hair: 0xe8c860, hairStyle: 'short', skin: 0xffd8b0, mask: 0xf0ead8, pointyEars: true, build: 0.8 },
+  ganondorf: { style: 'tunic', top: 0x2a2a30, bottom: 0x3a3a40, shoes: 0x2a2a30, gloves: 0x4a4a50, hair: 0xc8401e, hairStyle: 'short', skin: 0x9a8a6a, pointyEars: true, nose: true, build: 1.5, cape: 0x5a1a2a, belt: 0xc8a040, pauldron: 0x6a6a70 },
+  cloud: { style: 'creature', top: 0x2a2a4a, bottom: 0x2a2a4a, belly: 0x3a3a5a, shoes: 0x4a3020, gloves: 0x3a2a20, hair: 0xf0d860, hairStyle: 'spiky', skin: 0xffd8b0, build: 0.95, belt: 0x6b4a2a, pauldron: 0xb8bcc4, sword: 0x9aa0a8 },
+  bayonetta: { style: 'dress', top: 0x1a1a22, bottom: 0x3a3a48, shoes: 0x1a1a22, gloves: 0x1a1a22, hair: 0x1a1a22, hairStyle: 'bun', skin: 0xf0d0b8, build: 0.68, charm: 0xd8b040 },
   daisy: { style: 'dress', top: 0xffb347, bottom: 0xff8a1f, shoes: 0xff8a1f, gloves: 0xffffff, hair: 0x9a4a1e, hairStyle: 'ponytail', skin: 0xf0c090, build: 0.72, charm: 0x4fd06a },
 };
 export const LOOK_BASE_HEIGHT = 72;
@@ -465,10 +493,29 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
     } else if (outfit.hairStyle === 'long') {
       // Long hair down the back, past the shoulders.
       add(head, new THREE.CapsuleGeometry(W * 0.2, W * 0.75, 4, 10), hairMat, -W * 0.3, -W * 0.5, 0, 0.7, 1, 1.45);
+    } else if (outfit.hairStyle === 'spiky') {
+      // Big spikes sticking out from under the helmet, back and sides.
+      for (const [y, dz, rx, rz] of [[-0.05, 0, 0, 2.0], [-0.25, 0.22, 0.6, 2.2], [-0.25, -0.22, -0.6, 2.2], [-0.35, 0, 0, 2.4], [0.05, 0.25, 0.9, 1.8], [0.05, -0.25, -0.9, 1.8]]) {
+        const sp = add(head, new THREE.ConeGeometry(W * 0.1, W * 0.42, 6), hairMat, -W * 0.3, W * y, W * dz);
+        sp.rotation.set(rx, 0, rz);
+      }
+    } else if (outfit.hairStyle === 'bun') {
+      add(head, new THREE.SphereGeometry(W * 0.17, 10, 8), hairMat, -W * 0.38, -W * 0.05, 0);
+      add(head, new THREE.SphereGeometry(W * 0.22, 10, 8), hairMat, -W * 0.2, -W * 0.22, 0, 0.9, 0.7, 1.3);
     } else if (outfit.hairStyle === 'ponytail') {
       add(head, new THREE.SphereGeometry(W * 0.24, 10, 8), hairMat, -W * 0.2, -W * 0.18, 0, 0.9, 0.8, 1.35);
       const tail = add(head, new THREE.CapsuleGeometry(W * 0.1, W * 0.42, 4, 8), hairMat, -W * 0.46, -W * 0.32, 0);
       tail.rotation.z = 0.5;
+    }
+    if (outfit.pointyEars) {
+      for (const dz of [-1, 1]) {
+        const ear = add(head, new THREE.ConeGeometry(W * 0.06, W * 0.3, 6), skin, -W * 0.02, -W * 0.05, dz * W * 0.36);
+        ear.rotation.x = dz * (Math.PI / 2 - 0.35);
+      }
+    }
+    if (outfit.mask !== undefined) {
+      // Face wrap or mask over the lower face (eyes stay visible above it).
+      add(head, new THREE.SphereGeometry(W * 0.25, 14, 10, 0, Math.PI * 2, Math.PI * 0.52, Math.PI * 0.48), toon(outfit.mask), W * 0.1, -W * 0.05, 0);
     }
     if (outfit.nose) add(head, new THREE.SphereGeometry(W * 0.085, 8, 6), skin, W * 0.4, -W * 0.03, 0);
     if (outfit.charm !== undefined) {
@@ -504,7 +551,7 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
       if (outfit.ears) for (const dz of [-1, 1]) add(head, new THREE.SphereGeometry(W * 0.09, 8, 6), jersey, -W * 0.02, -W * 0.05, dz * W * 0.36, 0.5, 1, 0.6);
       if (outfit.quills) {
         // Three big quills swept back from under the helmet, and a short one down the back.
-        const qm = jersey;
+        const qm = outfit.quillColor !== undefined ? toon(outfit.quillColor) : jersey;
         for (const [y, dz, tilt] of [[-0.05, 0, 0], [-0.25, 0.16, 0.25], [-0.25, -0.16, -0.25], [-0.45, 0, 0]]) {
           const q = add(head, new THREE.ConeGeometry(W * 0.11, W * 0.5, 8), qm, -W * 0.45, W * y, W * dz);
           q.rotation.set(tilt, 0, Math.PI / 2 + 0.35);
@@ -523,6 +570,22 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
         // Spiked cuffs on the wrists.
         for (const a of [armL, armR]) add(a, new THREE.TorusGeometry(W * 0.11, W * 0.035, 6, 12), toon(0x222222), 0, -H * 0.2, 0).rotation.x = Math.PI / 2;
       }
+    } else if (outfit.style === 'round') {
+      // One big ball for a body, stubby arms and feet.
+      pads.visible = false;
+      torso.visible = false;
+      add(body, new THREE.SphereGeometry(W * 0.42, 20, 16), jersey, 0, H * 0.52, 0);
+      for (const a of [armL, armR]) a.scale.set(1, 0.55, 1);
+      for (const lg of [legL, legR]) add(lg, new THREE.SphereGeometry(W * 0.17, 10, 8), toon(outfit.shoes), W * 0.08, -H * 0.38, 0, 1.4, 0.75, 1);
+      // Rosy cheeks or a visor glow.
+      add(head, new THREE.SphereGeometry(W * 0.05, 8, 6), toon(outfit.mask !== undefined ? 0xffe060 : 0xff6f9a), W * 0.33, -W * 0.08, W * 0.14);
+      add(head, new THREE.SphereGeometry(W * 0.05, 8, 6), toon(outfit.mask !== undefined ? 0xffe060 : 0xff6f9a), W * 0.33, -W * 0.08, -W * 0.14);
+    } else if (outfit.style === 'tunic') {
+      // Tunic over the shirt; tights below (legs in `bottom`), sleeves in the tunic color.
+      torso.scale.set(0.85, 1, 0.95);
+      pads.visible = false;
+      for (const dz of [-1, 1]) add(body, new THREE.SphereGeometry(W * 0.15, 10, 8), jersey, 0, H * 0.69, dz * W * 0.36);
+      for (const lg of [legL, legR]) add(lg, new THREE.CapsuleGeometry(W * 0.15, H * 0.1, 4, 8), toon(outfit.shoes), W * 0.02, -H * 0.34, 0);
     } else {
       // Slim bodice with a wide, floor-length gown.
       torso.scale.set(0.62, 1, 0.66);
@@ -535,6 +598,27 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
       // A thin waistline trim and a jewel at the collar.
       add(body, new THREE.CylinderGeometry(W * 0.23, W * 0.23, H * 0.03, 16), bottom, 0, H * 0.47, 0);
       add(body, new THREE.SphereGeometry(W * 0.06, 8, 6), toon(outfit.charm ?? 0x4aa8ff), W * 0.2, H * 0.67, 0);
+    }
+    if (outfit.cape !== undefined) {
+      // A cape from the shoulders down the back.
+      const cape = add(body, new THREE.CylinderGeometry(W * 0.36, W * 0.55, H * 0.6, 16, 1, true, Math.PI * 0.25, Math.PI * 1.5), toon(outfit.cape), -W * 0.08, H * 0.42, 0);
+      (cape.material as THREE.Material).side = THREE.DoubleSide;
+      cape.rotation.y = Math.PI / 2;
+    }
+    if (outfit.belt !== undefined) add(body, new THREE.CylinderGeometry(W * 0.3, W * 0.3, H * 0.04, 16), toon(outfit.belt), 0, H * 0.47, 0, 0.85, 1, 1);
+    if (outfit.pauldron !== undefined) add(armL, new THREE.SphereGeometry(W * 0.17, 10, 8, 0, Math.PI * 2, 0, Math.PI / 2), toon(outfit.pauldron), 0, W * 0.02, 0, 1, 0.8, 1);
+    if (outfit.sword !== undefined) {
+      // A blade across the back, hilt over the shoulder.
+      const sword = new THREE.Group();
+      sword.add(new THREE.Mesh(new THREE.BoxGeometry(W * 0.05, H * 0.45, W * 0.12), toon(0xd8dce4)));
+      const guard = new THREE.Mesh(new THREE.BoxGeometry(W * 0.08, W * 0.06, W * 0.3), toon(outfit.sword));
+      guard.position.y = H * 0.24;
+      const grip = new THREE.Mesh(new THREE.CylinderGeometry(W * 0.03, W * 0.03, W * 0.2, 6), toon(0x4a3020));
+      grip.position.y = H * 0.24 + W * 0.12;
+      sword.add(guard, grip);
+      sword.position.set(-W * 0.32, H * 0.62, 0);
+      sword.rotation.x = 0.6;
+      body.add(sword);
     }
   }
   body.add(head);
@@ -553,6 +637,15 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
     tail.castShadow = true;
     tail.name = 'HipsTail';
     body.add(tail);
+  }
+  if (outfit?.style === 'tunic') {
+    // The tunic's skirt hangs from the hips to mid-thigh.
+    const skirt = new THREE.Mesh(new THREE.CylinderGeometry(W * 0.3, W * 0.42, H * 0.17, 16, 1, true), toon(outfit.top));
+    (skirt.material as THREE.Material).side = THREE.DoubleSide;
+    skirt.position.y = H * 0.38;
+    skirt.castShadow = true;
+    skirt.name = 'HipsTunic';
+    body.add(skirt);
   }
   if (outfit?.style === 'dress') {
     // The gown hangs from the hips (stays put when the upper body bends) and flares to the ankles.
