@@ -5,26 +5,31 @@ import { AnyDefSlot, AnyOffSlot, Position, StatKey, Stats, STAT_KEYS } from './t
  * how well a character fits that position. Each row's weights add to 1, so a character with
  * every stat at 100 rates 100 and one with every stat at 0 rates 0. These are for display,
  * drafting and team-building; the simulation reads stats through attributes.ts, not these.
+ *
+ * Calibration: every position except TE is an even blend of (a) a role-based guess and (b) the
+ * measured effect of each stat on play results in the sim (`npm run position-impact`, raw numbers
+ * in docs/position-impact.json), rounded to 0.05. TE is not measured (it only exists in 11v11) and
+ * stays a role-based hybrid. Re-run the script and re-blend if the engine changes a lot.
  */
 export const POSITION_WEIGHTS: Record<Position, Partial<Record<StatKey, number>>> = {
   // Reads and arm first; a little legs, size and hands for scrambling and handling the snap.
-  QB: { throw: 0.4, offensiveInsight: 0.35, speed: 0.07, agility: 0.07, strength: 0.06, catch: 0.05 },
+  QB: { throw: 0.35, offensiveInsight: 0.35, speed: 0.1, agility: 0.1, strength: 0.05, catch: 0.05 },
   // Speed and cuts to find holes, strength to break tackles, vision, hands out of the backfield.
-  RB: { speed: 0.25, agility: 0.25, strength: 0.2, offensiveInsight: 0.15, catch: 0.1, block: 0.05 },
+  RB: { speed: 0.25, agility: 0.25, offensiveInsight: 0.25, strength: 0.15, catch: 0.05, block: 0.05 },
   // Hands and speed to win downfield, agility for route breaks, insight for finding soft spots.
-  WR: { catch: 0.3, speed: 0.25, agility: 0.2, offensiveInsight: 0.15, strength: 0.05, block: 0.05 },
+  WR: { speed: 0.35, catch: 0.25, agility: 0.15, offensiveInsight: 0.1, strength: 0.1, block: 0.05 },
   // Hybrid: hands, but also a blocker.
   TE: { block: 0.25, strength: 0.25, catch: 0.2, offensiveInsight: 0.1, speed: 0.1, agility: 0.1 },
   // Winning at the line: block, then strength.
-  OL: { block: 0.5, strength: 0.3, offensiveInsight: 0.1, agility: 0.05, speed: 0.05 },
+  OL: { strength: 0.4, block: 0.35, offensiveInsight: 0.15, agility: 0.05, speed: 0.05 },
   // Beat blocks and finish: tackle and strength, with block (getting off blocks) and a motor.
-  DL: { tackle: 0.3, strength: 0.25, block: 0.15, defensiveInsight: 0.15, speed: 0.075, agility: 0.075 },
+  DL: { strength: 0.25, tackle: 0.25, defensiveInsight: 0.15, speed: 0.15, agility: 0.1, block: 0.1 },
   // Do-it-all: tackle and reads, with range and enough size to take on blockers.
-  LB: { tackle: 0.3, defensiveInsight: 0.25, speed: 0.15, strength: 0.1, agility: 0.1, block: 0.1 },
+  LB: { defensiveInsight: 0.3, speed: 0.25, tackle: 0.2, strength: 0.1, agility: 0.1, block: 0.05 },
   // Mirror receivers: speed and agility, then reads and hands for interceptions.
-  CB: { speed: 0.3, agility: 0.25, defensiveInsight: 0.2, catch: 0.15, tackle: 0.1 },
+  CB: { speed: 0.3, defensiveInsight: 0.25, agility: 0.2, catch: 0.1, tackle: 0.1, strength: 0.05 },
   // Last line: reads and range, tackling and ball skills.
-  S: { defensiveInsight: 0.3, speed: 0.2, tackle: 0.2, catch: 0.15, agility: 0.1, strength: 0.05 },
+  S: { defensiveInsight: 0.35, speed: 0.25, catch: 0.15, agility: 0.1, tackle: 0.1, strength: 0.05 },
 };
 
 export const POSITIONS = Object.keys(POSITION_WEIGHTS) as Position[];

@@ -1,0 +1,90 @@
+{
+ "QB": {
+  "offensiveInsight": 0.8145370370370295,
+  "defensiveInsight": 0,
+  "strength": 0.03587962962962887,
+  "speed": 0.2047685185185224,
+  "agility": 0.18078703703703436,
+  "catch": 0,
+  "throw": 0.9071759259259298,
+  "tackle": 0,
+  "block": 0
+ },
+ "RB": {
+  "offensiveInsight": 1.1113888888888894,
+  "defensiveInsight": 0,
+  "strength": 0.3621296296296279,
+  "speed": 0.9135648148148192,
+  "agility": 0.6443518518518547,
+  "catch": 0.0706018518518512,
+  "throw": 0,
+  "tackle": 0,
+  "block": -0.0006944444444441089
+ },
+ "WR": {
+  "offensiveInsight": -0.0801851851851838,
+  "defensiveInsight": 0,
+  "strength": 0.31259259259259675,
+  "speed": 1.8887037037037055,
+  "agility": 0.22166666666667245,
+  "catch": 0.49472222222222095,
+  "throw": 0,
+  "tackle": 0,
+  "block": -0.0006018518518517979
+ },
+ "OL": {
+  "offensiveInsight": 0.16995370370370244,
+  "defensiveInsight": 0,
+  "strength": 0.5679629629629521,
+  "speed": -0.021203703703699617,
+  "agility": -0.04717592592592634,
+  "catch": 0,
+  "throw": 0,
+  "tackle": 0,
+  "block": 0.18740740740739925
+ },
+ "DL": {
+  "offensiveInsight": 0,
+  "defensiveInsight": 0.21337962962962553,
+  "strength": 0.4118518518518508,
+  "speed": 0.3016666666666641,
+  "agility": 0.2546759259259228,
+  "catch": 0.005555555555555536,
+  "throw": 0,
+  "tackle": 0.28527777777777086,
+  "block": 0
+ },
+ "LB": {
+  "offensiveInsight": 0,
+  "defensiveInsight": 1.0130092592592566,
+  "strength": 0.16097222222222562,
+  "speed": 1.101712962962968,
+  "agility": 0.3896296296296331,
+  "catch": -0.20754629629630017,
+  "throw": 0,
+  "tackle": 0.22425925925926204,
+  "block": 0
+ },
+ "CB": {
+  "offensiveInsight": 0,
+  "defensiveInsight": 1.0162037037037002,
+  "strength": 0.2326388888888875,
+  "speed": 1.8618981481481578,
+  "agility": 0.546944444444446,
+  "catch": 0.14921296296296083,
+  "throw": 0,
+  "tackle": 0.23018518518518638,
+  "block": 0
+ },
+ "S": {
+  "offensiveInsight": 0,
+  "defensiveInsight": 0.6862962962962977,
+  "strength": 0.07916666666666927,
+  "speed": 0.5645370370370473,
+  "agility": 0.22356481481481127,
+  "catch": 0.2005555555555536,
+  "throw": 0,
+  "tackle": 0.08962962962962928,
+  "block": 0
+ }
+}

@@ -11,6 +11,7 @@
     "matchups": "tsx scripts/matchups.ts",
     "play": "tsx scripts/play.ts",
     "stat-impact": "tsx scripts/stat-impact.ts",
+    "position-impact": "tsx scripts/position-impact.ts",
     "insight-test": "tsx scripts/insight-test.ts",
     "formations": "tsx scripts/formations.ts",
     "hot-read-test": "tsx scripts/hot-read-test.ts",
