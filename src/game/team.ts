@@ -5,7 +5,7 @@
  * Default pairing:
  *   RG = DL1, C = DL2, LG = LB1, QB = LB2, WR1 (X) = CB1, WR2 (Z) = CB2, RB = S
  */
-import { HUMAN, kindOf, statsFor } from './characters';
+import { HUMAN, kindOf, statsFor, widthOf } from './characters';
 import { AnyDefSlot, AnyOffSlot, DEF_POSITIONS, DefenseLineup, GameMode, OFF_POSITIONS, OffenseLineup, PlayerDef, POSITION_TEMPLATES, Position, Stats } from '../sim';
 
 export interface Character {
@@ -86,7 +86,7 @@ export function defaultTeam(team: string, mode: GameMode = '7v7'): Team {
   return (mode === '11v11' ? DEFAULT_CHARACTERS_11 : DEFAULT_CHARACTERS).map((c) => ({ ...c, id: `${team}-${c.off}`, stats: { ...c.stats }, kind: HUMAN }));
 }
 
-const asPlayer = (c: Character, position: Position): PlayerDef => ({ id: c.id, name: c.name, position, stats: c.stats });
+const asPlayer = (c: Character, position: Position): PlayerDef => ({ id: c.id, name: c.name, position, stats: c.stats, width: widthOf(c.kind ?? HUMAN) });
 
 /** The team's offensive and defensive lineups for the simulation. */
 export function lineups(team: Team): { off: OffenseLineup; def: DefenseLineup } {

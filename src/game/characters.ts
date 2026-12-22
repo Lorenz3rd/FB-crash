@@ -7,7 +7,7 @@
  *
  * Faces are initials on a colored tile for now; real portraits can replace them later.
  */
-import { Stats } from '../sim';
+import { BODY, Stats } from '../sim';
 
 export interface CharacterKind {
   id: string;
@@ -48,6 +48,42 @@ export const CHARACTER_KINDS: readonly CharacterKind[] = [
   { id: 'sheik', name: 'Sheik', height: 67, color: '#8090b0', stats: { offensiveInsight: 85, defensiveInsight: 90, strength: 50, speed: 95, agility: 95, catch: 90, throw: 80, tackle: 55, block: 35 } },
   { id: 'ganondorf', name: 'Ganondorf', height: 86, color: '#b05050', stats: { offensiveInsight: 85, defensiveInsight: 90, strength: 100, speed: 35, agility: 35, catch: 55, throw: 80, tackle: 100, block: 95 } },
 ];
+
+/**
+ * How wide each character is built, relative to a Human of the same height (1). It sets the
+ * 3D model's width (web/replay3d.ts) and, with height, the player's width in the simulation:
+ * how close they can get to others, how far they reach to block, tackle and catch.
+ * Some ids here aren't on the roster yet; they have 3D models ready.
+ */
+export const BUILDS: Readonly<Record<string, number>> = {
+  mario: 1.25,
+  luigi: 0.95,
+  peach: 0.72,
+  wario: 1.6,
+  bowser: 1.55,
+  'donkey-kong': 1.5,
+  sonic: 0.82,
+  yoshi: 1.05,
+  'diddy-kong': 0.85,
+  'bowser-jr': 1.1,
+  'king-k-rool': 1.6,
+  'king-dedede': 1.6,
+  kirby: 1.25,
+  'meta-knight': 1.15,
+  link: 0.95,
+  zelda: 0.72,
+  sheik: 0.8,
+  ganondorf: 1.5,
+  cloud: 0.95,
+  bayonetta: 0.68,
+  daisy: 0.72,
+};
+
+/** A character's build (1 = Human). */
+export const buildOf = (id: string): number => BUILDS[id] ?? 1;
+
+/** A character's body width in yards: wider builds and taller characters take up more room. */
+export const widthOf = (id: string): number => (BODY.width * buildOf(id) * kindOf(id).height) / HUMAN_HEIGHT;
 
 const BY_ID = new Map(CHARACTER_KINDS.map((k) => [k.id, k]));
 
