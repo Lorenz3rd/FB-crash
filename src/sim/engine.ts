@@ -276,6 +276,17 @@ export const optimalChance = (insight: number) => 0.25 + 0.73 * Math.pow(p01(ins
 const TACKLE_RANGE = 1.7;
 
 /**
+ * Chance a blocked defender brings the runner down with one arm. It takes both Tackle over 70 and
+ * Strength over 60 to have any chance, and even a 100/100 defender only gets a weak runner about 1
+ * time in 8. Strong, agile, sure-handed runners cut it further.
+ */
+export const armTackleChance = (d: Attributes, c: Attributes) => {
+  const grip = clamp((d.tackling - 70) / 30, 0, 1) * clamp((d.strength - 60) / 40, 0, 1);
+  const slip = c.strength * 0.5 + c.agility * 0.3 + c.carrying * 0.2;
+  return 0.12 * grip * clamp(1.4 - slip / 100, 0.4, 1.1);
+};
+
+/**
  * Body widths: every contact distance (bodies touching, blocks, tackles, catches) is tuned for
  * two standard 1-yard bodies and grows or shrinks with the players' actual widths.
  */
@@ -2528,13 +2539,14 @@ export class PlaySim {
       if (this.t < d.stunnedUntil) continue;
       const gap = dist(d.pos, c.pos);
       if (d.engagedWith) {
-        // A blocked defender can still reach out for an arm tackle as the runner squeezes by.
+        // A blocked defender can reach out for an arm tackle as the runner squeezes by. Only a
+        // strong man who is also a good tackler has any chance; everyone else can't slow him down.
         if (gap > 1.0 + wider(d, c) || d.armTackleTried) continue;
         d.armTackleTried = true;
-        c.slowUntil = this.t + 0.2; // traffic slows the runner
-        const arm = d.s.tackling * 0.65 + d.s.strength * 0.35;
-        const slip = c.s.strength * 0.5 + c.s.agility * 0.3 + c.s.carrying * 0.2;
-        if (this.rng.chance(clamp(0.12 + (arm - slip) / 200, 0.03, 0.4))) return this.tackled(c, d);
+        const chance = armTackleChance(d.s, c.s);
+        if (chance <= 0) continue;
+        c.slowUntil = this.t + 0.1;
+        if (this.rng.chance(chance)) return this.tackled(c, d);
         continue;
       }
       if (gap > TACKLE_RANGE + wider(d, c)) continue;

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { kindOf, widthOf } from '../src/game/characters';
 import { GAME_DEFENSE, GAME_OFFENSE } from '../src/game/playbook';
 import { Frame, makeDefense, makeOffense, simulatePlay, Stats } from '../src/sim';
+import { deriveAttributes } from '../src/sim/attributes';
+import { armTackleChance } from '../src/sim/engine';
 
 const play = (id: string) => GAME_OFFENSE.find((p) => p.id === id)!;
 const at = (f: Frame, slot: string) => f.players.find((p) => p.slot === slot)!;
@@ -63,5 +65,20 @@ describe('run blocking', () => {
     }
     expect(corner / chances).toBeGreaterThan(0.75);
     for (const slot of ['C', 'X', 'Z']) expect(moved[slot]).toBeGreaterThanOrEqual(moved.RB);
+  });
+});
+
+describe('arm tackles by blocked defenders', () => {
+  const attrs = (stats: Partial<Stats>, side: 'off' | 'def') =>
+    deriveAttributes({ ...(side === 'off' ? makeOffense('H').RB : makeDefense('A').DL1).stats, ...stats }, side);
+  const runner = attrs({}, 'off');
+
+  it('take both strength and good tackling, and stay rare even then', () => {
+    expect(armTackleChance(attrs({ tackle: 100, strength: 60 }, 'def'), runner)).toBe(0);
+    expect(armTackleChance(attrs({ tackle: 70, strength: 100 }, 'def'), runner)).toBe(0);
+    expect(armTackleChance(attrs({}, 'def'), runner)).toBeLessThan(0.01);
+    const best = armTackleChance(attrs({ tackle: 100, strength: 100 }, 'def'), runner);
+    expect(best).toBeGreaterThan(0.04);
+    expect(best).toBeLessThan(0.14);
   });
 });
