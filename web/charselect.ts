@@ -134,7 +134,9 @@ export function renderCharacterSelect(
       const v = kind.stats[k];
       chips.append(el('span', `chs-chip ${v >= 85 ? 'up' : v < 50 ? 'down' : ''}`, `${STAT_SHORT[k]} ${v}`));
     }
-    info.append(head, chips);
+    info.append(head);
+    if (kind.description) info.append(el('p', 'chs-blurb', kind.description));
+    info.append(chips);
   }
   drawInfo();
 

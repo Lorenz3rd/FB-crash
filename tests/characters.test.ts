@@ -38,10 +38,10 @@ describe('characters', () => {
     team[3].stats.throw = 10; // a custom edit
     setKind(team, 3, 'zelda');
     expect(team[3].kind).toBe('zelda');
-    expect(team[3].stats.throw).toBe(100);
-    expect(lineups(team).off.QB.stats.throw).toBe(100);
+    expect(team[3].stats.throw).toBe(65);
+    expect(lineups(team).off.QB.stats.throw).toBe(65);
     team[3].stats.throw = 1; // editing the team must not change the character
-    expect(kindOf('zelda').stats!.throw).toBe(100);
+    expect(kindOf('zelda').stats!.throw).toBe(65);
     setKind(team, 3, HUMAN);
     expect(team[3].stats).toEqual(DEFAULT_CHARACTERS[3].stats);
   });
