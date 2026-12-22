@@ -12,7 +12,7 @@
 import { ALL_DEF_SLOTS, ALL_OFF_SLOTS, DefensivePlay, OffensivePlay, PlayResult, simulatePlay } from '../src/sim';
 import { applyPlay, downAndDistance, GameState, newGame, other, spotName, TeamId, teamDriveNumber, DRIVES_PER_TEAM, winner } from '../src/game/exhibition';
 import { playbookFor } from '../src/game/playbook';
-import { defaultTeam, lineups, setKind, Team } from '../src/game/team';
+import { defaultTeam, lineups, setKind, swapPositions, Team } from '../src/game/team';
 import { HUMAN } from '../src/game/characters';
 import { describe } from './playcards';
 import { CallChoice, JoinStage, MAX_TEAM_NAME, PhoneToHost, PhoneView, RosterRow, TEAM_PALETTE } from './h2h-protocol';
@@ -181,6 +181,12 @@ function onPhoneMessage(clientId: string, msg: PhoneToHost) {
       select?.refresh();
       break;
     }
+    case 'swap':
+      if ((phase === 'select' && !p.picksReady) || (phase === 'game' && !running)) {
+        if (msg.side === 'off' || msg.side === 'def') swapPositions(p.roster, msg.side, String(msg.a), String(msg.b));
+        if (phase === 'select') select?.refresh();
+      }
+      break;
     case 'picks-ready':
       if (phase !== 'select') return;
       p.picksReady = !!msg.ready;

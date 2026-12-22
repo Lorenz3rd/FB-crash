@@ -58,8 +58,8 @@ body.phone .big, body.phone a.button { min-width: 0; width: 100%; max-width: 380
 
 /* in the game: tabs, status, play sheet */
 .ph-game { display: flex; flex-direction: column; gap: 10px; height: 100dvh; min-height: 0; }
-.ph-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; background: var(--panel); border-radius: 999px; padding: 5px; box-shadow: 0 0 0 3px var(--rim), 0 4px 0 3px var(--rim-dark); flex: none; }
-.ph-tabs button { font-size: 18px; font-weight: 700 !important; padding: 9px 6px; border-radius: 999px !important; border: 0 !important; background: none !important; }
+.ph-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; background: var(--panel); border-radius: 999px; padding: 5px; box-shadow: 0 0 0 3px var(--rim), 0 4px 0 3px var(--rim-dark); flex: none; }
+.ph-tabs button { font-size: 16px; font-weight: 700 !important; padding: 9px 6px; border-radius: 999px !important; border: 0 !important; background: none !important; }
 .ph-tabs button.active { background: linear-gradient(#5ec4ff, #1f8fe0) !important; color: #fff !important; box-shadow: 0 3px 0 #0f5f9c; }
 .ph-status { flex: none; background: var(--panel); border-radius: 18px; padding: 8px 12px; box-shadow: 0 0 0 3px #b9dcf5; display: flex; flex-direction: column; gap: 6px; }
 .ph-score { display: flex; gap: 8px; }
@@ -93,3 +93,13 @@ body.phone .cc-tools { flex-direction: row; flex-wrap: wrap; gap: 6px; }
 body.phone .cc-tools button { font-size: 14px; padding: 6px 10px; }
 body.phone .cc-tools .cc-go { margin-top: 0; font-size: 18px; padding: 8px 14px; }
 body.phone .cc-tools .cc-clear { margin-top: 0; }
+
+/* position swapping */
+.pos-swap .pos-hint { margin: 0 0 8px; text-align: center; }
+.pos-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.pos-col h3 { margin: 0 0 6px; text-align: center; }
+.pos-btn { display: flex; justify-content: space-between; align-items: center; width: 100%; gap: 8px; margin: 0 0 6px; padding: 8px 10px; border-radius: 12px; font-weight: 700; }
+.pos-btn span { font-weight: 500; opacity: .8; font-size: .85em; }
+.pos-btn.selected { background: var(--rim, #2b5bd7); color: #fff; }
+.pos-btn:disabled { opacity: .45; }
+.ph-positions { overflow: auto; padding: 8px; }

@@ -32,7 +32,8 @@ import {
   totalDrives,
   winner,
 } from '../src/game/exhibition';
-import { defaultTeam, lineups, Team } from '../src/game/team';
+import { defaultTeam, lineups, swapPositions, Team } from '../src/game/team';
+import { makePicker, renderPositions } from './positions-ui';
 import { addPlay, BoxScore, newBoxScore } from '../src/game/boxscore';
 import { renderBoxScore } from './boxscore-ui';
 import { lookOf, renderCharacterSelect } from './charselect';
@@ -456,7 +457,24 @@ const boxEl = $('boxscore');
 let boxTeam: TeamId = 'home';
 let boxMode: 'paused' | 'final' = 'paused';
 
+let boxView: 'box' | 'positions' = 'box';
+const posPicker = makePicker(
+  (side, a, b) => swapPositions(teams[user], side, a, b),
+  () => renderBox(),
+);
+
 function renderBox() {
+  const showPos = boxView === 'positions' && boxMode === 'paused';
+  $('bx-body').hidden = showPos;
+  $('bx-positions').hidden = !showPos;
+  $('bx-pos').textContent = showPos ? '📊 Box score' : '🔀 Positions';
+  if (showPos) {
+    $('bx-home').classList.remove('active');
+    $('bx-away').classList.remove('active');
+    $('bx-score').textContent = scoreLine(game);
+    renderPositions($('bx-positions'), teams[user], posPicker.pending, posPicker.pick);
+    return;
+  }
   $('bx-home').classList.toggle('active', boxTeam === 'home');
   $('bx-away').classList.toggle('active', boxTeam === 'away');
   $('bx-score').textContent = scoreLine(game);
@@ -468,6 +486,12 @@ function openBox(m: 'paused' | 'final') {
   $('bx-title').textContent = m === 'paused' ? 'Paused · Box score' : 'Final box score';
   $('bx-close').textContent = m === 'paused' ? '▶ Resume' : '✕ Close';
   $('bx-quit').hidden = m !== 'paused';
+  $('bx-pos').hidden = m !== 'paused';
+  // A play already on screen was run with the current lineups, so positions change between plays only.
+  $<HTMLButtonElement>('bx-pos').disabled = busy;
+  $('bx-pos').title = busy ? 'Positions can be changed between plays' : '';
+  boxView = 'box';
+  posPicker.reset();
   boxEl.hidden = false;
   renderBox();
 }
@@ -476,8 +500,9 @@ function closeBox() {
   boxEl.hidden = true;
   if (boxMode === 'paused') view?.setPaused(false);
 }
-$('bx-home').onclick = () => ((boxTeam = 'home'), renderBox());
-$('bx-away').onclick = () => ((boxTeam = 'away'), renderBox());
+$('bx-home').onclick = () => ((boxTeam = 'home'), (boxView = 'box'), renderBox());
+$('bx-away').onclick = () => ((boxTeam = 'away'), (boxView = 'box'), renderBox());
+$('bx-pos').onclick = () => ((boxView = boxView === 'box' ? 'positions' : 'box'), posPicker.reset(), renderBox());
 $('bx-close').onclick = closeBox;
 $('bx-quit').onclick = () => {
   if (!confirm('Quit this game and go back to the home screen?')) return;

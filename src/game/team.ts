@@ -110,3 +110,18 @@ export function setKind(team: Team, index: number, kindId: string, mode: GameMod
   c.kind = kindOf(kindId).id;
   c.stats = statsFor(c.kind, base.stats);
 }
+
+/**
+ * Swap who plays two spots on one side of the ball: both offensive spots (e.g. QB and X) or
+ * both defensive spots (e.g. DL1 and LB2). Each character keeps their stats and their spot
+ * on the other side of the ball. Returns false if either spot is missing or they are the same.
+ */
+export function swapPositions(team: Team, side: 'off' | 'def', a: string, b: string): boolean {
+  if (a === b) return false;
+  const ca = team.find((c) => c[side] === a);
+  const cb = team.find((c) => c[side] === b);
+  if (!ca || !cb) return false;
+  (ca as { off: string; def: string })[side] = b;
+  (cb as { off: string; def: string })[side] = a;
+  return true;
+}
