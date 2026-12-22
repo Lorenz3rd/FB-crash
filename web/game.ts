@@ -33,6 +33,8 @@ import {
   winner,
 } from '../src/game/exhibition';
 import { defaultTeam, lineups, Team } from '../src/game/team';
+import { addPlay, BoxScore, newBoxScore } from '../src/game/boxscore';
+import { renderBoxScore } from './boxscore-ui';
 import { lookOf, renderCharacterSelect } from './charselect';
 import { HUMAN, kindOf, statsFor } from '../src/game/characters';
 import { GAME_THEME, initDesigner } from './designer';
@@ -198,9 +200,12 @@ $('toss-start').onclick = () => startGame(cpuFirst);
 
 let game: GameState = newGame('home');
 let busy = false;
+/** Per-character stats for the game in progress. */
+let box: BoxScore = newBoxScore();
 
 function startGame(first: TeamId) {
   game = newGame(first, mode);
+  box = newBoxScore();
   if (view && viewMode !== mode) view.close();
   pending = null;
   busy = false;
@@ -248,7 +253,7 @@ function openView(): Promise<GameView> {
   viewLoading = import('./replay3d')
     .then(({ openGameView }) => {
       viewMode = mode;
-      view = openGameView({ closeLabel: '✕ Quit game', confirmClose: () => confirm('Quit this game and go back to the home screen?'), closeOnEsc: false, onClose: onViewClosed, mode, looks: (id) => lookOf([teams.home, teams.away], id) });
+      view = openGameView({ closeLabel: '✕ Quit game', confirmClose: () => confirm('Quit this game and go back to the home screen?'), closeOnEsc: false, onClose: onViewClosed, onPause: () => openBox('paused'), mode, looks: (id) => lookOf([teams.home, teams.away], id) });
       return view;
     })
     .finally(() => {
@@ -345,6 +350,7 @@ function afterPlay(snap: Snap) {
 
 function finishPlay({ before, result }: Snap): PlayOutcome {
   const { state, outcome } = applyPlay(before, result);
+  box = addPlay(box, before.offense, rosters[before.offense].off, rosters[other(before.offense)].def, result);
   game = state;
   busy = false;
   return outcome;
@@ -442,6 +448,47 @@ $('cs-final').onclick = () => {
   view?.close();
   showFinal();
 };
+
+// ---------------------------------------------------------------- box score
+// The pause menu (top-left button in the 3D view) and the end-of-game viewer share one overlay.
+
+const boxEl = $('boxscore');
+let boxTeam: TeamId = 'home';
+let boxMode: 'paused' | 'final' = 'paused';
+
+function renderBox() {
+  $('bx-home').classList.toggle('active', boxTeam === 'home');
+  $('bx-away').classList.toggle('active', boxTeam === 'away');
+  $('bx-score').textContent = scoreLine(game);
+  renderBoxScore($('bx-body'), box, boxTeam, teams[boxTeam]);
+}
+
+function openBox(m: 'paused' | 'final') {
+  boxMode = m;
+  $('bx-title').textContent = m === 'paused' ? 'Paused · Box score' : 'Final box score';
+  $('bx-close').textContent = m === 'paused' ? '▶ Resume' : '✕ Close';
+  $('bx-quit').hidden = m !== 'paused';
+  boxEl.hidden = false;
+  renderBox();
+}
+
+function closeBox() {
+  boxEl.hidden = true;
+  if (boxMode === 'paused') view?.setPaused(false);
+}
+$('bx-home').onclick = () => ((boxTeam = 'home'), renderBox());
+$('bx-away').onclick = () => ((boxTeam = 'away'), renderBox());
+$('bx-close').onclick = closeBox;
+$('bx-quit').onclick = () => {
+  if (!confirm('Quit this game and go back to the home screen?')) return;
+  boxEl.hidden = true;
+  view?.close();
+};
+$('cs-box').onclick = () => openBox('final');
+$('final-box').onclick = () => openBox('final');
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !boxEl.hidden) closeBox();
+});
 
 function showFinal() {
   const w = winner(game);

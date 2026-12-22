@@ -154,7 +154,7 @@ body.game .page h3 { font-size: 20px; color: #fff; -webkit-text-stroke: 5px var(
 #back-3d { font-size: 15px; font-weight: 700 !important; padding: 6px 16px; border-radius: 999px !important; border: 3px solid #fff !important; box-shadow: 0 0 0 2px var(--rim), 0 4px 0 2px var(--rim-dark); }
 
 /* live 3D view: only the camera and leave buttons, in a white bar with a sky-blue edge */
-.replay3d.live [data-a=play], .replay3d.live [data-a=restart], .replay3d.live [data-a=scrub],
+.replay3d.live [data-a=restart], .replay3d.live [data-a=scrub],
 .replay3d.live label:has([data-a=speed]), .replay3d.live .r3-clock { display: none; }
 .replay3d.live .r3-bar { position: absolute; top: 0; left: 0; right: 0; z-index: 2; background: linear-gradient(#ffffff, #e6f6ff); border-bottom: 4px solid var(--rim); color: var(--ink); font-family: var(--font); font-weight: 700; box-shadow: 0 4px 0 rgba(23, 51, 107, .12); }
 .replay3d.live .r3-bar select, .replay3d.live .r3-bar button { font-family: var(--font); font-weight: 700; font-size: 15px; background: #fff; color: var(--ink); border: 3px solid #fff; border-radius: 999px; padding: 5px 14px; box-shadow: 0 0 0 2px var(--rim), 0 3px 0 2px var(--rim-dark); }
@@ -289,3 +289,21 @@ dialog.cc::backdrop { background: rgba(23, 51, 107, .45); }
 .chs-chip.up { background: #d7f6dc; color: #17602a; }
 .chs-chip.down { background: #ffe0de; color: #8a1c1c; }
 @media (max-width: 900px) { .chs-root { grid-template-columns: 1fr; } }
+
+/* pause menu and box score */
+.replay3d.live [data-a=play] { order: -1; }
+.bx { position: fixed; inset: 0; z-index: 90; background: rgba(23, 51, 107, .55); display: flex; align-items: center; justify-content: center; font-family: var(--font); color: var(--ink); }
+.bx[hidden] { display: none; }
+.bx-card { background: #fff; border-radius: 24px; box-shadow: 0 0 0 4px var(--rim), 0 8px 0 4px var(--rim-dark); padding: 18px 22px; width: min(1100px, 96vw); max-height: 92vh; overflow: auto; }
+.bx-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 10px; }
+.bx-head h2 { margin: 0; font-size: 28px; }
+.bx-head .bx-score { font-size: 22px; font-weight: 700; }
+.bx-head .bx-spacer { flex: 1; }
+.bx-tabs button.active { background: var(--rim); color: #fff; }
+.bx table { border-collapse: collapse; width: 100%; font-size: 14px; margin: 4px 0 14px; }
+.bx caption { text-align: left; font-weight: 700; font-size: 15px; padding: 4px 0; }
+.bx th, .bx td { padding: 4px 8px; text-align: right; border-bottom: 1px solid #dbe9f7; white-space: nowrap; }
+.bx th:first-child, .bx td:first-child { text-align: left; }
+.bx th { background: #e6f6ff; }
+.bx tr.total td { font-weight: 700; border-top: 2px solid var(--rim); }
+.bx-in-final { position: static; background: none; display: block; }
