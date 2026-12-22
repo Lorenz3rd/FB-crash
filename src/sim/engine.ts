@@ -44,6 +44,8 @@ export interface FramePlayer {
   engaged: boolean;
   /** Set on the tick a blocked defender tries to shed: which move, and whether it worked. For replays only. */
   shed?: { move: 'left' | 'right' | 'bull'; won: boolean };
+  /** Knocked flat for the rest of the play (trucked). For replays. */
+  down?: boolean;
 }
 
 export interface Frame {
@@ -150,6 +152,8 @@ interface SimPlayer {
   shedMove: ShedMove | null;
   /** Shed attempt made since the last recorded frame (replay data only, never read by the sim). */
   shedTry: { move: 'left' | 'right' | 'bull'; won: boolean } | null;
+  /** Knocked flat (trucked): out of the play, lying on the turf where he fell. */
+  down: boolean;
   slowUntil: number;
   /** When a defender notices a throw / catch and reacts to it. */
   reactAt: number;
@@ -412,6 +416,7 @@ export class PlaySim {
       staggerUntil: 0,
       shedMove: null,
       shedTry: null,
+      down: false,
       slowUntil: 0,
       reactAt: Infinity,
       readAt: 0,
@@ -730,6 +735,7 @@ export class PlaySim {
         y: round2(p.pos.y),
         engaged: !!p.engagedWith,
         ...(p.shedTry ? { shed: p.shedTry } : {}),
+        ...(p.down ? { down: true } : {}),
       })),
       ball: { x: round2(b.x), y: round2(b.y), z: round2(b.z) },
     });
@@ -1685,7 +1691,7 @@ export class PlaySim {
     let target: SimPlayer | null = null;
     let best = Infinity;
     for (const d of this.defenders()) {
-      if (d.engagedWith || d.shedMove || this.t < d.shedImmuneUntil || (protecting && !this.isRusher(d))) continue;
+      if (d.down || d.engagedWith || d.shedMove || this.t < d.shedImmuneUntil || (protecting && !this.isRusher(d))) continue;
       if (through && d.pos.x < runner.pos.x - 2 && d.pos.x < p.pos.x - 1) continue;
       const dd = dist(d.pos, p.pos);
       if (dd > SEEK_RANGE) continue;
@@ -2080,6 +2086,8 @@ export class PlaySim {
         const a = ps[i];
         const b = ps[j];
         if (a.engagedWith === b) continue;
+        // A player knocked flat is on the ground: others run over and around him.
+        if (a.down || b.down) continue;
         const c = this.carrier();
         // QB and back are allowed to overlap for the handoff exchange.
         const exchanging = this.offPlay.type === 'run' && (this.handoffT < 0 || this.t < this.handoffT + 0.6);
@@ -2156,7 +2164,7 @@ export class PlaySim {
       // A drawn block runs his whole line before he blocks anyone.
       const path = this.blockPath(b);
       for (const d of this.defenders()) {
-        if (d.engagedWith || d.shedMove || this.t < d.shedImmuneUntil) continue;
+        if (d.down || d.engagedWith || d.shedMove || this.t < d.shedImmuneUntil) continue;
         if (b.beatenBy === d && this.t < b.beatenUntil) continue;
         if (!run && !this.isRusher(d) && !(b.pullArrived && this.downfieldBlock(b))) continue;
         if (!this.onBlockSide(b, d)) continue;
@@ -2574,8 +2582,11 @@ export class PlaySim {
       c.slowUntil = this.t + 0.12;
       this.log(`${this.label(c)} jukes ${this.label(d)}`);
     } else {
-      // Running through contact costs the runner some speed.
-      d.stunnedUntil = this.t + 0.45;
+      // Running through contact costs the runner some speed, and the tackler is knocked flat
+      // on his back: he's out of the rest of the play.
+      d.stunnedUntil = Infinity;
+      d.down = true;
+      d.vel = vec(0, 0);
       c.vel = scale(c.vel, 0.7);
       c.slowUntil = this.t + 0.3;
       this.log(`${this.label(c)} runs through ${this.label(d)}'s tackle`);
