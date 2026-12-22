@@ -110,6 +110,7 @@ Insight makes players feel human: they don't always make the optimal decision. E
 
 **Defensive Insight**
 - **Pursuing defenders** choose a chase angle. A bad read under- or over-runs the ball carrier.
+- **Reading run:** Defensive Insight sets the chance a defender jumps a run play (about 95% at 95, 10% at 15). Linemen who jump it go almost at once. Linebackers, corners and the safety go anywhere from right away to about a second in (up to about 1.4 seconds for low Insight, and later again for deep players), so even a smart one is sometimes slow. A defender who doesn't jump it reads it late, 0.6 to 2 seconds for linemen and 1 to 2.5 for everyone behind them, and with low Insight may step the wrong way first.
 - **Coverage defenders** decide whether to trust a receiver's route break. A bad read bites and keeps running the wrong way for half a second. High-Insight man defenders also read the route and sit on where the receiver is headed, not just where he is, and flip their hips to run with a vertical route earlier.
 - **Zone defenders** decide which receiver in their area to cover.
 
