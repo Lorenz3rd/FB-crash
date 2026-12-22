@@ -9,6 +9,7 @@
  */
 import { GameMode, STAT_KEYS, StatKey } from '../src/sim';
 import { CHARACTER_KINDS, CharacterKind, heightText, HUMAN, initials, kindOf } from '../src/game/characters';
+import { portraitSvg } from './portraits';
 import { setKind, Team } from '../src/game/team';
 
 export interface SelectSide {
@@ -42,6 +43,8 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text 
 export function face(kind: CharacterKind, size: 'big' | 'small') {
   const f = el('span', `chs-face chs-face-${size}`, kind.id === HUMAN ? '🧑' : initials(kind.name));
   f.style.background = kind.color;
+  const svg = portraitSvg(kind.id);
+  if (svg) f.innerHTML = svg;
   return f;
 }
 
