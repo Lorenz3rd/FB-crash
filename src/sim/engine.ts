@@ -104,6 +104,8 @@ interface ShedMove {
   kind: 'left' | 'right' | 'bull';
   side: Vec;
   past: Vec;
+  /** Seconds the beaten blocker stumbles off when he is thrown aside. */
+  stagger: number;
   driveUntil: number;
   until: number;
 }
@@ -139,6 +141,11 @@ interface SimPlayer {
   pullArrived: boolean;
   stunnedUntil: number;
   shedImmuneUntil: number;
+  /** The defender who just beat this blocker: he can't get back on him until beatenUntil. */
+  beatenBy: SimPlayer | null;
+  beatenUntil: number;
+  /** Thrown off balance by a won shed: he stumbles the way he was thrown until then. */
+  staggerUntil: number;
   /** A won block shed in progress: the defender is physically working around (or driving through) his blocker. */
   shedMove: ShedMove | null;
   /** Shed attempt made since the last recorded frame (replay data only, never read by the sim). */
@@ -289,6 +296,14 @@ const SHED_SPACE = 0.25; // ... vs a receiver blocking in space
 /** How much of the way from his first-try chance to SHED_SURE each later try gets (try 1, 2, 3, 4+). */
 const SHED_RAMP = [0, 0.25, 0.6, 1];
 const SHED_SURE = 0.97; // chance on the fourth (and any later) try in the same block
+/** Rating gap (shedding vs holding) that multiplies a move's first-try chance by e: a big mismatch sheds early. */
+const SHED_EDGE = 11;
+/** Quickest gap between shed moves (s), reached only by a big mismatch: an average one is about 1.25 s. */
+const SHED_FASTEST = 0.5;
+/** Best first-try chance of a shed move (a huge mismatch). */
+const SHED_FIRST_MAX = 0.95;
+/** Seconds a badly outclassed blocker (25+ points) can't re-engage the man who beat him; less for a closer matchup. */
+const BEATEN_FOR = 1.5;
 /** How far a blocker with nobody to block will go looking for someone (yards). */
 const SEEK_RANGE = 25;
 /** Extra distance a defender counts for when a teammate is already on his way to block him. */
@@ -299,7 +314,7 @@ const SEEK_TAKEN = 8;
  * slower (up to 2 s) when the blocker is much better.
  */
 const shedInterval = (d: Attributes, b: Attributes) =>
-  clamp(1.25 + (b.blocking * 0.6 + b.strength * 0.4 - (d.blockShedding * 0.6 + d.agility * 0.4) - 10) / 40, 1, 2);
+  clamp(1.25 + (b.blocking * 0.6 + b.strength * 0.4 - (d.blockShedding * 0.6 + d.agility * 0.4) - 10) / 40, SHED_FASTEST, 2);
 const blitzRecognition = (insight: number) => 0.03 + 0.95 * Math.pow(insight / 100, 1.8);
 
 export class PlaySim {
@@ -392,6 +407,9 @@ export class PlaySim {
       pullArrived: false,
       stunnedUntil: 0,
       shedImmuneUntil: 0,
+      beatenBy: null,
+      beatenUntil: 0,
+      staggerUntil: 0,
       shedMove: null,
       shedTry: null,
       slowUntil: 0,
@@ -888,6 +906,8 @@ export class PlaySim {
   private move(p: SimPlayer, desired: Vec) {
     if (this.t < p.getOff) desired = vec(0, 0);
     if (this.t < p.stunnedUntil) desired = scale(desired, 0.15);
+    // Thrown aside: he keeps stumbling that way (slowing) and can't fight it.
+    if (this.t < p.staggerUntil) desired = scale(p.vel, 0.85);
     p.vel = this.accelerate(p, p.vel, desired);
     // Carrying the ball costs a little top speed, so pursuers can run runners down.
     const ballFactor = p === this.carrier() ? 0.93 : 1;
@@ -2137,6 +2157,7 @@ export class PlaySim {
       const path = this.blockPath(b);
       for (const d of this.defenders()) {
         if (d.engagedWith || d.shedMove || this.t < d.shedImmuneUntil) continue;
+        if (b.beatenBy === d && this.t < b.beatenUntil) continue;
         if (!run && !this.isRusher(d) && !(b.pullArrived && this.downfieldBlock(b))) continue;
         if (!this.onBlockSide(b, d)) continue;
         // On his way he takes on anyone standing in his path (ahead of him on the line he's
@@ -2249,16 +2270,16 @@ export class PlaySim {
     const bullHold = b.s.blocking * 0.4 + b.s.strength * 0.6;
     const towardBall = (side: -1 | 1) => (Math.abs(lateral) < 0.6 ? 1 : Math.sign(lateral) === side ? 1.3 : 0.7);
     const moves = [
-      { name: 'left' as const, p: base * Math.exp((sideSkill - sideHold) / 20) * towardBall(-1) },
-      { name: 'right' as const, p: base * Math.exp((sideSkill - sideHold) / 20) * towardBall(1) },
-      { name: 'bull' as const, p: base * Math.exp((bullSkill - bullHold) / 20) },
+      { name: 'left' as const, gap: sideSkill - sideHold, p: base * Math.exp((sideSkill - sideHold) / SHED_EDGE) * towardBall(-1) },
+      { name: 'right' as const, gap: sideSkill - sideHold, p: base * Math.exp((sideSkill - sideHold) / SHED_EDGE) * towardBall(1) },
+      { name: 'bull' as const, gap: bullSkill - bullHold, p: base * Math.exp((bullSkill - bullHold) / SHED_EDGE) },
     ];
     // The longer he's been held up, the likelier the next move works: by the fourth try it
     // almost always does.
     const ramp = SHED_RAMP[Math.min(d.shedTries, SHED_RAMP.length - 1)];
     d.shedTries++;
     for (const m of moves) {
-      const first = clamp(m.p * (runnerNear ? 2 : 1), 0.02, 0.85);
+      const first = clamp(m.p * (runnerNear ? 2 : 1), 0.02, SHED_FIRST_MAX);
       m.p = first + (SHED_SURE - first) * ramp;
     }
     moves.sort((x, y) => y.p - x.p);
@@ -2279,18 +2300,29 @@ export class PlaySim {
     if (len(side) < 0.2) side = vec(-toGoal.y, toGoal.x);
     side = norm(side);
     const bull = move.name === 'bull';
+    // How long the beaten blocker stumbles off the way he's thrown: longer the more he's outclassed.
+    const stagger = clamp(move.gap / 60, 0, 0.6);
     d.shedMove = {
       blocker: b,
+      stagger,
       kind: move.name,
       side,
       past: toGoal,
       driveUntil: bull ? this.t + 0.3 + (1 - p01(d.s.strength)) * 0.15 : this.t,
       until: this.t + 1.5,
     };
-    this.release(d, b, bull ? 0.6 : 0.5);
+    // The more he outclasses the blocker, the longer the blocker is left grabbing air (up to
+    // another 0.6 s), and a beaten blocker can't just slide back in front of the man who beat him.
+    this.release(d, b, (bull ? 0.6 : 0.5) + clamp(move.gap / 50, 0, 0.6));
+    b.beatenBy = d;
+    b.beatenUntil = this.t + BEATEN_FOR * clamp(move.gap / 25, 0, 1);
     // The first step of the move: a rip/swim to the side, or a lunge into the blocker's chest.
     d.vel = bull ? scale(toGoal, 3) : add(scale(side, 3 + p01(d.s.agility) * 2), scale(toGoal, 1));
-    if (!bull) b.vel = scale(side, -1.5); // the blocker is turned the wrong way
+    if (!bull) {
+      // The blocker is turned the wrong way, stumbling off the way the rusher threw him.
+      b.vel = scale(side, -(1.5 + clamp(move.gap / 25, 0, 1.5)));
+      b.staggerUntil = this.t + stagger;
+    }
     if (this.qbInPocket() || (c && dist(c.pos, d.pos) < 5)) {
       const how = move.name === 'bull' ? `bull-rushes through ${this.label(b)}` : `slips past ${this.label(b)} on the ${move.name}`;
       this.log(`${this.label(d)} ${how}`);
@@ -2320,6 +2352,12 @@ export class PlaySim {
       return null;
     }
     if (this.t < m.driveUntil) return scale(m.past, 4); // walking the blocker back
+    // Once the blocker is no longer between him and the ball (thrown aside, or already
+    // beside him), he's through: straight on to the ball, no extra loop around the blocker.
+    if (along > -0.3 || Math.abs(lat) > touch(b, d) + 0.1) {
+      d.shedMove = null;
+      return null;
+    }
     const speed = d.maxSpeed * (0.8 + 0.2 * p01(d.s.agility));
     // First get his shoulder beside the blocker, then turn the corner past his hip.
     const target =
@@ -2355,6 +2393,7 @@ export class PlaySim {
         // Drive over: the blocker is thrown off to one side and the defender comes off the other.
         m.driveUntil = this.t;
         b.vel = add(scale(m.side, -2.5), scale(m.past, 0.5));
+        b.staggerUntil = this.t + m.stagger;
       }
     }
   }
