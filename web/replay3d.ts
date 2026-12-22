@@ -20,6 +20,7 @@ let F: FieldSpec = fieldFor('7v7');
 import { buildCues, createAudio } from './audio';
 import { Action, choreograph, Choreography, looseBallAt, Ragdoll, ragdollAt } from './anim';
 import { hasModel, instantiateModel, preloadModels } from './models';
+import { sculpt } from './sculpt';
 import { buildOf, widthOf } from '../src/game/characters';
 import { HUMAN, kindOf } from '../src/game/characters';
 
@@ -326,12 +327,13 @@ function buildHelmet(r: number, color: number): THREE.Group {
 }
 
 /**
- * A character from a model file (web/models.ts): the file's limbs on the same hip and shoulder
+ * A character from a model file (web/models.ts) or a sculpt (web/sculpt.ts): the file's limbs on the same hip and shoulder
  * pivots the code-built body uses, so every animation works the same, plus the team helmet.
  */
 function buildModelCharacter(p: FramePlayer, index: number, team: TeamColors, look: PlayerLook): Character | undefined {
   // Fitted so the top of the head (under the helmet) is where the built-in body's is.
-  const m = look.kind ? instantiateModel(look.kind, BODY.height * 0.95) : undefined;
+  // Without a file, a character may have its own sculpted body (web/sculpt.ts).
+  const m = look.kind ? (instantiateModel(look.kind, BODY.height * 0.95) ?? sculpt(look.kind)) : undefined;
   if (!m) return undefined;
   const W = BODY.width;
   const root = new THREE.Group();
@@ -364,7 +366,7 @@ function buildModelCharacter(p: FramePlayer, index: number, team: TeamColors, lo
 
   // Hip pieces stay with the legs; everything else bends at the waist.
   const upper = new THREE.Group();
-  upper.position.y = WAIST;
+  upper.position.y = m.waist ?? WAIST;
   body.add(upper);
   body.updateMatrixWorld(true);
   for (const h of m.hips) body.attach(h);
@@ -1095,13 +1097,15 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
 
   // Bend that brings the front of the shoulder pads to the midpoint between two blockers.
   const PAD_HALF = 0.27; // half the depth of the shoulder pads, front to back
-  const SHOULDER = BODY.height * 0.7 - WAIST; // waist to shoulders
   const HEAD_SLIDE = 0.28;
   function contactBend(id: string, me: FramePlayer, frame: Map<string, FramePlayer>) {
     let d = Infinity;
     for (const o of frame.values()) if (o.engaged && o.side !== me.side && o.id !== id) d = Math.min(d, Math.hypot(o.x - me.x, o.y - me.y));
     if (!Number.isFinite(d) || d > 2) return 0.3;
-    return Math.asin(Math.max(0, Math.min(0.95, (d / 2 - PAD_HALF) / SHOULDER)));
+    // Wide bodies are deep too, and low-slung ones bend from lower down, so both lean less.
+    const c = chars.get(id)!;
+    const shoulder = BODY.height * 0.7 - c.upper.position.y; // waist to shoulders
+    return Math.asin(Math.max(0, Math.min(0.95, (d / 2 - PAD_HALF * Math.max(1, Math.sqrt(c.width))) / shoulder)));
   }
 
   function applyPose(c: Character, p: Pose) {
@@ -1635,7 +1639,8 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
 
   let gamePaused = false;
   function loop(now: number) {
-    const realDt = Math.min(0.1, (now - last) / 1000);
+    // The first frame's timestamp can be older than `last` when building the players took a while.
+    const realDt = Math.max(0, Math.min(0.1, (now - last) / 1000));
     last = now;
     if (mode === 'play' && playing && !gamePaused) {
       const prevT = t;

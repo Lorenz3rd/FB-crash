@@ -51,6 +51,13 @@ export const CHARACTER_KINDS: readonly CharacterKind[] = [
   { id: 'ganondorf', name: 'Ganondorf', height: 86, color: '#b05050', description: "A tactical and powerful defender who can't be bothered by offensive matters", stats: { offensiveInsight: 65, defensiveInsight: 100, strength: 85, speed: 35, agility: 40, catch: 25, throw: 25, tackle: 100, block: 65 } },
   { id: 'cloud', name: 'Cloud', height: 72, color: '#f2d24a', description: 'All around aggressive attacker', stats: { offensiveInsight: 55, defensiveInsight: 55, strength: 75, speed: 75, agility: 75, catch: 40, throw: 35, tackle: 65, block: 65 } },
   { id: 'bayonetta', name: 'Bayonetta', height: 74, color: '#a878e0', description: 'Agile quick and smart defender', stats: { offensiveInsight: 55, defensiveInsight: 80, strength: 50, speed: 80, agility: 95, catch: 55, throw: 35, tackle: 70, block: 20 } },
+  // The game's own characters, with sculpted bodies (web/sculpt.ts).
+  { id: 'gourdie', name: 'Gourdie', height: 60, color: '#8fd0c6', description: 'Low, round and very hard to knock over', stats: { offensiveInsight: 55, defensiveInsight: 60, strength: 75, speed: 50, agility: 45, catch: 70, throw: 40, tackle: 70, block: 75 } },
+  { id: 'tusk', name: 'Tusk', height: 84, color: '#c9a9d6', description: 'An old walrus who has seen every play before', stats: { offensiveInsight: 65, defensiveInsight: 85, strength: 95, speed: 30, agility: 25, catch: 30, throw: 45, tackle: 90, block: 95 } },
+  { id: 'moss', name: 'Moss', height: 72, color: '#cfc39a', description: 'Reads everything, reaches anything, hurries for nothing', stats: { offensiveInsight: 90, defensiveInsight: 85, strength: 60, speed: 35, agility: 45, catch: 95, throw: 70, tackle: 65, block: 55 } },
+  { id: 'pepper', name: 'Pepper', height: 66, color: '#ffb08a', description: 'Quick feet and quicker cuts', stats: { offensiveInsight: 55, defensiveInsight: 60, strength: 35, speed: 95, agility: 100, catch: 75, throw: 45, tackle: 50, block: 20 } },
+  { id: 'tulip', name: 'Tulip', height: 70, color: '#c7b6f2', description: "A graceful passer with a gardener's patience", stats: { offensiveInsight: 90, defensiveInsight: 65, strength: 40, speed: 70, agility: 80, catch: 65, throw: 95, tackle: 40, block: 30 } },
+  { id: 'kettle', name: 'Kettle', height: 76, color: '#f0b48a', description: 'Runs on steam and never stops pushing', stats: { offensiveInsight: 45, defensiveInsight: 60, strength: 90, speed: 55, agility: 35, catch: 40, throw: 65, tackle: 75, block: 90 } },
 ];
 
 /**
@@ -59,6 +66,12 @@ export const CHARACTER_KINDS: readonly CharacterKind[] = [
  * how close they can get to others, how far they reach to block, tackle and catch.
  * */
 export const BUILDS: Readonly<Record<string, number>> = {
+  gourdie: 1.4,
+  tusk: 1.55,
+  moss: 1.05,
+  pepper: 0.75,
+  tulip: 0.75,
+  kettle: 1.25,
   mario: 1.25,
   luigi: 0.95,
   peach: 0.72,

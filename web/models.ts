@@ -60,6 +60,8 @@ export interface ModelParts {
   scale: number;
   /** Pieces named "Hips…" (skirts, tails): they stay with the hips when the upper body bends. */
   hips: THREE.Object3D[];
+  /** Height the upper body bends at, when it isn't the usual waist (low-slung bodies bend lower). */
+  waist?: number;
 }
 
 /** Finds a part by name. Blender may add ".001" style suffixes, so those match too. */
