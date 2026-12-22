@@ -8,9 +8,7 @@
 import {
   ALL_DEF_SLOTS,
   ALL_OFF_SLOTS,
-  AnyDefSlot,
   DefensivePlay,
-  fieldFor,
   GameMode,
   OffensivePlay,
   PlayResult,
@@ -19,7 +17,8 @@ import {
   toDiagram,
   StatKey,
 } from '../src/sim';
-import { defenseFormation, OFFENSE_KIND_LABEL, offenseKind, playbookFor } from '../src/game/playbook';
+import { playbookFor } from '../src/game/playbook';
+import { callSets, CallSet, describe, drawDefense, drawOffense, setCardMode } from './playcards';
 import {
   applyPlay,
   downAndDistance,
@@ -33,7 +32,12 @@ import {
   totalDrives,
   winner,
 } from '../src/game/exhibition';
-import { defaultTeam, lineups, Team } from '../src/game/team';
+import { defaultTeam, lineups, swapPositions, Team } from '../src/game/team';
+import { makePicker, renderPositions } from './positions-ui';
+import { addPlay, BoxScore, newBoxScore } from '../src/game/boxscore';
+import { renderBoxScore } from './boxscore-ui';
+import { lookOf, renderCharacterSelect } from './charselect';
+import { HUMAN, kindOf, statsFor } from '../src/game/characters';
 import { GAME_THEME, initDesigner } from './designer';
 import { initDefDesigner } from './defdesigner';
 import type { GameView, HuddleSpec, TeamColors } from './replay3d';
@@ -42,7 +46,7 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 
 // ---------------------------------------------------------------- screens
 
-type Screen = 'home' | 'exhibition' | 'rosters' | 'toss' | 'game' | 'final';
+type Screen = 'home' | 'exhibition' | 'rosters' | 'characters' | 'toss' | 'game' | 'final';
 function show(screen: Screen) {
   for (const el of document.querySelectorAll<HTMLElement>('.screen')) el.hidden = el.id !== screen;
   window.scrollTo(0, 0);
@@ -64,7 +68,6 @@ let mode: GameMode = '7v7';
 const newTeam = (team: TeamId) => defaultTeam(team.toUpperCase(), mode);
 const teams: Record<TeamId, Team> = { home: newTeam('home'), away: newTeam('away') };
 const pb = () => playbookFor(mode);
-const field = () => fieldFor(mode);
 const rosters = {
   get home() {
     return lineups(teams.home);
@@ -80,7 +83,7 @@ function setMode(m: GameMode) {
   defaults = defaultTeam('X', m);
   teams.home = newTeam('home');
   teams.away = newTeam('away');
-  syncDiag();
+  setCardMode(m);
   for (const b of document.querySelectorAll<HTMLElement>('#mode-tabs [data-mode]')) b.classList.toggle('active', b.dataset.mode === m);
   $('mode-blurb').textContent = m === '11v11' ? '11 v 11 on a 100 x 55 yard field.' : '7 v 7 on an 80 x 40 yard field.';
 }
@@ -108,9 +111,9 @@ function statTable(table: HTMLTableElement, team: Team) {
   for (const t of ['Character', 'Offense', 'Defense']) head.append(Object.assign(document.createElement('th'), { textContent: t }));
   for (const k of STAT_KEYS) head.append(Object.assign(document.createElement('th'), { textContent: STAT_LABELS[k] }));
   team.forEach((c, i) => {
-    const base = defaults[i].stats;
+    const base = statsFor(c.kind ?? HUMAN, defaults[i].stats);
     const row = table.insertRow();
-    row.insertCell().textContent = c.name;
+    row.insertCell().textContent = c.kind && c.kind !== HUMAN ? `${kindOf(c.kind).name} (${c.name})` : c.name;
     row.insertCell().textContent = c.off;
     row.insertCell().textContent = c.def;
     for (const k of STAT_KEYS) {
@@ -142,8 +145,18 @@ $('roster-reset').onclick = () => {
   renderRosters();
 };
 document.querySelector<HTMLElement>('[data-go=rosters]')!.addEventListener('click', renderRosters);
-$('confirm-rosters').onclick = startToss;
-$('play-game').onclick = startToss;
+$('confirm-rosters').onclick = showCharacters;
+$('play-game').onclick = showCharacters;
+
+// ---------------------------------------------------------------- character select
+
+const cssColor = (n: number) => `#${n.toString(16).padStart(6, '0')}`;
+function showCharacters() {
+  const side = (t: TeamId) => ({ label: TEAM_NAME[t] === 'You' ? 'Your team' : 'CPU team', team: teams[t], color: cssColor(TEAM_COLORS[t].jersey), ink: cssColor(TEAM_COLORS[t].helmet) });
+  renderCharacterSelect($('chs-select'), { home: side('home'), away: side('away'), mode });
+  show('characters');
+}
+$('chs-continue').onclick = startToss;
 
 // ---------------------------------------------------------------- coin toss
 
@@ -188,9 +201,12 @@ $('toss-start').onclick = () => startGame(cpuFirst);
 
 let game: GameState = newGame('home');
 let busy = false;
+/** Per-character stats for the game in progress. */
+let box: BoxScore = newBoxScore();
 
 function startGame(first: TeamId) {
   game = newGame(first, mode);
+  box = newBoxScore();
   if (view && viewMode !== mode) view.close();
   pending = null;
   busy = false;
@@ -216,165 +232,10 @@ function spotFor(ballOn: number, offense: TeamId) {
   return `${mine ? 'your' : "the CPU's"} ${n.split(' ')[1]}`;
 }
 
-// Mini play diagrams: offense moves up the card, the line of scrimmage is a third of the way up.
-const DIAG = { w: 200, h: 120, los: 80, s: 4.6, x0: (200 - 40 * 4.6) / 2 };
-/** Scale the diagrams so the full width of the current field fits the card. */
-function syncDiag() {
-  DIAG.s = (DIAG.w - 16) / field().width;
-  DIAG.x0 = 8;
-}
-const dx2y = (dx: number) => DIAG.los - dx * DIAG.s;
-const y2x = (y: number) => DIAG.x0 + y * DIAG.s;
-
-function diagBase(cv: HTMLCanvasElement) {
-  const g = cv.getContext('2d')!;
-  g.fillStyle = '#4fbf45';
-  g.fillRect(0, 0, DIAG.w, DIAG.h);
-  g.strokeStyle = 'rgba(255,255,255,.18)';
-  for (let dx = -5; dx <= 20; dx += 5) {
-    g.beginPath();
-    g.moveTo(0, dx2y(dx));
-    g.lineTo(DIAG.w, dx2y(dx));
-    g.stroke();
-  }
-  g.strokeStyle = '#3aa0ff';
-  g.lineWidth = 2;
-  g.beginPath();
-  g.moveTo(0, DIAG.los);
-  g.lineTo(DIAG.w, DIAG.los);
-  g.stroke();
-  g.lineWidth = 1;
-  return g;
-}
-
-function arrow(g: CanvasRenderingContext2D, pts: [number, number][], color: string, width = 1.6, dash: number[] = []) {
-  if (pts.length < 2) return;
-  g.strokeStyle = color;
-  g.fillStyle = color;
-  g.lineWidth = width;
-  g.setLineDash(dash);
-  g.beginPath();
-  g.moveTo(pts[0][0], pts[0][1]);
-  for (const p of pts.slice(1)) g.lineTo(p[0], p[1]);
-  g.stroke();
-  g.setLineDash([]);
-  const [a, b] = [pts[pts.length - 2], pts[pts.length - 1]];
-  const ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
-  g.beginPath();
-  g.moveTo(b[0], b[1]);
-  g.lineTo(b[0] - 6 * Math.cos(ang - 0.45), b[1] - 6 * Math.sin(ang - 0.45));
-  g.lineTo(b[0] - 6 * Math.cos(ang + 0.45), b[1] - 6 * Math.sin(ang + 0.45));
-  g.closePath();
-  g.fill();
-}
-
-const clampY = (v: number) => Math.max(2, Math.min(DIAG.h - 2, v));
-
-function drawOffense(cv: HTMLCanvasElement, play: OffensivePlay) {
-  const g = diagBase(cv);
-  const start: Record<string, { dx: number; y: number }> = { ...play.formation };
-  if (play.motion) {
-    const from = play.formation[play.motion.slot]!;
-    arrow(g, [from, ...play.motion.path].map((p) => [y2x(p.y), dx2y(p.dx)]), '#c9e7ff', 1.3, [3, 3]);
-    start[play.motion.slot] = play.motion.path[play.motion.path.length - 1];
-  }
-  for (const [slot, route] of Object.entries(play.routes ?? {})) {
-    if (play.type === 'run' && slot === (play.carrier ?? 'RB')) continue;
-    const s = start[slot];
-    const F = field();
-    const inward = s.y < F.center ? 1 : -1;
-    const pts: [number, number][] = [[y2x(s.y), dx2y(s.dx)], ...route!.map((r): [number, number] => [y2x(Math.max(0, Math.min(F.width, s.y + inward * r.in))), clampY(dx2y(r.dx))])];
-    arrow(g, pts, play.type === 'run' ? 'rgba(255,255,255,.55)' : '#fff', 1.6, play.type === 'run' ? [4, 3] : []);
-  }
-  if (play.type === 'run') {
-    const carrier = play.carrier ?? 'RB';
-    const s = start[carrier];
-    const via = play.rbPath ?? [];
-    const lane = play.runLaneY ?? field().center;
-    const pts: [number, number][] = [[y2x(s.y), dx2y(s.dx)], ...via.map((p): [number, number] => [y2x(p.y), dx2y(p.dx)]), [y2x(lane), dx2y(0.5)], [y2x(lane), dx2y(5)]];
-    arrow(g, pts, '#ffb020', 2.6);
-  }
-  for (const slot of ALL_OFF_SLOTS) {
-    const p = play.formation[slot];
-    if (!p) continue;
-    g.fillStyle = slot === 'QB' ? '#ffe680' : '#f4d03f';
-    g.beginPath();
-    g.arc(y2x(p.y), dx2y(p.dx), 3.6, 0, Math.PI * 2);
-    g.fill();
-  }
-}
-
-// Offensive spots the defense lines up over (the usual spread look).
-const OVER_Y_7: Record<string, number> = { X: 6, Z: 34, RB: 21.8, QB: 20 };
-const OVER_Y_11: Record<string, number> = { X: 6, Z: 49, Y: 16, TE: 34.7, RB: 29.3, QB: 27.5 };
-/** Faint offense drawn behind a defensive call: [y, dx] for each player. */
-const OFF_DOTS_7 = [[6, -0.6], [34, -0.6], [17.6, -0.6], [20, -0.6], [22.4, -0.6], [20, -4.5], [21.8, -5]];
-const OFF_DOTS_11 = [[6, -0.6], [49, -0.6], [16, -1.8], [34.7, -0.6], [22.7, -0.6], [25.1, -0.6], [27.5, -0.6], [29.9, -0.6], [32.3, -0.6], [27.5, -4.5], [29.3, -5]];
-
-function drawDefense(cv: HTMLCanvasElement, play: DefensivePlay) {
-  const g = diagBase(cv);
-  const OVER_Y = mode === '11v11' ? OVER_Y_11 : OVER_Y_7;
-  const center = field().center;
-  const slots = ALL_DEF_SLOTS.filter((s) => play.alignment[s]);
-  const spot = (slot: AnyDefSlot) => {
-    const a = play.alignment[slot]!;
-    return { dx: a.dx, y: a.y ?? OVER_Y[a.over ?? 'QB'] ?? center };
-  };
-  // Zones first, underneath everything.
-  for (const slot of slots) {
-    const a = play.assignments[slot]!;
-    if (a.kind !== 'zone') continue;
-    g.fillStyle = a.deep ? 'rgba(80,150,255,.35)' : 'rgba(255,220,80,.32)';
-    g.beginPath();
-    g.ellipse(y2x(a.y), clampY(dx2y(a.dx)), a.radius * DIAG.s * 0.75, Math.min(a.radius, 6) * DIAG.s * 0.55, 0, 0, Math.PI * 2);
-    g.fill();
-    const s = spot(slot);
-    arrow(g, [[y2x(s.y), dx2y(s.dx)], [y2x(a.y), clampY(dx2y(a.dx))]], 'rgba(255,255,255,.6)', 1.1, [3, 3]);
-  }
-  for (const slot of slots) {
-    const a = play.assignments[slot]!;
-    const s = spot(slot);
-    if (a.kind === 'rush') arrow(g, [[y2x(s.y), dx2y(s.dx)], [y2x(s.y + (center - s.y) * 0.5), dx2y(-3.5)]], '#ff6b6b', 2);
-    if (a.kind === 'man') {
-      const t = OVER_Y[a.target] ?? center;
-      g.strokeStyle = 'rgba(255,255,255,.85)';
-      g.setLineDash([2, 2]);
-      g.beginPath();
-      g.moveTo(y2x(s.y), dx2y(s.dx));
-      g.lineTo(y2x(t), dx2y(a.target === 'RB' ? -5 : -0.6));
-      g.stroke();
-      g.setLineDash([]);
-    }
-  }
-  // Offense, faint, for reference.
-  g.fillStyle = 'rgba(244,208,63,.45)';
-  for (const [y, dx] of mode === '11v11' ? OFF_DOTS_11 : OFF_DOTS_7) {
-    g.beginPath();
-    g.arc(y2x(y), dx2y(dx), 3, 0, Math.PI * 2);
-    g.fill();
-  }
-  g.font = 'bold 9px system-ui, sans-serif';
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  for (const slot of slots) {
-    const s = spot(slot);
-    g.fillStyle = '#e74c3c';
-    g.beginPath();
-    g.arc(y2x(s.y), dx2y(s.dx), 4.2, 0, Math.PI * 2);
-    g.fill();
-    g.fillStyle = '#fff';
-    g.fillText(slot === 'S' ? 'S' : slot[0], y2x(s.y), dx2y(s.dx) + 0.5);
-  }
-}
-
 // ---------------------------------------------------------------- running a play
 
 const pick = <T>(list: T[]) => list[Math.floor(Math.random() * list.length)];
 
-function describe(r: PlayResult) {
-  const kind = r.kind === 'run' || r.kind === 'complete' ? `${r.kind === 'run' ? 'Run' : 'Complete'}, ${r.yards} yds` : r.kind === 'sack' ? `Sack, ${r.yards} yds` : r.kind[0].toUpperCase() + r.kind.slice(1);
-  return kind + (r.touchdown ? ', TOUCHDOWN' : '');
-}
 
 type Snap = { result: PlayResult; offPlay: OffensivePlay; defPlay: DefensivePlay; before: GameState };
 /** The play on the field that hasn't been added to the game yet. */
@@ -393,7 +254,7 @@ function openView(): Promise<GameView> {
   viewLoading = import('./replay3d')
     .then(({ openGameView }) => {
       viewMode = mode;
-      view = openGameView({ closeLabel: '✕ Quit game', confirmClose: () => confirm('Quit this game and go back to the home screen?'), closeOnEsc: false, onClose: onViewClosed, mode });
+      view = openGameView({ closeLabel: '✕ Quit game', confirmClose: () => confirm('Quit this game and go back to the home screen?'), closeOnEsc: false, onClose: onViewClosed, onPause: () => openBox('paused'), mode, looks: (id) => lookOf([teams.home, teams.away], id) });
       return view;
     })
     .finally(() => {
@@ -490,6 +351,7 @@ function afterPlay(snap: Snap) {
 
 function finishPlay({ before, result }: Snap): PlayOutcome {
   const { state, outcome } = applyPlay(before, result);
+  box = addPlay(box, before.offense, rosters[before.offense].off, rosters[other(before.offense)].def, result);
   game = state;
   busy = false;
   return outcome;
@@ -499,23 +361,6 @@ function finishPlay({ before, result }: Snap): PlayOutcome {
 // Pops up from the bottom of the 3D view while the teams huddle. Plays come in sets of
 // three; swipe, scroll or use the arrows to see the other sets.
 
-interface CallSet {
-  name: string;
-  plays: { play: OffensivePlay | DefensivePlay; tag: string; tagClass: string }[];
-}
-
-function callSets(onOffense: boolean): CallSet[] {
-  if (onOffense) {
-    return pb().offenseSets.map((set, i) => ({
-      name: `Set ${i + 1}`,
-      plays: set.map((play) => {
-        const k = offenseKind(play);
-        return { play, tag: OFFENSE_KIND_LABEL[k], tagClass: k };
-      }),
-    }));
-  }
-  return pb().defenseSets.map((s) => ({ name: s.coverage, plays: s.plays.map((play) => ({ play, tag: defenseFormation(play), tagClass: 'formation' })) }));
-}
 
 const sheet = $('call-sheet');
 const track = $('cs-track');
@@ -605,6 +450,71 @@ $('cs-final').onclick = () => {
   showFinal();
 };
 
+// ---------------------------------------------------------------- box score
+// The pause menu (top-left button in the 3D view) and the end-of-game viewer share one overlay.
+
+const boxEl = $('boxscore');
+let boxTeam: TeamId = 'home';
+let boxMode: 'paused' | 'final' = 'paused';
+
+let boxView: 'box' | 'positions' = 'box';
+const posPicker = makePicker(
+  (side, a, b) => swapPositions(teams[user], side, a, b),
+  () => renderBox(),
+);
+
+function renderBox() {
+  const showPos = boxView === 'positions' && boxMode === 'paused';
+  $('bx-body').hidden = showPos;
+  $('bx-positions').hidden = !showPos;
+  $('bx-pos').textContent = showPos ? '📊 Box score' : '🔀 Positions';
+  if (showPos) {
+    $('bx-home').classList.remove('active');
+    $('bx-away').classList.remove('active');
+    $('bx-score').textContent = scoreLine(game);
+    renderPositions($('bx-positions'), teams[user], posPicker.pending, posPicker.pick);
+    return;
+  }
+  $('bx-home').classList.toggle('active', boxTeam === 'home');
+  $('bx-away').classList.toggle('active', boxTeam === 'away');
+  $('bx-score').textContent = scoreLine(game);
+  renderBoxScore($('bx-body'), box, boxTeam, teams[boxTeam]);
+}
+
+function openBox(m: 'paused' | 'final') {
+  boxMode = m;
+  $('bx-title').textContent = m === 'paused' ? 'Paused · Box score' : 'Final box score';
+  $('bx-close').textContent = m === 'paused' ? '▶ Resume' : '✕ Close';
+  $('bx-quit').hidden = m !== 'paused';
+  $('bx-pos').hidden = m !== 'paused';
+  // A play already on screen was run with the current lineups, so positions change between plays only.
+  $<HTMLButtonElement>('bx-pos').disabled = busy;
+  $('bx-pos').title = busy ? 'Positions can be changed between plays' : '';
+  boxView = 'box';
+  posPicker.reset();
+  boxEl.hidden = false;
+  renderBox();
+}
+
+function closeBox() {
+  boxEl.hidden = true;
+  if (boxMode === 'paused') view?.setPaused(false);
+}
+$('bx-home').onclick = () => ((boxTeam = 'home'), (boxView = 'box'), renderBox());
+$('bx-away').onclick = () => ((boxTeam = 'away'), (boxView = 'box'), renderBox());
+$('bx-pos').onclick = () => ((boxView = boxView === 'box' ? 'positions' : 'box'), posPicker.reset(), renderBox());
+$('bx-close').onclick = closeBox;
+$('bx-quit').onclick = () => {
+  if (!confirm('Quit this game and go back to the home screen?')) return;
+  boxEl.hidden = true;
+  view?.close();
+};
+$('cs-box').onclick = () => openBox('final');
+$('final-box').onclick = () => openBox('final');
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !boxEl.hidden) closeBox();
+});
+
 function showFinal() {
   const w = winner(game);
   $('final-title').textContent = w === 'tie' ? "It's a tie!" : w === user ? 'You win! 🏆' : 'The CPU wins';
@@ -688,7 +598,6 @@ function callCoach(play: OffensivePlay | DefensivePlay) {
 for (const b of document.querySelectorAll<HTMLElement>('[data-coach]')) b.onclick = openCoachCall;
 $('cc-close').onclick = () => coachDialog.close();
 
-syncDiag();
 
 // Exposed for automated checks.
 (window as unknown as { fbGame: unknown }).fbGame = {

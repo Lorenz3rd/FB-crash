@@ -15,6 +15,7 @@
     <h1 class="logo">FB <b>CRASH</b></h1>
     <p class="tag">7 v 7 football</p>
     <button class="big primary" data-go="exhibition">🏈 Exhibition Game</button>
+    <a class="big button" href="h2h.html">📱 Head-To-Head</a>
     <a class="big button" href="dev.html">🛠 Developer</a>
   </div>
 </section>
@@ -50,6 +51,18 @@
     </div>
     <div class="table-wrap"><table id="roster-team"></table></div>
     <div class="page-foot"><button class="big primary" id="confirm-rosters">✔ Confirm rosters and start</button></div>
+  </div>
+</section>
+
+<!-- Character select: shown before the coin toss (web/charselect.ts) -->
+<section class="screen" id="characters" hidden>
+  <div class="chs-page">
+    <div class="page-head">
+      <button class="back" data-go="exhibition">← Back</button>
+      <h2>Choose your characters</h2>
+    </div>
+    <div id="chs-select"></div>
+    <div class="page-foot"><button class="big primary" id="chs-continue">▶ To the coin toss</button></div>
   </div>
 </section>
 
@@ -90,6 +103,24 @@
   </div>
   <div id="cs-over" hidden>
     <button class="big primary" id="cs-final">🏆 See the final score</button>
+    <button class="big" id="cs-box">📊 Box score</button>
+  </div>
+</div>
+
+<!-- Box score: the pause menu in the game, and viewable from the end-of-game screens -->
+<div class="bx" id="boxscore" hidden>
+  <div class="bx-card">
+    <div class="bx-head">
+      <h2 id="bx-title">Paused</h2>
+      <span class="bx-score" id="bx-score"></span>
+      <span class="bx-spacer"></span>
+      <span class="bx-tabs"><button id="bx-home" class="small active">You</button> <button id="bx-away" class="small">CPU</button></span>
+      <button class="small" id="bx-pos">🔀 Positions</button>
+      <button class="small primary" id="bx-close">▶ Resume</button>
+      <button class="small" id="bx-quit">✕ Quit game</button>
+    </div>
+    <div id="bx-body"></div>
+    <div id="bx-positions" hidden></div>
   </div>
 </div>
 
@@ -159,6 +190,7 @@
     <p class="final-score" id="final-score"></p>
     <table class="drives" id="final-drives"></table>
     <div class="row">
+      <button class="big" id="final-box">📊 Box score</button>
       <button class="big primary" id="again">↻ Play again</button>
       <button class="big" data-go="home">Home</button>
     </div>

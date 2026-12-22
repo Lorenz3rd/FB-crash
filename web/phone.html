@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#36a9f5">
+<title>FB Crash: Play caller</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="game.css">
+<link rel="stylesheet" href="phone.css">
+</head>
+<body class="game phone">
+
+<div class="ph-conn" id="ph-conn" hidden>Reconnecting…</div>
+
+<!-- Connecting, room closed, room full -->
+<section class="screen ph-screen" id="ph-msg">
+  <div class="ph-center">
+    <h1 class="logo">FB <b>CRASH</b></h1>
+    <p class="tag" id="ph-msg-text">Connecting to the game…</p>
+  </div>
+</section>
+
+<!-- Step 1: team name and colors -->
+<section class="screen ph-screen" id="ph-setup" hidden>
+  <div class="ph-center">
+    <div class="ph-seat" id="ph-seat"></div>
+    <h2 class="menu-title">Your team</h2>
+    <label class="ph-label" for="ph-name">Team name</label>
+    <input id="ph-name" class="ph-input" type="text" maxlength="16" autocomplete="off" placeholder="Team name">
+    <div class="ph-label">Team colors</div>
+    <div class="ph-colors" id="ph-colors"></div>
+    <button class="big primary" id="ph-join">Join ▶</button>
+  </div>
+</section>
+
+<!-- Waiting for the other player to join -->
+<section class="screen ph-screen" id="ph-wait" hidden>
+  <div class="ph-center">
+    <div class="ph-team" id="ph-wait-team"></div>
+    <p class="tag" id="ph-wait-text">Waiting for the other player…</p>
+  </div>
+</section>
+
+<!-- Character select: picked character on top, your roster on the left, characters on the right -->
+<section class="screen ph-screen ph-select" id="ph-select" hidden>
+  <div class="ph-sel-info" id="ph-sel-info">
+    <canvas class="ph-sel-3d" id="ph-sel-3d"></canvas>
+    <div class="ph-sel-text">
+      <div class="ph-sel-name" id="ph-sel-name"></div>
+      <div class="ph-sel-height" id="ph-sel-height"></div>
+      <div class="chs-chips ph-sel-chips" id="ph-sel-chips"></div>
+    </div>
+  </div>
+  <p class="ph-sel-hint" id="ph-sel-hint">Tap a character, then tap a spot on your roster.</p>
+  <div class="ph-sel-cols">
+    <div class="ph-sel-roster" id="ph-sel-roster"></div>
+    <div class="ph-sel-grid" id="ph-sel-grid"></div>
+  </div>
+  <div class="ph-foot"><button class="big primary" id="ph-picks-ready">✔ Ready</button></div>
+</section>
+
+<!-- Coin toss -->
+<section class="screen ph-screen" id="ph-toss" hidden>
+  <div class="ph-center">
+    <h2 class="menu-title">Coin toss</h2>
+    <p class="tag" id="ph-toss-text"></p>
+    <div class="ph-stack" id="ph-toss-call" hidden>
+      <button class="big primary" data-call="heads">Heads</button>
+      <button class="big" data-call="tails">Tails</button>
+    </div>
+    <div class="ph-stack" id="ph-toss-choose" hidden>
+      <button class="big primary" data-choose="receive">Receive (offense first)</button>
+      <button class="big" data-choose="defer">Defer (defense first)</button>
+    </div>
+  </div>
+</section>
+
+<!-- In the game: play calling -->
+<section class="screen ph-screen ph-game" id="ph-game" hidden>
+  <nav class="ph-tabs">
+    <button class="active" data-tab="sheet">Play sheet</button>
+    <button data-tab="positions">Positions</button>
+    <button data-tab="tactics">Tactics</button>
+  </nav>
+  <div class="ph-status">
+    <div class="ph-score" id="ph-score"></div>
+    <div class="ph-sit" id="ph-sit"></div>
+  </div>
+  <div class="ph-panel ph-sheet" id="ph-sheet">
+    <button class="cs-coach-btn ph-coach" data-coach>✏️ Coach’s Call</button>
+    <button class="ph-scroll" id="ph-up" aria-label="Previous plays">▲</button>
+    <div class="ph-list" id="ph-list"></div>
+    <button class="ph-scroll" id="ph-down" aria-label="More plays">▼</button>
+    <div class="ph-note" id="ph-note"></div>
+  </div>
+  <div class="ph-panel ph-positions" id="ph-positions" hidden></div>
+  <div class="ph-panel ph-tactics" id="ph-tactics" hidden>
+    <div class="ph-center"><p class="tag">Tactics: in development</p></div>
+  </div>
+</section>
+
+<!-- Game over -->
+<section class="screen ph-screen" id="ph-over" hidden>
+  <div class="ph-center">
+    <h2 class="menu-title" id="ph-over-title"></h2>
+    <p class="final-score" id="ph-over-score"></p>
+    <p class="tag">Rematch from the TV.</p>
+  </div>
+</section>
+
+<!-- Coach's Call: draw your own play (offense) or defensive call right in the game -->
+<dialog class="cc" id="coach-call">
+  <div class="cc-head">
+    <h2 id="cc-title">Coach's Call</h2>
+    <button class="small" id="cc-close">✕ Close</button>
+  </div>
+  <div id="cc-off" class="cc-panel">
+    <div class="cc-layout">
+      <nav class="cc-tools">
+        <button data-tool="move">✋ Move</button>
+        <button data-tool="run">🏈 Run</button>
+        <button data-tool="route" class="active">➜ Route</button>
+        <button data-tool="block">⊥ Block</button>
+        <button data-tool="motion">↝ Motion</button>
+        <button id="dz-clear" class="cc-clear">✕ Clear</button>
+        <button id="dz-run" class="cc-go">▶ Call play</button>
+      </nav>
+      <div class="cc-field">
+        <p id="dz-hint" class="hint"></p>
+        <div id="dz-status" class="dz-status"></div>
+        <div class="dz-canvas-wrap"><canvas id="dz-field"></canvas></div>
+      </div>
+    </div>
+    <!-- Designer controls the popup doesn't show; the designer code still expects them. -->
+    <div hidden>
+      <select id="dz-drop"></select><input id="dz-readstart" type="number"><select id="dz-exchange"><option value="auto"></option><option value="handoff"></option><option value="toss"></option></select>
+      <input id="dz-showdef" type="checkbox"><input id="dz-name" type="text"><select id="dz-start"></select>
+      <button id="dz-undo"></button><button id="dz-save"></button><button id="dz-delete"></button><button id="dz-export"></button><button id="dz-import"></button>
+    </div>
+  </div>
+  <div id="cc-def" class="cc-panel" hidden>
+    <div class="cc-layout">
+      <nav class="cc-tools">
+        <button data-ddtool="move">✋ Move</button>
+        <button data-ddtool="cover" class="active">➜ Man / Zone</button>
+        <button data-ddtool="rush">⚡ Rush</button>
+        <button id="dd-clear" class="cc-clear">✕ Clear</button>
+        <button id="dd-run" class="cc-go">▶ Call play</button>
+      </nav>
+      <div class="cc-field">
+        <p id="dd-hint" class="hint"></p>
+        <div id="dd-status" class="dz-status"></div>
+        <div class="dz-canvas-wrap"><canvas id="dd-field"></canvas></div>
+      </div>
+    </div>
+    <div hidden><input id="dd-name" type="text"><select id="dd-vs"></select><button id="dd-undo"></button><select id="dd-start"></select></div>
+  </div>
+  <dialog id="dz-dialog">
+    <h3 id="dz-dialog-title"></h3>
+    <p id="dz-dialog-help" class="hint"></p>
+    <textarea id="dz-text" rows="18" spellcheck="false"></textarea>
+    <div class="dz-row">
+      <button id="dz-import-go" class="primary">Load play</button>
+      <button id="dz-copy">Copy</button>
+      <button id="dz-close">Close</button>
+    </div>
+  </dialog>
+</dialog>
+
+<script type="module" src="phone.js"></script>
+</body>
+</html>
