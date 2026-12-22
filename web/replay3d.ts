@@ -17,6 +17,7 @@ import { BODY, fieldFor, FieldSpec, GameMode } from '../src/sim';
 
 /** The field being drawn: 7v7 by default, set by each open*() call from its `mode` option. */
 let F: FieldSpec = fieldFor('7v7');
+import { buildCues, createAudio } from './audio';
 import { Action, choreograph, Choreography, looseBallAt, ragdollAt } from './anim';
 import { hasModel, instantiateModel, preloadModels } from './models';
 import { buildOf, widthOf } from '../src/game/characters';
@@ -863,6 +864,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
         <option value="closeup">Close-up</option>
         <option value="overhead">Overhead</option>
       </select></label>
+      <button data-a="mute" title="Sound on/off">🔊</button>
       <input data-a="scrub" type="range" min="0" max="0" step="0.01" value="0">
       <span class="r3-clock"></span>
       <span class="r3-result"></span>
@@ -878,6 +880,16 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   const speedSel = q<HTMLSelectElement>('[data-a=speed]');
   const camSel = q<HTMLSelectElement>('[data-a=camera]');
   const scrub = q<HTMLInputElement>('[data-a=scrub]');
+  const audio = createAudio();
+  const muteBtn = q<HTMLButtonElement>('[data-a=mute]');
+  const showMute = () => {
+    muteBtn.textContent = audio.muted ? '🔇' : '🔊';
+  };
+  showMute();
+  muteBtn.onclick = () => {
+    audio.setMuted(!audio.muted);
+    showMute();
+  };
   const clock = q<HTMLSpanElement>('.r3-clock');
   const resultEl = q<HTMLSpanElement>('.r3-result');
   const logEl = q<HTMLDivElement>('.r3-log');
@@ -1571,7 +1583,9 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     const realDt = Math.min(0.1, (now - last) / 1000);
     last = now;
     if (mode === 'play' && playing) {
+      const prevT = t;
       t += realDt * Number(speedSel.value);
+      audio.advance(prevT, Math.min(t, total));
       if (t >= total) {
         t = total;
         playing = false;
@@ -1698,6 +1712,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     // What each player does and when (throws, catches, jukes, the tackle...), worked out once up front.
     plan = choreograph(r);
     total = plan.total;
+    audio.setCues(buildCues(plan, duration));
     actionsFor = new Map();
     for (const a of plan.actions) actionsFor.set(a.id, [...(actionsFor.get(a.id) ?? []), a]);
     frameMaps = frames.map(byId);
@@ -1783,6 +1798,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
       if (closed) return;
       closed = true;
       cancelAnimationFrame(raf);
+      audio.close();
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('resize', resize);
       disposeTree(scene);
