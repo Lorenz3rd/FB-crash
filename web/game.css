@@ -238,7 +238,8 @@ dialog.cc::backdrop { background: rgba(23, 51, 107, .45); }
 .cc-side label { display: flex; flex-direction: column; gap: 4px; font-size: 15px; font-weight: 700; }
 .cc-side input, .cc-side select { padding: 7px 10px; font-size: 16px; }
 .cc-field .dz-status { margin-bottom: 8px; }
-.cc .dz-status:not(.bad) { display: none; }
+.cc .dz-status:not(.bad) { visibility: hidden; }
+.cc-field .dz-status { min-height: 1.5em; box-sizing: content-box; }
 .cc .dz-status { font-size: 14px; line-height: 1.5; background: #eef8ff; border-radius: 14px; padding: 10px 12px; border-left: 6px solid var(--rim); }
 .cc .dz-status.bad { border-color: var(--red); color: #b52a20; background: #ffefec; }
 .cc-tools .cc-go { margin-top: 14px; text-align: center; padding: 16px 14px; font-size: 24px; color: #6b2e00 !important;
@@ -251,7 +252,7 @@ dialog.cc::backdrop { background: rgba(23, 51, 107, .45); }
 .cc .dz-legend { font-size: 13px; color: var(--ink-soft); display: grid; gap: 5px; background: #2f7d34; color: #fff; border-radius: 14px; padding: 10px 12px; }
 .cc .dz-legend div { display: flex; align-items: center; gap: 8px; }
 .cc .dz-legend i { display: inline-block; width: 26px; height: 2px; flex: none; }
-@media (max-width: 860px) { .cc-layout { grid-template-columns: 1fr; } .cc-tools { flex-direction: row; flex-wrap: wrap; } }
+@media (max-width: 700px) { .cc-layout { grid-template-columns: 1fr; } .cc-tools { flex-direction: row; flex-wrap: wrap; } }
 #dz-dialog { background: #1c2b1c; color: #e8efe8; border: 1px solid #3b553b; border-radius: 8px; width: min(760px, 94vw); }
 #dz-dialog textarea { width: 100%; box-sizing: border-box; }
 
