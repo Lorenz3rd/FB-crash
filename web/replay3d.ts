@@ -695,6 +695,7 @@ function buildBall() {
   const lace = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.03, 0.05), new THREE.MeshBasicMaterial({ color: 0xffffff }));
   lace.position.y = 0.27;
   g.add(ball, lace);
+  g.scale.setScalar(0.72); // smaller ball to match the character models
   return g;
 }
 
@@ -961,7 +962,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
 
   const ball = buildBall();
   scene.add(ball);
-  const ballShadow = new THREE.Mesh(new THREE.CircleGeometry(0.3, 16), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25 }));
+  const ballShadow = new THREE.Mesh(new THREE.CircleGeometry(0.22, 16), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25 }));
   ballShadow.rotation.x = -Math.PI / 2;
   ballShadow.scale.set(1.5, 1, 1);
   scene.add(ballShadow);
