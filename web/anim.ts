@@ -57,11 +57,16 @@ export interface RagdollSample {
   legL: number;
   legR: number;
   spread: number;
+  /** Height off the turf (being launched by a truck). */
+  hop?: number;
+  /** Extra spin around his own vertical axis while airborne. */
+  yaw?: number;
 }
 
 export interface Ragdoll {
   id: string;
-  role: 'down' | 'dive';
+  /** down = tackled, dive = the tackler, knocked = trucked (blown off his feet, out for the play). */
+  role: 'down' | 'dive' | 'knocked';
   t0: number;
   /** Facing (three.js yaw) for the whole fall: a tackled player keeps facing where he was running. */
   heading: number;
@@ -256,6 +261,7 @@ export function choreograph(result: PlayResult): Choreography {
   }
 
   // ---- broken tackles and pass breakups (from the event log)
+  const knocked: Ragdoll[] = [];
   for (const e of result.events) {
     let m: RegExpExecArray | null;
     if ((m = EVENT_PATTERNS.juke.exec(e.text))) {
@@ -264,7 +270,17 @@ export function choreograph(result: PlayResult): Choreography {
       add(idOf(m[2]), 'whiff', e.t - 0.05, e.t + 0.75, dir);
     } else if ((m = EVENT_PATTERNS.truck.exec(e.text))) {
       add(idOf(m[1]), 'truck', e.t - 0.2, e.t + 0.35);
-      add(idOf(m[2]), 'trucked', e.t, e.t + 0.85);
+      // The defender is blown off his feet onto his back and stays down for the play.
+      const di = idOf(m[2]);
+      const ri = idOf(m[1]);
+      const fi = Math.max(0, Math.min(last, Math.round(e.t / dt)));
+      const dp = di && maps[fi].get(di);
+      if (di && ri && dp) {
+        const rv = velAt(ri, fi);
+        const rs = Math.hypot(rv.vx, rv.vy) || 1;
+        const blast = 4 + Math.min(4, rs * 0.5);
+        knocked.push(fall(dp, velAt(di, fi), { vx: (rv.vx / rs) * blast, vy: (rv.vy / rs) * blast }, 'knocked', e.t, hash(di + e.t), duration + POST_PLAY));
+      } else add(di, 'trucked', e.t, e.t + 0.85);
     } else if ((m = EVENT_PATTERNS.swat.exec(e.text))) {
       add(idOf(m[1] ?? m[2]), 'swat', e.t - 0.3, e.t + 0.25);
     }
@@ -274,6 +290,7 @@ export function choreograph(result: PlayResult): Choreography {
   const endVel = new Map<string, { vx: number; vy: number }>();
   for (const p of frames[last].players) endVel.set(p.id, velAt(p.id, last));
   const ragdolls = new Map<string, Ragdoll>();
+  for (const k of knocked) ragdolls.set(k.id, k);
   const texts = result.events.map((e) => e.text);
   const lastCarrier = carriers[last];
   const touchdown = result.touchdown || texts.some((t) => EVENT_PATTERNS.touchdown.test(t));
@@ -290,7 +307,7 @@ export function choreograph(result: PlayResult): Choreography {
     // Fall back to the nearest defender if the text didn't name one.
     const tackler =
       (named && maps[last].get(named)) ||
-      frames[last].players.filter((p) => p.side !== c.side).sort((a, b) => Math.hypot(a.x - c.x, a.y - c.y) - Math.hypot(b.x - c.x, b.y - c.y))[0];
+      frames[last].players.filter((p) => p.side !== c.side && !ragdolls.has(p.id)).sort((a, b) => Math.hypot(a.x - c.x, a.y - c.y) - Math.hypot(b.x - c.x, b.y - c.y))[0];
     const cv = endVel.get(c.id)!;
     const tv = endVel.get(tackler.id)!;
     // The hit pushes the carrier away from the tackler, on top of their own momentum.
@@ -327,7 +344,15 @@ export function choreograph(result: PlayResult): Choreography {
  * tips over under gravity, slides on the turf, bounces once, and its limbs flail
  * on damped springs. Pre-computed so scrubbing back and forth is exact.
  */
-function fall(p: FramePlayer, facingVel: { vx: number; vy: number }, v0: { vx: number; vy: number }, role: 'down' | 'dive', t0: number, seed: number): Ragdoll {
+function fall(
+  p: FramePlayer,
+  facingVel: { vx: number; vy: number },
+  v0: { vx: number; vy: number },
+  role: Ragdoll['role'],
+  t0: number,
+  seed: number,
+  until = t0 + POST_PLAY,
+): Ragdoll {
   const speed0 = Math.hypot(v0.vx, v0.vy);
   const fx = speed0 > 0.01 ? v0.vx / speed0 : p.side === 'off' ? 1 : -1;
   const fy = speed0 > 0.01 ? v0.vy / speed0 : 0;
@@ -353,12 +378,25 @@ function fall(p: FramePlayer, facingVel: { vx: number; vy: number }, v0: { vx: n
   let vx = v0.vx;
   let vy = v0.vy;
   let tilt = 0.05;
-  let w = role === 'dive' ? 3.2 : 1.8 + Math.min(2, speed0 * 0.25);
+  const silly = role === 'knocked';
+  let w = role === 'dive' ? 3.2 : silly ? 5.5 : 1.8 + Math.min(2, speed0 * 0.25);
   let bounced = false;
+  let bounces = 0;
+  // Trucked: launched up and back, spinning a little, arms windmilling.
+  let hop = 0;
+  let vh = silly ? 3.2 : 0;
+  let yaw = 0;
+  const spinRate = silly ? (rnd(12) - 0.5) * 3 : 0;
   const samples: RagdollSample[] = [];
-  const steps = Math.ceil(POST_PLAY / RAGDOLL_DT) + 2;
+  const steps = Math.ceil((until - t0) / RAGDOLL_DT) + 2;
   for (let i = 0; i < steps; i++) {
     const t = i * RAGDOLL_DT;
+    if (silly) {
+      vh -= 10.7 * RAGDOLL_DT;
+      hop = Math.max(0, hop + vh * RAGDOLL_DT);
+      if (hop === 0 && vh < 0) vh = bounces < 1 && Math.abs(vh) > 2 ? -vh * 0.35 : 0;
+      if (hop > 0) yaw += spinRate * RAGDOLL_DT;
+    }
     const ground = tilt > 1.1;
     // Fall: gravity tips the pendulum further the more it leans.
     if (tilt < Math.PI / 2 - 0.08 || w < 0) {
@@ -366,7 +404,11 @@ function fall(p: FramePlayer, facingVel: { vx: number; vy: number }, v0: { vx: n
       tilt += w * RAGDOLL_DT;
     }
     if (tilt >= Math.PI / 2 - 0.08) {
-      if (!bounced && w > 1.5) {
+      if (silly && bounces < 2 && w > 1.5) {
+        w = -w * 0.4; // flops off the turf, twice
+        bounces++;
+        tilt = Math.PI / 2 - 0.09;
+      } else if (!silly && !bounced && w > 1.5) {
         w = -w * 0.22; // one small bounce off the turf
         bounced = true;
         tilt = Math.PI / 2 - 0.09;
@@ -378,7 +420,7 @@ function fall(p: FramePlayer, facingVel: { vx: number; vy: number }, v0: { vx: n
     // Slide: turf friction is much stronger once they're down.
     const sp = Math.hypot(vx, vy);
     if (sp > 0) {
-      const k = Math.max(0, sp - (ground ? 13 : 5) * RAGDOLL_DT) / sp;
+      const k = Math.max(0, sp - (hop > 0 ? 0.5 : ground ? (silly ? 8 : 13) : 5) * RAGDOLL_DT) / sp;
       vx *= k;
       vy *= k;
     }
@@ -388,6 +430,25 @@ function fall(p: FramePlayer, facingVel: { vx: number; vy: number }, v0: { vx: n
     // Limbs: thrown toward a braced pose, with wobble that dies away.
     const fallen = Math.min(1, tilt / (Math.PI / 2));
     const fl = (k: number) => flail[k].amp * Math.sin(t * flail[k].freq + flail[k].ph) * Math.exp(-t * 2.6);
+    if (silly) {
+      // Windmilling arms that wind down, legs kicked up in the air, then the odd twitch.
+      const spin = 14 * Math.exp(-t * 1.2);
+      const twitch = Math.max(0, Math.sin(t * 2.3 + rnd(13) * 6)) ** 12 * 0.6;
+      const kick = fallen * (t < 0.9 ? 1.5 : 0.7 + 0.8 * Math.exp(-(t - 0.9) * 3));
+      samples.push({
+        x,
+        y,
+        tilt,
+        armL: 1.6 + Math.sin(t * spin + 1) * 1.4 * Math.exp(-t * 0.8),
+        armR: 1.6 + Math.sin(t * spin + 2.5) * 1.4 * Math.exp(-t * 0.8),
+        legL: kick + fl(2) * 0.8 + twitch,
+        legR: kick * 0.8 + fl(3) * 0.8 - twitch,
+        spread: 0.9 * fallen + Math.abs(fl(0)) * 0.4,
+        hop,
+        yaw,
+      });
+      continue;
+    }
     const armTarget = role === 'dive' ? 1.7 : forward ? 2.5 * fallen : 1.6 * fallen;
     samples.push({
       x,
@@ -538,6 +599,7 @@ export function ragdollAt(r: Ragdoll, time: number): RagdollSample {
   const f = Math.max(0, Math.min(1, s - i));
   const a = r.samples[i];
   const b = r.samples[i + 1];
-  const l = (k: keyof RagdollSample) => a[k] + (b[k] - a[k]) * f;
-  return { x: l('x'), y: l('y'), tilt: l('tilt'), armL: l('armL'), armR: l('armR'), legL: l('legL'), legR: l('legR'), spread: l('spread') };
+  const l = (k: Exclude<keyof RagdollSample, 'hop' | 'yaw'>) => a[k] + (b[k] - a[k]) * f;
+  const o = (k: 'hop' | 'yaw') => (a[k] ?? 0) + ((b[k] ?? 0) - (a[k] ?? 0)) * f;
+  return { x: l('x'), y: l('y'), tilt: l('tilt'), armL: l('armL'), armR: l('armR'), legL: l('legL'), legR: l('legR'), spread: l('spread'), hop: o('hop'), yaw: o('yaw') };
 }

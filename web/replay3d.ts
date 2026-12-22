@@ -18,7 +18,7 @@ import { BODY, fieldFor, FieldSpec, GameMode } from '../src/sim';
 /** The field being drawn: 7v7 by default, set by each open*() call from its `mode` option. */
 let F: FieldSpec = fieldFor('7v7');
 import { buildCues, createAudio } from './audio';
-import { Action, choreograph, Choreography, looseBallAt, ragdollAt } from './anim';
+import { Action, choreograph, Choreography, looseBallAt, Ragdoll, ragdollAt } from './anim';
 import { hasModel, instantiateModel, preloadModels } from './models';
 import { buildOf, widthOf } from '../src/game/characters';
 import { HUMAN, kindOf } from '../src/game/characters';
@@ -145,6 +145,7 @@ interface Character {
   body: THREE.Group;
   /** Everything above the hips, pivoting at the waist (so blockers bend over, not tip from the ankles). */
   upper: THREE.Group;
+  head: THREE.Object3D;
   legL: THREE.Object3D;
   legR: THREE.Object3D;
   armL: THREE.Object3D;
@@ -377,7 +378,7 @@ function buildModelCharacter(p: FramePlayer, index: number, team: TeamColors, lo
   body.scale.setScalar(look.height / LOOK_BASE_HEIGHT);
   const heading = p.side === 'off' ? 0 : Math.PI;
   root.rotation.y = heading;
-  return { root, body, upper, legL, legR, armL, armR, ring, ballAnchor, width: look?.kind ? widthOf(look.kind) : BODY.width, look: lookKey(look), phase: (index * 1.7) % (Math.PI * 2), heading };
+  return { root, body, upper, head: m.helmet ?? m.head ?? upper, legL, legR, armL, armR, ring, ballAnchor, width: look?.kind ? widthOf(look.kind) : BODY.width, look: lookKey(look), phase: (index * 1.7) % (Math.PI * 2), heading };
 }
 
 function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'off' | 'def', TeamColors>>, look?: PlayerLook): Character {
@@ -684,7 +685,7 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
 
   const heading = p.side === 'off' ? 0 : Math.PI;
   root.rotation.y = heading;
-  return { root, body, upper, legL, legR, armL, armR, ring, ballAnchor, width: look?.kind ? widthOf(look.kind) : BODY.width, look: lookKey(look), phase: (index * 1.7) % (Math.PI * 2), heading };
+  return { root, body, upper, head, legL, legR, armL, armR, ring, ballAnchor, width: look?.kind ? widthOf(look.kind) : BODY.width, look: lookKey(look), phase: (index * 1.7) % (Math.PI * 2), heading };
 }
 
 function buildBall() {
@@ -1132,14 +1133,14 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
       if (rag && time >= rag.t0) {
         const r = ragdollAt(rag, time);
         c.root.position.set(r.x, 0, r.y);
-        c.root.rotation.y = rag.heading;
+        c.root.rotation.y = rag.heading + (r.yaw ?? 0);
         c.heading = rag.heading;
         applyPose(c, {
           bend: 0,
           lean: 0,
           roll: 0,
           twist: 0,
-          lift: Math.sin(r.tilt) * 0.3,
+          lift: Math.sin(r.tilt) * 0.3 + (r.hop ?? 0),
           armL: r.armL,
           armR: r.armR,
           armLx: r.spread,
@@ -1238,6 +1239,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
 
     separateBodies(time);
     drawClashes(time);
+    drawDizzy(time);
 
     // Ball: bouncing loose after an incompletion, in the carrier's hand, or the recorded flight.
     const loose = plan.looseBall && time >= plan.looseBall.t0 ? looseBallAt(plan.looseBall, time) : null;
@@ -1429,6 +1431,50 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     });
   }
 
+  // ---------------------------------------------------------------- dizzy stars
+  // Little stars circling the head of a defender who got trucked, once he's flat on his back.
+  type Dizzy = { rag: Ragdoll; stars: THREE.Sprite[] };
+  let dizzy: Dizzy[] = [];
+  function buildDizzy() {
+    for (const d of dizzy)
+      for (const sp of d.stars) {
+        scene.remove(sp);
+        sp.material.dispose();
+      }
+    dizzy = [...plan.ragdolls.values()]
+      .filter((r) => r.role === 'knocked')
+      .map((r) => ({
+        rag: r,
+        stars: [0, 1, 2].map(() => {
+          const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: starTex, color: 0xffe23d, transparent: true, depthWrite: false }));
+          sp.scale.set(0.32, 0.32, 1);
+          sp.visible = false;
+          scene.add(sp);
+          return sp;
+        }),
+      }));
+  }
+  const headPos = new THREE.Vector3();
+
+  function drawDizzy(time: number) {
+    for (const { rag, stars } of dizzy) {
+      const age = time - rag.t0 - 0.8;
+      const on = age > 0;
+      const c = chars.get(rag.id)!;
+      if (on) {
+        c.root.updateMatrixWorld(true);
+        c.head.getWorldPosition(headPos);
+      }
+      stars.forEach((sp, k) => {
+        sp.visible = on;
+        if (!on) return;
+        const ang = time * 5 + (k * Math.PI * 2) / 3;
+        sp.position.set(headPos.x + Math.cos(ang) * 0.45, headPos.y + 0.45 + Math.sin(time * 7 + k) * 0.06, headPos.z + Math.sin(ang) * 0.45);
+        sp.material.opacity = Math.min(1, age * 3);
+      });
+    }
+  }
+
   // ---------------------------------------------------------------- body spacing
   // The sim keeps bodies apart, but in 3D they still clip: frames are blended,
   // bodies lean and dive past their feet, and after the whistle everyone coasts.
@@ -1476,7 +1522,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
         side = rag.fallZ * Math.sin(tilt) * TORSO;
       }
       // A tackled player on the ground stays put; the tackler and everyone else make room.
-      const w = rag && time >= rag.t0 && rag.role === 'down' ? 0.05 : 1;
+      const w = rag && time >= rag.t0 && rag.role !== 'dive' ? 0.05 : 1;
       const ax = c.root.position.x;
       const az = c.root.position.z;
       segs.set(id, { ax, az, bx: ax + Math.cos(h) * reach + Math.sin(h) * side, bz: az - Math.sin(h) * reach + Math.cos(h) * side, w, r: (BODY_R * c.width) / BODY.width });
@@ -1726,6 +1772,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     ids = frames[0].players.map((p) => p.id);
     scrub.max = String(total);
     buildClashes();
+    buildDizzy();
     setHud(o.hud ?? opts.hud);
 
     // Fresh players for anyone new (or whose side changed); drop anyone not in this play.

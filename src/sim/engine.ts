@@ -44,6 +44,8 @@ export interface FramePlayer {
   engaged: boolean;
   /** Set on the tick a blocked defender tries to shed: which move, and whether it worked. For replays only. */
   shed?: { move: 'left' | 'right' | 'bull'; won: boolean };
+  /** Knocked flat for the rest of the play (trucked). For replays. */
+  down?: boolean;
 }
 
 export interface Frame {
@@ -150,6 +152,8 @@ interface SimPlayer {
   shedMove: ShedMove | null;
   /** Shed attempt made since the last recorded frame (replay data only, never read by the sim). */
   shedTry: { move: 'left' | 'right' | 'bull'; won: boolean } | null;
+  /** Knocked flat (trucked): out of the play, lying on the turf where he fell. */
+  down: boolean;
   slowUntil: number;
   /** When a defender notices a throw / catch and reacts to it. */
   reactAt: number;
@@ -292,8 +296,6 @@ const TRUCK_RANGE = 30;
 /** What a full mismatch adds to the chance of running through him, and to the most that chance can be. */
 const TRUCK_BONUS = 0.2;
 const TRUCK_MAX = 0.03;
-/** Extra seconds a fully overpowered tackler is down after getting run over. */
-const TRUCK_STUN = 0.3;
 const truckPower = (c: Attributes, d: Attributes) =>
   clamp((c.strength - (d.tackling * 0.6 + d.strength * 0.4) - TRUCK_FROM) / TRUCK_RANGE, 0, 1);
 
@@ -451,6 +453,7 @@ export class PlaySim {
       staggerUntil: 0,
       shedMove: null,
       shedTry: null,
+      down: false,
       slowUntil: 0,
       reactAt: Infinity,
       readAt: 0,
@@ -779,6 +782,7 @@ export class PlaySim {
         y: round2(p.pos.y),
         engaged: !!p.engagedWith,
         ...(p.shedTry ? { shed: p.shedTry } : {}),
+        ...(p.down ? { down: true } : {}),
       })),
       ball: { x: round2(b.x), y: round2(b.y), z: round2(b.z) },
     });
@@ -1619,11 +1623,11 @@ export class PlaySim {
     if (this.offPlay.type === 'run' && this.offPlay.pullers?.includes(p.slot as OffSlot)) return this.pullerBehavior(p);
     if (this.offPlay.type === 'run' && this.staysOnMan(p)) return this.runBlockAt(p, p.blockTarget!);
     const qb = this.p('QB');
-    const free = this.defenders().filter((d) => !d.engagedWith);
+    const free = this.defenders().filter((d) => !d.down && !d.engagedWith);
     let target: SimPlayer | null = null;
     let best = Infinity;
     const assigned = p.blockTarget;
-    if (run && assigned && !assigned.engagedWith && this.t >= assigned.shedImmuneUntil && dist(assigned.pos, p.pos) < 12) target = assigned;
+    if (run && assigned && !assigned.down && !assigned.engagedWith && this.t >= assigned.shedImmuneUntil && dist(assigned.pos, p.pos) < 12) target = assigned;
     if (!run && assigned && this.isRusher(assigned) && assigned.pos.x >= qb.pos.x) {
       if (!assigned.engagedWith) target = assigned;
       else {
@@ -1678,7 +1682,7 @@ export class PlaySim {
   private staysOnMan(p: SimPlayer): boolean {
     const man = p.blockTarget;
     if (!man || isOffensiveLine(p.slot) || p.slot === 'RB' || p.slot === 'QB') return false;
-    if (man.engagedWith) return false;
+    if (man.down || man.engagedWith) return false;
     const runner = this.liveRunner();
     return !(runner && runner.pos.x > this.los && man.pos.x < runner.pos.x - 2);
   }
@@ -1762,7 +1766,7 @@ export class PlaySim {
     let target: SimPlayer | null = null;
     let best = Infinity;
     for (const d of this.defenders()) {
-      if (d.engagedWith || d.shedMove || this.t < d.shedImmuneUntil || (protecting && !this.isRusher(d))) continue;
+      if (d.down || d.engagedWith || d.shedMove || this.t < d.shedImmuneUntil || (protecting && !this.isRusher(d))) continue;
       if (through && d.pos.x < runner.pos.x - 2 && d.pos.x < p.pos.x - 1) continue;
       const dd = dist(d.pos, p.pos);
       if (dd > SEEK_RANGE) continue;
@@ -1801,13 +1805,13 @@ export class PlaySim {
       p.pullArrived = true;
     }
     const assigned = p.blockTarget;
-    if (assigned && !assigned.engagedWith && this.t >= assigned.shedImmuneUntil && dist(assigned.pos, hole) < 7) {
+    if (assigned && !assigned.down && !assigned.engagedWith && this.t >= assigned.shedImmuneUntil && dist(assigned.pos, hole) < 7) {
       return this.steer(p, add(assigned.pos, scale(norm(sub(hole, assigned.pos)), 0.8)));
     }
     let target: SimPlayer | null = null;
     let best = Infinity;
     for (const d of this.defenders()) {
-      if (d.engagedWith || this.t < d.shedImmuneUntil || d.pos.x < this.los - 3) continue;
+      if (d.down || d.engagedWith || this.t < d.shedImmuneUntil || d.pos.x < this.los - 3) continue;
       const dd = dist(d.pos, hole);
       if (dd < 7 && dd < best) {
         best = dd;
@@ -2157,6 +2161,8 @@ export class PlaySim {
         const a = ps[i];
         const b = ps[j];
         if (a.engagedWith === b) continue;
+        // A player knocked flat is on the ground: others run over and around him.
+        if (a.down || b.down) continue;
         const c = this.carrier();
         // QB and back are allowed to overlap for the handoff exchange.
         const exchanging = this.offPlay.type === 'run' && (this.handoffT < 0 || this.t < this.handoffT + 0.6);
@@ -2233,7 +2239,7 @@ export class PlaySim {
       // A drawn block runs his whole line before he blocks anyone.
       const path = this.blockPath(b);
       for (const d of this.defenders()) {
-        if (d.engagedWith || d.shedMove || this.t < d.shedImmuneUntil) continue;
+        if (d.down || d.engagedWith || d.shedMove || this.t < d.shedImmuneUntil) continue;
         if (b.beatenBy === d && this.t < b.beatenUntil) continue;
         if (!run && !this.isRusher(d) && !(b.pullArrived && this.downfieldBlock(b))) continue;
         if (!this.onBlockSide(b, d)) continue;
@@ -2639,7 +2645,7 @@ export class PlaySim {
 
     // Help from nearby defenders and a long dive both change the odds.
     let help = 0;
-    for (const o of this.defenders()) if (o !== d && !o.engagedWith && dist(o.pos, c.pos) < 2.5) help += 0.05;
+    for (const o of this.defenders()) if (o !== d && !o.down && !o.engagedWith && dist(o.pos, c.pos) < 2.5) help += 0.05;
     const reach = Math.max(0, gap - 1.3) * 0.15;
     // QBs in the pocket are slippery to bring down cleanly (they can twist away and still throw).
     const pocket = this.sackable(c) && !this.scramble ? 0.15 : 0;
@@ -2663,8 +2669,11 @@ export class PlaySim {
       c.slowUntil = this.t + 0.12;
       this.log(`${this.label(c)} jukes ${this.label(d)}`);
     } else {
-      // Running through contact costs the runner some speed, less when he runs the man over.
-      d.stunnedUntil = this.t + 0.45 + TRUCK_STUN * truck;
+      // Running through contact costs the runner some speed (less when he runs the man over), and
+      // the tackler is knocked flat on his back: he's out of the rest of the play.
+      d.stunnedUntil = Infinity;
+      d.down = true;
+      d.vel = vec(0, 0);
       c.vel = scale(c.vel, 0.7 + 0.15 * truck);
       c.slowUntil = this.t + 0.3 - 0.15 * truck;
       this.log(`${this.label(c)} runs through ${this.label(d)}'s tackle`);
