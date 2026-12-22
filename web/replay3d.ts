@@ -721,6 +721,8 @@ export interface Replay3DOptions {
   firstDownX?: number;
   /** A line of text shown at the top of the field, like a TV score bug. */
   hud?: string;
+  /** Live game view: shows a "Pause" button in the top left that freezes the action and calls this. */
+  onPause?: () => void;
   /** Camera to start with (default broadcast). */
   camera?: CameraMode;
   /** Which game mode's field to draw (default 7v7: 80 x 40 yards; 11v11: 100 x 55). */
@@ -762,6 +764,8 @@ export interface GameView extends Replay3D {
   run(result: PlayResult, describe: (r: PlayResult) => string, opts?: LivePlayOptions): void;
   /** Camera currently shown. */
   readonly camera: CameraMode;
+  /** Freeze or unfreeze the action (the game's pause). */
+  setPaused(paused: boolean): void;
 }
 
 const lerp = (a: number, b: number, f: number) => a + (b - a) * f;
@@ -1251,7 +1255,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     clock.textContent = post > 0 ? `+${post.toFixed(1)}s after whistle` : `t = ${cur.t.toFixed(2)}s`;
     scrub.value = String(time);
     resultEl.textContent = time >= duration - 1e-6 ? describe(result!) : '';
-    playBtn.textContent = playing ? '⏸ Pause' : '▶ Play';
+    playBtn.textContent = live ? '⏸ Pause' : playing ? '⏸ Pause' : '▶ Play';
     const lines = result!.events.filter((e) => e.t <= time + 1e-6).slice(-4);
     logEl.textContent = lines.map((e) => `${e.t.toFixed(2)}s  ${e.text}`).join('\n');
   }
@@ -1567,19 +1571,20 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     renderer.render(scene, camera);
   }
 
+  let gamePaused = false;
   function loop(now: number) {
     const realDt = Math.min(0.1, (now - last) / 1000);
     last = now;
-    if (mode === 'play' && playing) {
+    if (mode === 'play' && playing && !gamePaused) {
       t += realDt * Number(speedSel.value);
       if (t >= total) {
         t = total;
         playing = false;
       }
     }
-    const animDt = mode === 'free' ? realDt : playing ? realDt * Number(speedSel.value) : 0;
+    const animDt = gamePaused ? 0 : mode === 'free' ? realDt : playing ? realDt * Number(speedSel.value) : 0;
     render(animDt, false, realDt);
-    if (mode === 'play' && t >= total && !doneFired) {
+    if (!gamePaused && mode === 'play' && t >= total && !doneFired) {
       doneFired = true;
       playOpts.onDone?.();
     }
@@ -1744,6 +1749,11 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
 
   // ---- controls
   playBtn.onclick = () => {
+    if (live) {
+      gamePaused = true;
+      opts.onPause?.();
+      return;
+    }
     if (mode !== 'play') return;
     if (!playing && t >= total) t = 0;
     playing = !playing;
@@ -1776,6 +1786,9 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   const api: GameView = {
     huddle,
     run,
+    setPaused(p: boolean) {
+      gamePaused = p;
+    },
     get camera() {
       return camSel.value as CameraMode;
     },

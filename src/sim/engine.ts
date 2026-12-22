@@ -52,6 +52,25 @@ export interface Frame {
   ball: { x: number; y: number; z: number };
 }
 
+/** Who did what on a play, by slot, for the box score. Slots are the offense's or defense's own. */
+export interface PlayCredits {
+  /** The QB, when a pass was thrown. */
+  passer?: OffSlot;
+  /** Who caught a completed pass. */
+  receiver?: OffSlot;
+  /** Who had the ball when the play ended (null if it was never held, e.g. an incompletion). */
+  carrier?: OffSlot;
+  /** Defender who made the tackle or sack. */
+  tackler?: DefSlot;
+  sacker?: DefSlot;
+  interceptor?: DefSlot;
+  /** Defender who broke up or batted down a pass. */
+  passDefended?: DefSlot;
+  /** Offensive player who fumbled, and the defender who forced it (when there is one). */
+  fumbler?: OffSlot;
+  forcedBy?: DefSlot;
+}
+
 export interface PlayResult {
   offensePlay: string;
   defensePlay: string;
@@ -68,6 +87,7 @@ export interface PlayResult {
   /** Seconds of pre-snap motion before the snap (event and frame times include it). */
   snapT: number;
   events: PlayEvent[];
+  credits: PlayCredits;
   frames?: Frame[];
 }
 
@@ -298,6 +318,7 @@ export class PlaySim {
   private passAttempted = false;
   private passCompleted = false;
   private brokenTackles = 0;
+  private credits: PlayCredits = {};
   private handoffT = -1;
   /** Toss plays: the QB has pitched the ball (it may still be in the air). */
   private pitched = false;
@@ -992,6 +1013,7 @@ export class PlaySim {
     this.handoffT = this.t; // he has the ball now: from here it plays like a handoff
     if (this.rng.chance(muff)) {
       const lost = this.rng.chance(0.4);
+      this.credits.fumbler = r.slot as OffSlot;
       this.log(`${this.label(r)} muffs the pitch: FUMBLE, ${lost ? 'defense recovers' : `${this.label(r)} falls on it`}`);
       if (lost) return this.finish('fumble', b.to.x - this.los);
       r.vel = scale(r.vel, 0.15);
@@ -1371,6 +1393,7 @@ export class PlaySim {
     };
     this.passAttempted = true;
     this.throwTarget = o.receiver.slot as OffSlot;
+    this.credits.passer = 'QB';
     this.airYards = Math.round((landing.x - this.los) * 10) / 10;
     this.log(`QB throws to ${this.label(o.receiver)}${pressured ? ' under pressure' : ''} (${this.airYards} air yards)`);
     for (const d of this.defenders()) d.reactAt = this.t + this.reaction(d) + 0.1;
@@ -2357,10 +2380,12 @@ export class PlaySim {
       const pInt = 0.06 + p01(d.s.catching) * 0.14;
       const pBat = 0.3 + p01(d.s.coverage) * 0.25;
       if (roll < pInt) {
+        this.credits.interceptor = d.slot as DefSlot;
         this.log(`${this.label(d)} jumps the lane: INTERCEPTION`);
         return this.finish('interception', 0, d.pos);
       }
       if (roll < pInt + pBat) {
+        this.credits.passDefended = d.slot as DefSlot;
         this.log(`${this.label(d)} bats the pass down`);
         return this.finish('incomplete', 0);
       }
@@ -2395,6 +2420,7 @@ export class PlaySim {
       const position = (intR - dd) / intR;
       const pInt = position * (0.06 + 0.3 * p01(d.s.catching)) * (dd < rd ? 1 : 0.35);
       if (this.rng.chance(pInt)) {
+        this.credits.interceptor = d.slot as DefSlot;
         this.log(`${this.label(d)} INTERCEPTS the pass`);
         return this.finish('interception', 0, spot);
       }
@@ -2423,11 +2449,13 @@ export class PlaySim {
         r.slowUntil = this.t + (contested ? 0.35 : 0.2);
         this.ball = { ...this.ball, state: 'held', carrier: r };
         this.passCompleted = true;
+        this.credits.receiver = r.slot as OffSlot;
         this.log(`${this.label(r)} makes the catch${d && dd < 1.6 ? ' in traffic' : ''}`);
         if (r.pos.x >= this.field.length) return this.finish('complete', this.field.length - this.los);
         for (const x of this.defenders()) x.reactAt = Math.min(x.reactAt, this.t + 0.15);
         return;
       }
+      if (d && dd < 1.6) this.credits.passDefended = d.slot as DefSlot;
       this.log(d && dd < 1.6 ? `Pass broken up by ${this.label(d)}` : `${this.label(r)} drops it`);
       return this.finish('incomplete', 0);
     }
@@ -2521,6 +2549,8 @@ export class PlaySim {
       const pFumble = 0.012 * (1.8 - p01(c.s.carrying)) * (0.5 + p01(d.s.strength));
       if (this.rng.chance(pFumble)) {
         const lost = this.rng.chance(0.5);
+        this.credits.fumbler = c.slot as OffSlot;
+        if (lost) this.credits.forcedBy = d.slot as DefSlot;
         this.log(`${this.label(c)} FUMBLES, ${lost ? 'defense recovers' : 'offense falls on it'}`);
         if (lost) return this.finish('fumble', c.pos.x - this.los);
       }
@@ -2529,10 +2559,12 @@ export class PlaySim {
     const fall = c.vel.x > 2 ? clamp(0.8 + (c.s.strength - d.s.strength) / 60, 0.2, 2) : 0;
     const endX = c.pos.x + fall;
     if (sack) {
+      this.credits.sacker = d.slot as DefSlot;
       this.log(`SACK by ${this.label(d)}${tried === 'juke' ? ' (QB tried to spin away)' : ''}`);
       return this.finish('sack', endX - this.los);
     }
     const how = tried === 'juke' ? ' after a juke attempt' : tried === 'break' ? ' trying to run through him' : '';
+    this.credits.tackler = d.slot as DefSlot;
     this.log(`${this.label(c)} tackled by ${this.label(d)}${how}`);
     this.finish(this.passCompleted ? 'complete' : 'run', Math.min(endX, this.field.length) - this.los);
   }
@@ -2563,6 +2595,9 @@ export class PlaySim {
     if (this.result) return;
     if (this.ball.state === 'air') this.ball = { ...this.ball, state: 'dead' };
     const y = Math.round(yards * 10) / 10;
+    const holder = this.carrier();
+    if (holder) this.credits.carrier = holder.slot as OffSlot;
+    else if (this.credits.fumbler) this.credits.carrier = this.credits.fumbler;
     this.record();
     this.result = {
       offensePlay: this.offPlay.id,
@@ -2579,6 +2614,7 @@ export class PlaySim {
       duration: Math.round(this.t * 100) / 100,
       snapT: Math.round(this.snapT * 100) / 100,
       events: this.events,
+      credits: this.credits,
       frames: this.opts.record ? this.frames : undefined,
     };
   }
