@@ -72,22 +72,28 @@ export interface GameAudio {
   setCues(cues: Cue[]): void;
   muted: boolean;
   setMuted(m: boolean): void;
+  /** Crowd noise (ambient bed and cheers) on its own switch; effects keep playing when it is off. */
+  crowd: boolean;
+  setCrowd(on: boolean): void;
   close(): void;
 }
 
 const MUTE_KEY = 'fbcrash.muted';
+const CROWD_KEY = 'fbcrash.crowd';
 
 export function createAudio(): GameAudio {
   const Ctor: typeof AudioContext | undefined =
     typeof window !== 'undefined' ? window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext : undefined;
   let cues: Cue[] = [];
   let muted = false;
+  let crowd = true;
   try {
     muted = localStorage.getItem(MUTE_KEY) === '1';
+    crowd = localStorage.getItem(CROWD_KEY) !== '0';
   } catch {
     /* storage unavailable */
   }
-  if (!Ctor) return { advance() {}, setCues() {}, muted, setMuted() {}, close() {} };
+  if (!Ctor) return { advance() {}, setCues() {}, muted, setMuted() {}, crowd, setCrowd() {}, close() {} };
 
   const ctx = new Ctor();
   const master = ctx.createGain();
@@ -116,6 +122,9 @@ export function createAudio(): GameAudio {
   const noise = noiseBuf(2);
 
   // ---- ambient crowd: looping band-passed noise with a slow swell.
+  const crowdSwitch = ctx.createGain();
+  crowdSwitch.gain.value = crowd ? 1 : 0;
+  crowdSwitch.connect(master);
   const crowdGain = ctx.createGain();
   crowdGain.gain.value = 0.07;
   const crowdSrc = ctx.createBufferSource();
@@ -130,7 +139,7 @@ export function createAudio(): GameAudio {
   const lfoDepth = ctx.createGain();
   lfoDepth.gain.value = 0.025;
   lfo.connect(lfoDepth).connect(crowdGain.gain);
-  crowdSrc.connect(crowdBand).connect(crowdGain).connect(master);
+  crowdSrc.connect(crowdBand).connect(crowdGain).connect(crowdSwitch);
   crowdSrc.start();
   lfo.start();
 
@@ -253,6 +262,18 @@ export function createAudio(): GameAudio {
       master.gain.setTargetAtTime(m ? 0 : 0.8, ctx.currentTime, 0.05);
       try {
         localStorage.setItem(MUTE_KEY, m ? '1' : '0');
+      } catch {
+        /* ignore */
+      }
+    },
+    get crowd() {
+      return crowd;
+    },
+    setCrowd(on) {
+      crowd = on;
+      crowdSwitch.gain.setTargetAtTime(on ? 1 : 0, ctx.currentTime, 0.08);
+      try {
+        localStorage.setItem(CROWD_KEY, on ? '1' : '0');
       } catch {
         /* ignore */
       }
