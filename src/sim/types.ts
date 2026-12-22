@@ -48,6 +48,8 @@ export interface PlayerDef {
   name: string;
   position: Position;
   stats: Stats;
+  /** Body width in yards (default BODY.width). Wider players take up more room and reach further to block, tackle and catch. */
+  width?: number;
 }
 
 /** 7 offensive spots: quarterback, running back, 3 linemen, 2 wide receivers. */

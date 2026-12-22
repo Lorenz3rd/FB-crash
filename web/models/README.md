@@ -24,6 +24,10 @@ keep their built-in model, so you can switch over one at a time.
 - **Size:** any size. The game scales it so the top of the head is at the standard height, then
   scales it again by the character's height in `characters.ts` (Mario is shorter than Bowser).
   Feet go on the ground automatically.
+- **Width:** the game plays each character at the width set by its build in `BUILDS`
+  (`src/game/characters.ts`): it decides how close players get and how far they reach to block,
+  tackle and catch. If your model is much wider or slimmer than the built-in one, change its
+  build there too so the gameplay matches what you see.
 - **Parts:** separate objects with these names (Blender's `.001` suffixes are fine):
 
   | Name | What it is | Origin (pivot) |
