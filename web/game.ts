@@ -568,19 +568,38 @@ function openCoachCall() {
   }
   coachTools.off.setMode(game.mode, pb().offense);
   coachTools.def.setBook(pb().defense, pb().offense);
-  // Offense always starts from the basic Inside Run formation.
-  const base = pb().offense.find((p) => p.id === 'inside-run') ?? pb().offense[0];
-  const d = toDiagram(base as OffensivePlay);
-  d.lines = {};
-  d.reads = [];
-  delete d.motion;
-  delete d.id;
-  d.name = "Coach's Call";
-  coachTools.off.diagram = d;
+  // Opens on whatever was drawn last in this mode; the first time, on the basic Inside Run formation.
+  const saved = loadCoachDraft();
+  if (saved.off) coachTools.off.diagram = saved.off;
+  else {
+    const base = pb().offense.find((p) => p.id === 'inside-run') ?? pb().offense[0];
+    const d = toDiagram(base as OffensivePlay);
+    d.lines = {};
+    d.reads = [];
+    delete d.motion;
+    delete d.id;
+    d.name = "Coach's Call";
+    coachTools.off.diagram = d;
+  }
+  if (saved.def) coachTools.def.diagram = saved.def;
   window.dispatchEvent(new Event('resize')); // the canvases had no size while hidden
   coachTools.def.show();
   coachTools.off.redraw();
 }
+
+const COACH_KEY = 'fbcrash.coachCall';
+function loadCoachDraft(): { off?: ReturnType<typeof initDesigner>['diagram']; def?: ReturnType<typeof initDefDesigner>['diagram'] } {
+  try {
+    return JSON.parse(localStorage.getItem(`${COACH_KEY}.${game.mode}`) ?? '{}') ?? {};
+  } catch {
+    return {};
+  }
+}
+/** Remember both drawings so Coach's Call reopens on the last one (also after a reload). */
+function saveCoachDraft() {
+  if (coachTools) localStorage.setItem(`${COACH_KEY}.${game.mode}`, JSON.stringify({ off: coachTools.off.diagram, def: coachTools.def.diagram }));
+}
+coachDialog.addEventListener('close', saveCoachDraft);
 
 function callCoach(play: OffensivePlay | DefensivePlay) {
   coachDialog.close();

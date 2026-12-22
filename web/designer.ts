@@ -77,6 +77,19 @@ export interface DesignerTheme {
  * A player token. The dev look is a plain dot; the game look (`chunky`) is a big glossy
  * button with a white rim and navy outline, like the exhibition's menus.
  */
+/**
+ * Height the field can use: from the top of the canvas to the bottom of the popup it sits in
+ * (Coach's Call), so the field fills the window without scrolling. Outside a popup, most of the window.
+ */
+export function roomHeight(canvas: HTMLCanvasElement): number {
+  const dlg = canvas.closest('dialog');
+  const wrap = canvas.parentElement!;
+  if (!dlg || !dlg.open) return Math.max(300, Math.min(640, window.innerHeight - 230));
+  const pad = parseFloat(getComputedStyle(dlg).paddingBottom) || 0;
+  const border = 14; // canvas border and ring
+  return Math.max(220, dlg.getBoundingClientRect().bottom - wrap.getBoundingClientRect().top - pad - border - 6);
+}
+
 export function drawChip(g: CanvasRenderingContext2D, x: number, y: number, s: number, label: string, c: { fill: string; ring: string; text: string }, chunky: boolean) {
   g.textAlign = 'center';
   if (!chunky) {
@@ -251,7 +264,7 @@ export function initDesigner(hooks: DesignerHooks) {
 
   function resize() {
     const room = canvas.parentElement!.clientWidth || 600;
-    s = Math.max(7, Math.min(room / F().width, 640 / (VIEW.deep - VIEW.back)));
+    s = Math.max(7, Math.min(room / F().width, roomHeight(canvas) / (VIEW.deep - VIEW.back)));
     canvas.width = Math.round(F().width * s);
     canvas.height = Math.round((VIEW.deep - VIEW.back) * s);
     draw();

@@ -6,7 +6,7 @@
  *   Rush      click a defender to send him after the QB
  * The drawing becomes a DefensivePlay (src/sim/defdesigner.ts) that the simulator runs.
  */
-import { DesignerTheme, drawChip, GAME_THEME } from './designer';
+import { DesignerTheme, drawChip, GAME_THEME, roomHeight } from './designer';
 import {
   BODY,
   clampRadius,
@@ -91,7 +91,7 @@ export function initDefDesigner(hooks: DefDesignerHooks) {
 
   function resize() {
     const room = canvas.parentElement!.clientWidth || 600;
-    s = Math.max(7, Math.min(room / F().width, 600 / (VIEW.deep - VIEW.back)));
+    s = Math.max(7, Math.min(room / F().width, roomHeight(canvas) / (VIEW.deep - VIEW.back)));
     canvas.width = Math.round(F().width * s);
     canvas.height = Math.round((VIEW.deep - VIEW.back) * s);
     draw();
