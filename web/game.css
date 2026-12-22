@@ -319,3 +319,5 @@ dialog.cc::backdrop { background: rgba(23, 51, 107, .45); }
 .pos-btn.selected { background: var(--rim, #2b5bd7); color: #fff; }
 .pos-btn:disabled { opacity: .45; }
 .ph-positions { overflow: auto; padding: 8px; }
+
+.chs-face svg { width: 100%; height: 100%; display: block; pointer-events: none; }

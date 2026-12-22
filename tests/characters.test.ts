@@ -62,3 +62,8 @@ describe('characters', () => {
     expect(initials('Mario')).toBe('M');
   });
 });
+
+it('every character has a head drawing', async () => {
+  const { portraitSvg } = await import('../web/portraits');
+  for (const k of CHARACTER_KINDS) expect(portraitSvg(k.id), k.name).toContain('<svg');
+});
