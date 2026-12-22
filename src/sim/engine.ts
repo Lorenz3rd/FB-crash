@@ -283,6 +283,21 @@ export const optimalChance = (insight: number) => 0.25 + 0.73 * Math.pow(p01(ins
 const TACKLE_RANGE = 1.7;
 
 /**
+ * Trucking: how badly a runner overpowers a tackler, 0 to 1. Nothing until his Strength is
+ * TRUCK_FROM points over the defender's tackling power (60% Tackle, 40% Strength), full
+ * TRUCK_RANGE points after that.
+ */
+const TRUCK_FROM = 10;
+const TRUCK_RANGE = 30;
+/** What a full mismatch adds to the chance of running through him, and to the most that chance can be. */
+const TRUCK_BONUS = 0.2;
+const TRUCK_MAX = 0.03;
+/** Extra seconds a fully overpowered tackler is down after getting run over. */
+const TRUCK_STUN = 0.3;
+const truckPower = (c: Attributes, d: Attributes) =>
+  clamp((c.strength - (d.tackling * 0.6 + d.strength * 0.4) - TRUCK_FROM) / TRUCK_RANGE, 0, 1);
+
+/**
  * Chance a blocked defender brings the runner down with one arm. It takes both Tackle over 70 and
  * Strength over 60 to have any chance, and even a 100/100 defender only gets a weak runner about 1
  * time in 8. Strong, agile, sure-handed runners cut it further.
@@ -2618,6 +2633,9 @@ export class PlaySim {
     // behind are easier to shed, and a big hit head-on is the hardest to survive.
     const hit = d.s.tackling * 0.6 + d.s.strength * 0.4 + 12 * closing * Math.max(0, front);
     const pBreak = 0.03 + (c.s.strength + 8 * momentum - hit) / 110 + (front < 0 ? 0.06 : 0.04 * side);
+    // A much stronger runner trucks a weak tackler: far better odds, and help counts for less.
+    // (Runners only: a passer in the pocket isn't lowering his shoulder.)
+    const truck = this.sackable(c) ? 0 : truckPower(c.s, d.s);
 
     // Help from nearby defenders and a long dive both change the odds.
     let help = 0;
@@ -2626,11 +2644,14 @@ export class PlaySim {
     // QBs in the pocket are slippery to bring down cleanly (they can twist away and still throw).
     const pocket = this.sackable(c) && !this.scramble ? 0.15 : 0;
     const odds = (p: number) => clamp(p - help + reach + pocket, 0.02, 0.7);
+    const breakOdds = clamp(pBreak + TRUCK_BONUS * truck - help * (1 - 0.5 * truck) + reach + pocket, 0.02, 0.7 + TRUCK_MAX * truck);
 
     // Picking the right move is a decision: Offensive Insight sets how often it's the better one.
-    const better = odds(pJuke) >= odds(pBreak) ? 'juke' : 'break';
-    const move = this.rng.chance(optimalChance(c.s.offensiveInsight)) ? better : better === 'juke' ? 'break' : 'juke';
-    const pEscape = odds(move === 'juke' ? pJuke : pBreak);
+    const better = odds(pJuke) >= breakOdds ? 'juke' : 'break';
+    // (Lowering his shoulder on a man he overpowers takes no great read.)
+    const read = optimalChance(c.s.offensiveInsight);
+    const move = this.rng.chance(better === 'break' ? read + (1 - read) * 0.6 * truck : read) ? better : better === 'juke' ? 'break' : 'juke';
+    const pEscape = move === 'juke' ? odds(pJuke) : breakOdds;
     if (!this.rng.chance(pEscape)) return this.tackled(c, d, move);
 
     this.brokenTackles++;
@@ -2642,10 +2663,10 @@ export class PlaySim {
       c.slowUntil = this.t + 0.12;
       this.log(`${this.label(c)} jukes ${this.label(d)}`);
     } else {
-      // Running through contact costs the runner some speed.
-      d.stunnedUntil = this.t + 0.45;
-      c.vel = scale(c.vel, 0.7);
-      c.slowUntil = this.t + 0.3;
+      // Running through contact costs the runner some speed, less when he runs the man over.
+      d.stunnedUntil = this.t + 0.45 + TRUCK_STUN * truck;
+      c.vel = scale(c.vel, 0.7 + 0.15 * truck);
+      c.slowUntil = this.t + 0.3 - 0.15 * truck;
       this.log(`${this.label(c)} runs through ${this.label(d)}'s tackle`);
     }
   }

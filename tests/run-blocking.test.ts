@@ -82,3 +82,24 @@ describe('arm tackles by blocked defenders', () => {
     expect(best).toBeLessThan(0.14);
   });
 });
+
+describe('trucking', () => {
+  /** Broken tackles per inside run with every player on each side the same character. */
+  const broken = (offId: string, defId: string) => {
+    const team = <L extends object>(lineup: L, id: string) =>
+      Object.fromEntries(Object.entries(lineup).map(([slot, p]) => [slot, { ...p, stats: kindOf(id).stats!, width: widthOf(id) }])) as L;
+    const offense = team(makeOffense('HOME'), offId);
+    const defense = team(makeDefense('AWAY'), defId);
+    let total = 0;
+    const n = 300;
+    for (let i = 0; i < n; i++) total += simulatePlay(offense, defense, play('inside-run'), GAME_DEFENSE[i % GAME_DEFENSE.length], { seed: 9 + i * 7919 }).brokenTackles;
+    return total / n;
+  };
+
+  it('a strong runner trucks weak defenders, but not strong ones', () => {
+    const vsLink = broken('bowser', 'link');
+    expect(vsLink).toBeGreaterThan(1.2);
+    expect(vsLink).toBeLessThan(1.9);
+    expect(broken('bowser', 'bowser')).toBeLessThan(0.4);
+  });
+});
