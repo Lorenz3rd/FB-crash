@@ -217,13 +217,13 @@ body.game .page h3 { font-size: 20px; color: #fff; -webkit-text-stroke: 5px var(
 .cs-coach-btn { font-size: 16px; font-weight: 700; padding: 6px 18px; border-radius: 999px !important; color: var(--ink) !important; background: linear-gradient(#fff, #ffe680) !important; border: 3px solid #fff !important;
   box-shadow: 0 0 0 2px var(--ink), 0 4px 0 2px rgba(23, 51, 107, .2); cursor: pointer; font-family: var(--font); }
 .cs-coach-btn:hover { transform: translateY(-2px) scale(1.04); }
-dialog.cc { width: min(860px, 96vw); max-height: 94vh; overflow: auto; padding: 16px 20px 20px; border: 4px solid #fff; border-radius: 28px; background: var(--panel); color: var(--ink);
+dialog.cc { width: 96vw; max-width: 96vw; height: 94vh; max-height: 94vh; box-sizing: border-box; overflow: auto; padding: 16px 20px 20px; border: 4px solid #fff; border-radius: 28px; background: #f4fbff; color: var(--ink);
   box-shadow: 0 0 0 4px var(--rim), 0 10px 0 4px var(--rim-dark), 0 24px 60px rgba(23, 51, 107, .45); font-family: var(--font); }
 dialog.cc::backdrop { background: rgba(23, 51, 107, .45); }
 .cc-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
 .cc-head h2 { margin: 0; font-size: 30px; font-weight: 700; color: #fff; -webkit-text-stroke: 7px var(--ink); paint-order: stroke fill; letter-spacing: .5px; }
 .cc .cc-panel[hidden] { display: none; }
-.cc-layout { display: grid; grid-template-columns: 180px minmax(280px, 560px); justify-content: center; gap: 18px; align-items: start; }
+.cc-layout { display: grid; grid-template-columns: 200px minmax(280px, 1fr); gap: 18px; align-items: start; }
 .cc-tools { display: flex; flex-direction: column; gap: 10px; }
 .cc-tools button { font-size: 18px; font-weight: 700; padding: 10px 14px; text-align: left; border-radius: 999px !important; border: 3px solid #fff !important;
   background: linear-gradient(#ffffff, #dff3ff) !important; color: var(--ink) !important; box-shadow: 0 0 0 2px #b9dcf5, 0 4px 0 2px rgba(23, 51, 107, .15); cursor: pointer; transition: transform .12s cubic-bezier(.3, 1.6, .5, 1); }
@@ -232,12 +232,14 @@ dialog.cc::backdrop { background: rgba(23, 51, 107, .45); }
 .cc-tools .cc-clear { margin-top: 10px; background: linear-gradient(#ff8f84, var(--red)) !important; color: #fff !important; box-shadow: 0 0 0 2px #b52a20, 0 4px 0 2px #b52a20; }
 .cc-field .hint { margin: 0 0 8px; min-height: 2.6em; font-size: 14px; color: var(--ink-soft); }
 .cc-field .hint.bad { color: var(--red); }
-.cc .dz-canvas-wrap canvas { display: block; touch-action: none; user-select: none; width: 100%; height: auto; border-radius: 16px; border: 4px solid #fff; box-shadow: 0 0 0 3px var(--rim); }
+.cc .dz-canvas-wrap { display: flex; justify-content: center; max-width: none; width: 100%; }
+.cc .dz-canvas-wrap canvas { display: block; max-width: 100%; touch-action: none; user-select: none; width: auto; height: auto; border-radius: 16px; border: 4px solid #fff; box-shadow: 0 0 0 3px var(--rim); }
 .cc-side { display: flex; flex-direction: column; gap: 12px; }
 .cc-side label { display: flex; flex-direction: column; gap: 4px; font-size: 15px; font-weight: 700; }
 .cc-side input, .cc-side select { padding: 7px 10px; font-size: 16px; }
 .cc-field .dz-status { margin-bottom: 8px; }
-.cc .dz-status:not(.bad) { display: none; }
+.cc .dz-status:not(.bad) { visibility: hidden; }
+.cc-field .dz-status { min-height: 1.5em; box-sizing: content-box; }
 .cc .dz-status { font-size: 14px; line-height: 1.5; background: #eef8ff; border-radius: 14px; padding: 10px 12px; border-left: 6px solid var(--rim); }
 .cc .dz-status.bad { border-color: var(--red); color: #b52a20; background: #ffefec; }
 .cc-tools .cc-go { margin-top: 14px; text-align: center; padding: 16px 14px; font-size: 24px; color: #6b2e00 !important;
@@ -250,7 +252,7 @@ dialog.cc::backdrop { background: rgba(23, 51, 107, .45); }
 .cc .dz-legend { font-size: 13px; color: var(--ink-soft); display: grid; gap: 5px; background: #2f7d34; color: #fff; border-radius: 14px; padding: 10px 12px; }
 .cc .dz-legend div { display: flex; align-items: center; gap: 8px; }
 .cc .dz-legend i { display: inline-block; width: 26px; height: 2px; flex: none; }
-@media (max-width: 860px) { .cc-layout { grid-template-columns: 1fr; } .cc-tools { flex-direction: row; flex-wrap: wrap; } }
+@media (max-width: 700px) { .cc-layout { grid-template-columns: 1fr; } .cc-tools { flex-direction: row; flex-wrap: wrap; } }
 #dz-dialog { background: #1c2b1c; color: #e8efe8; border: 1px solid #3b553b; border-radius: 8px; width: min(760px, 94vw); }
 #dz-dialog textarea { width: 100%; box-sizing: border-box; }
 
