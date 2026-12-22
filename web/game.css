@@ -307,3 +307,13 @@ dialog.cc::backdrop { background: rgba(23, 51, 107, .45); }
 .bx th { background: #e6f6ff; }
 .bx tr.total td { font-weight: 700; border-top: 2px solid var(--rim); }
 .bx-in-final { position: static; background: none; display: block; }
+
+/* position swapping */
+.pos-swap .pos-hint { margin: 0 0 8px; text-align: center; }
+.pos-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.pos-col h3 { margin: 0 0 6px; text-align: center; }
+.pos-btn { display: flex; justify-content: space-between; align-items: center; width: 100%; gap: 8px; margin: 0 0 6px; padding: 8px 10px; border-radius: 12px; font-weight: 700; }
+.pos-btn span { font-weight: 500; opacity: .8; font-size: .85em; }
+.pos-btn.selected { background: var(--rim, #2b5bd7); color: #fff; }
+.pos-btn:disabled { opacity: .45; }
+.ph-positions { overflow: auto; padding: 8px; }

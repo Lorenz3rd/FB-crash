@@ -10,6 +10,7 @@ import { face, STAT_SHORT } from './charselect';
 import { CHARACTER_KINDS, heightText, HUMAN, kindOf } from '../src/game/characters';
 import { CallChoice, PhoneToHost, PhoneView, TEAM_PALETTE } from './h2h-protocol';
 import { openRelay } from './relay';
+import { makePicker, renderPositions } from './positions-ui';
 import { GAME_THEME, initDesigner } from './designer';
 import { initDefDesigner } from './defdesigner';
 
@@ -278,14 +279,28 @@ for (const b of document.querySelectorAll<HTMLElement>('[data-choose]')) b.oncli
 
 // ---- play calling
 
-let tab: 'sheet' | 'tactics' = 'sheet';
+let tab: 'sheet' | 'positions' | 'tactics' = 'sheet';
 for (const b of document.querySelectorAll<HTMLElement>('[data-tab]')) {
   b.onclick = () => {
     tab = b.dataset.tab as typeof tab;
     for (const t of document.querySelectorAll<HTMLElement>('[data-tab]')) t.classList.toggle('active', t === b);
     $('ph-sheet').hidden = tab !== 'sheet';
+    $('ph-positions').hidden = tab !== 'positions';
     $('ph-tactics').hidden = tab !== 'tactics';
+    if (tab === 'positions') renderPositionsTab();
   };
+}
+
+const posPicker = makePicker(
+  (side, a, b) => send({ k: 'swap', side, a, b }),
+  () => renderPositionsTab(),
+);
+function renderPositionsTab() {
+  if (!view) return;
+  const locked = view.phase === 'running';
+  renderPositions($('ph-positions'), view.roster, posPicker.pending, posPicker.pick);
+  for (const b of $('ph-positions').querySelectorAll<HTMLButtonElement>('.pos-btn')) b.disabled = b.disabled || locked;
+  if (locked) $('ph-positions').querySelector('.pos-hint')!.textContent = '📺 Play in progress. Swap positions between plays.';
 }
 
 const list = $('ph-list');
@@ -325,6 +340,7 @@ function renderGame(v: PhoneView, prev: PhoneView | null) {
         ? `${oppName} has called a play. Your call!`
         : `Pick your ${g.onOffense ? 'play' : 'defense'}.`;
   if (running && coachDialog.open) coachDialog.close();
+  if (tab === 'positions') renderPositionsTab();
   show('ph-game');
 }
 
