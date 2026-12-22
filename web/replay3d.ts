@@ -13,8 +13,15 @@
  */
 import * as THREE from 'three';
 import type { Frame, FramePlayer, PlayResult } from '../src/sim';
-import { BODY, FIELD } from '../src/sim';
+import { BODY, fieldFor, FieldSpec, GameMode } from '../src/sim';
+
+/** The field being drawn: 7v7 by default, set by each open*() call from its `mode` option. */
+let F: FieldSpec = fieldFor('7v7');
+import { buildCues, createAudio } from './audio';
 import { Action, choreograph, Choreography, looseBallAt, ragdollAt } from './anim';
+import { hasModel, instantiateModel, preloadModels } from './models';
+import { buildOf, widthOf } from '../src/game/characters';
+import { HUMAN, kindOf } from '../src/game/characters';
 
 // ---------------------------------------------------------------- look & feel
 
@@ -34,7 +41,7 @@ const toon = (color: number) => new THREE.MeshToonMaterial({ color });
 // ---------------------------------------------------------------- field
 
 function buildField(scene: THREE.Scene) {
-  const { length, width, endZone } = FIELD;
+  const { length, width, endZone } = F;
   // Grass stripes every 5 yards, plus end zones.
   for (let x = 0; x < length; x += 5) {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(5, width), toon(x % 10 === 0 ? COLORS.grassA : COLORS.grassB));
@@ -145,9 +152,101 @@ interface Character {
   ring: THREE.Mesh;
   /** Point in the right hand where a carried ball sits. */
   ballAnchor: THREE.Object3D;
+  /** Body width in yards (the same width the simulation gives the player). */
+  width: number;
+  /** The look it was built with (lookKey), to rebuild it when the roster changes. */
+  look: string;
   phase: number;
   heading: number;
 }
+
+/**
+ * How one player looks: the name on their jersey and their height. Players without one
+ * show their position on the jersey and are built at the standard height.
+ */
+export interface PlayerLook {
+  label: string;
+  /** Height in inches; the model is built for LOOK_BASE_HEIGHT and scaled from there. */
+  height: number;
+  /** Character id (src/game/characters.ts); picks a custom outfit and hair if there is one. */
+  kind?: string;
+}
+
+/**
+ * Custom bodies for some roster characters. Only the helmet is in the team's color: the
+ * clothes are the character's own. `overalls` is a stocky build in a work shirt and overalls
+ * with boots; `dress` is a slim build in a long gown with gloves.
+ */
+interface Outfit {
+  /** `creature`: no clothes; fur or scales (`top`) with a lighter face and belly (`skin`, `belly`). */
+  /** `round`: a ball-shaped body (stubby limbs). `tunic`: a short belted tunic over tights. */
+  style: 'overalls' | 'dress' | 'creature' | 'round' | 'tunic';
+  /** Shirt (overalls) or bodice and gown (dress). */
+  top: number;
+  /** Overalls, or the gown's trim and puffed sleeves. */
+  bottom: number;
+  /** Boots or shoes. */
+  shoes: number;
+  /** Gloves (dress) or hands (overalls, skin when missing). */
+  gloves?: number;
+  hair: number;
+  hairStyle: 'short' | 'long' | 'ponytail' | 'spiky' | 'bun' | 'none';
+  skin: number;
+  nose?: boolean;
+  /** Small charms on the sides of the helmet. */
+  charm?: number;
+  /** Creature parts. */
+  belly?: number;
+  /** Spiked shell on the back: shell color, spike color. */
+  shell?: [number, number];
+  tail?: boolean;
+  /** Swept-back quills behind the head. */
+  quills?: boolean;
+  muzzle?: boolean;
+  ears?: boolean;
+  /** Arm length multiplier (long-armed apes). */
+  reach?: number;
+  /** A cape down the back. */
+  cape?: number;
+  /** Long pointed ears (skin colored). */
+  pointyEars?: boolean;
+  /** A belt at the waist. */
+  belt?: number;
+  /** Covers the face (a mask or wrap) in this color, leaving the eyes. */
+  mask?: number;
+  /** One armored shoulder. */
+  pauldron?: number;
+  /** A sword or blade on the back. */
+  sword?: number;
+  /** Quill color when not the body color. */
+  quillColor?: number;
+}
+const OUTFITS: Record<string, Outfit> = {
+  mario: { style: 'overalls', top: 0xf4efe2, bottom: 0xd8312a, shoes: 0x6b3b1c, hair: 0x4a2a14, hairStyle: 'short', skin: 0xffcf9f, nose: true },
+  luigi: { style: 'overalls', top: 0xf4efe2, bottom: 0x2e9a4a, shoes: 0x6b3b1c, hair: 0x3a2412, hairStyle: 'short', skin: 0xffcf9f, nose: true },
+  peach: { style: 'dress', top: 0xff8fc8, bottom: 0xff5fae, shoes: 0xe0408a, gloves: 0xffffff, hair: 0xf5d24a, hairStyle: 'long', skin: 0xffe0c8, charm: 0x4aa8ff },
+  wario: { style: 'overalls', top: 0xffd83a, bottom: 0x3a3a48, shoes: 0x3b6b2c, gloves: 0xffffff, hair: 0x2a1a10, hairStyle: 'short', skin: 0xffc890, nose: true },
+  bowser: { style: 'creature', top: 0xe89a3a, bottom: 0xe89a3a, belly: 0xfff0b8, shoes: 0xfff0b8, hair: 0, hairStyle: 'none', skin: 0xf0b050, muzzle: true, shell: [0x6b4a2a, 0xf4efe2], tail: true },
+  'donkey-kong': { style: 'creature', top: 0x6b3f22, bottom: 0x6b3f22, belly: 0xd9a878, shoes: 0x4a2a14, hair: 0, hairStyle: 'none', skin: 0xd9a878, muzzle: true, ears: true, reach: 1.3 },
+  sonic: { style: 'creature', top: 0x2a6cf0, bottom: 0x2a6cf0, belly: 0xffe0b8, shoes: 0x2fb84a, gloves: 0xffffff, hair: 0, hairStyle: 'none', skin: 0xffe0b8, muzzle: true, ears: true, quills: true },
+  yoshi: { style: 'creature', top: 0x5ac85a, bottom: 0x5ac85a, belly: 0xfafaf0, shoes: 0xe8642a, hair: 0, hairStyle: 'none', skin: 0x5ac85a, muzzle: true, shell: [0xd83a2a, 0xfafaf0], tail: true },
+  'diddy-kong': { style: 'creature', top: 0x7a4a26, bottom: 0x7a4a26, belly: 0xe8b888, shoes: 0x7a4a26, hair: 0, hairStyle: 'none', skin: 0xe8b888, muzzle: true, ears: true, reach: 1.2, tail: true },
+  'bowser-jr': { style: 'creature', top: 0xf0b040, bottom: 0xf0b040, belly: 0xfff0b8, shoes: 0xfff0b8, hair: 0, hairStyle: 'none', skin: 0xf4c060, muzzle: true, shell: [0x3a8a3a, 0xfafaf0], tail: true },
+  'king-k-rool': { style: 'creature', top: 0x6fa040, bottom: 0x6fa040, belly: 0xf0d060, shoes: 0x6fa040, hair: 0, hairStyle: 'none', skin: 0x7fb04a, muzzle: true, cape: 0xc02a2a, tail: true },
+  'king-dedede': { style: 'creature', top: 0x3a5cc8, bottom: 0xd83a3a, belly: 0xfafaf0, shoes: 0xe8b830, hair: 0, hairStyle: 'none', skin: 0xfafaf0, muzzle: true, cape: 0xd83a3a, belt: 0xe8b830 },
+  kirby: { style: 'round', top: 0xffa8c8, bottom: 0xffa8c8, shoes: 0xd8303a, hair: 0, hairStyle: 'none', skin: 0xffc0d8 },
+  'meta-knight': { style: 'round', top: 0x2a3a8a, bottom: 0x2a3a8a, shoes: 0x8a3a9a, hair: 0, hairStyle: 'none', skin: 0x1a1a2a, mask: 0xc8ccd4, cape: 0x3a2a6a, sword: 0xe8d040 },
+  link: { style: 'tunic', top: 0x3a9a3a, bottom: 0xf0ead8, shoes: 0x6b3b1c, gloves: 0x8a5a2a, hair: 0xe8c860, hairStyle: 'short', skin: 0xffd8b0, pointyEars: true, belt: 0x6b3b1c, sword: 0x4a6ad8 },
+  zelda: { style: 'dress', top: 0xf4eef0, bottom: 0xd860a0, shoes: 0xd860a0, gloves: 0xffffff, hair: 0x7a4a26, hairStyle: 'long', skin: 0xffe0c8, pointyEars: true, charm: 0xe8c840 },
+  sheik: { style: 'creature', top: 0x34426a, bottom: 0x34426a, belly: 0xf0ead8, shoes: 0x34426a, gloves: 0xf0ead8, hair: 0xe8c860, hairStyle: 'short', skin: 0xffd8b0, mask: 0xf0ead8, pointyEars: true },
+  ganondorf: { style: 'tunic', top: 0x2a2a30, bottom: 0x3a3a40, shoes: 0x2a2a30, gloves: 0x4a4a50, hair: 0xc8401e, hairStyle: 'short', skin: 0x9a8a6a, pointyEars: true, nose: true, cape: 0x5a1a2a, belt: 0xc8a040, pauldron: 0x6a6a70 },
+  cloud: { style: 'creature', top: 0x2a2a4a, bottom: 0x2a2a4a, belly: 0x3a3a5a, shoes: 0x4a3020, gloves: 0x3a2a20, hair: 0xf0d860, hairStyle: 'spiky', skin: 0xffd8b0, belt: 0x6b4a2a, pauldron: 0xb8bcc4, sword: 0x9aa0a8 },
+  bayonetta: { style: 'dress', top: 0x1a1a22, bottom: 0x3a3a48, shoes: 0x1a1a22, gloves: 0x1a1a22, hair: 0x1a1a22, hairStyle: 'bun', skin: 0xf0d0b8, charm: 0xd8b040 },
+  daisy: { style: 'dress', top: 0xffb347, bottom: 0xff8a1f, shoes: 0xff8a1f, gloves: 0xffffff, hair: 0x9a4a1e, hairStyle: 'ponytail', skin: 0xf0c090, charm: 0x4fd06a },
+};
+export const LOOK_BASE_HEIGHT = 72;
+// A character is built again once its model file loads (hasModel turns true).
+const lookKey = (l?: PlayerLook) => (l ? `${l.label}|${l.height}|${l.kind ?? ''}|${hasModel(l.kind) ? 'file' : 'code'}` : '');
 
 export interface TeamColors {
   jersey: number;
@@ -155,26 +254,159 @@ export interface TeamColors {
   helmet: number;
 }
 
-function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'off' | 'def', TeamColors>>): Character {
+/**
+ * A football helmet of radius r, facing +x: a glossy shell in the team color with a face opening,
+ * a center stripe, ear holes, a gray cage face mask (two bars across, one down the middle,
+ * side mounts) and a white chin cup.
+ */
+function buildHelmet(r: number, color: number): THREE.Group {
+  const g = new THREE.Group();
+  const shellMat = new THREE.MeshPhongMaterial({ color, shininess: 90, specular: 0x666666, side: THREE.DoubleSide });
+  const shell = (geo: THREE.BufferGeometry) => {
+    const m = new THREE.Mesh(geo, shellMat);
+    m.castShadow = true;
+    g.add(m);
+    return m;
+  };
+  // Crown all round down to the brow, then the sides and back down past the ears with the face
+  // left open (three.js spheres put phi = PI at +x). Slightly long front to back, like a real shell.
+  const brow = 1.2;
+  shell(new THREE.SphereGeometry(r, 28, 12, 0, Math.PI * 2, 0, brow));
+  const open = 1.25;
+  shell(new THREE.SphereGeometry(r, 28, 12, Math.PI + open / 2, Math.PI * 2 - open, brow, 2.25 - brow));
+  g.scale.set(1.08, 1, 0.98);
+  // Brow edge and the rim of the face opening.
+  const rimMat = toon(0x222222);
+  const browRim = new THREE.Mesh(new THREE.TorusGeometry(r * Math.sin(brow), r * 0.035, 6, 20, open + 0.15), rimMat);
+  browRim.position.y = r * Math.cos(brow);
+  browRim.rotation.set(Math.PI / 2, 0, -(open + 0.15) / 2);
+  g.add(browRim);
+
+  // Center stripe over the crown, front to back.
+  const stripe = new THREE.Mesh(new THREE.TorusGeometry(r * 1.005, r * 0.07, 6, 28, Math.PI * 0.82), toon(0xffffff));
+  stripe.scale.z = 0.5;
+  stripe.rotation.z = Math.PI * 0.09;
+  g.add(stripe);
+
+  // Ear holes.
+  for (const sz of [-1, 1]) {
+    const ear = new THREE.Mesh(new THREE.CircleGeometry(r * 0.12, 12), toon(0x1a1a1a));
+    ear.position.set(-r * 0.05, -r * 0.3, sz * r * 0.985);
+    if (sz < 0) ear.rotation.y = Math.PI;
+    g.add(ear);
+  }
+
+  // Face mask: two curved bars across the front and a center bar down to the chin.
+  const barMat = new THREE.MeshPhongMaterial({ color: 0xb8bcc2, shininess: 60 });
+  const bar = (y: number, radius: number, arc: number) => {
+    const m = new THREE.Mesh(new THREE.TorusGeometry(radius, r * 0.045, 6, 20, arc), barMat);
+    m.position.y = y;
+    m.rotation.set(Math.PI / 2, 0, -arc / 2);
+    m.castShadow = true;
+    g.add(m);
+  };
+  bar(-r * 0.12, r * 1.08, 1.9);
+  bar(-r * 0.42, r * 1.02, 1.7);
+  const center = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.045, r * 0.045, r * 0.42, 6), barMat);
+  center.position.set(r * 1.06, -r * 0.3, 0);
+  g.add(center);
+  // Mounts where the bars meet the shell, beside the cheeks.
+  for (const sz of [-1, 1]) {
+    const mount = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.045, r * 0.045, r * 0.4, 6), barMat);
+    mount.position.set(r * 0.62, -r * 0.27, sz * r * 0.84);
+    g.add(mount);
+  }
+  // Chin cup and strap.
+  const cup = new THREE.Mesh(new THREE.SphereGeometry(r * 0.2, 10, 8), toon(0xffffff));
+  cup.position.set(r * 0.62, -r * 0.72, 0);
+  cup.scale.set(0.7, 0.55, 1);
+  g.add(cup);
+  return g;
+}
+
+/**
+ * A character from a model file (web/models.ts): the file's limbs on the same hip and shoulder
+ * pivots the code-built body uses, so every animation works the same, plus the team helmet.
+ */
+function buildModelCharacter(p: FramePlayer, index: number, team: TeamColors, look: PlayerLook): Character | undefined {
+  // Fitted so the top of the head (under the helmet) is where the built-in body's is.
+  const m = look.kind ? instantiateModel(look.kind, BODY.height * 0.95) : undefined;
+  if (!m) return undefined;
+  const W = BODY.width;
+  const root = new THREE.Group();
+  const { body, legL, legR, armL, armR } = m;
+  root.add(body);
+
+  // Team helmet: at the "Helmet" empty (its size sets the helmet's), else fitted around "Head".
+  const helmetR = W * 0.33;
+  if (m.helmet) {
+    const helmet = buildHelmet(helmetR, team.helmet);
+    helmet.scale.setScalar(1 / m.scale); // the empty's own size in the file sets the helmet's
+    m.helmet.add(helmet);
+  } else if (m.head) {
+    body.updateMatrixWorld(true);
+    const hb = new THREE.Box3().setFromObject(m.head);
+    const c = hb.getCenter(new THREE.Vector3());
+    const size = hb.getSize(new THREE.Vector3());
+    const helmet = buildHelmet(helmetR, team.helmet);
+    helmet.position.copy(c);
+    helmet.scale.setScalar((Math.max(size.y, size.z) * 0.55) / helmetR);
+    body.add(helmet);
+  }
+
+  // Ball sits at the bottom of the right arm.
+  body.updateMatrixWorld(true);
+  const armBox = new THREE.Box3().setFromObject(armR);
+  const ballAnchor = new THREE.Object3D();
+  ballAnchor.position.set(W * 0.12, armBox.isEmpty() ? -BODY.height * 0.25 : armBox.min.y - armR.position.y + W * 0.08, -W * 0.08);
+  armR.add(ballAnchor);
+
+  // Hip pieces stay with the legs; everything else bends at the waist.
+  const upper = new THREE.Group();
+  upper.position.y = WAIST;
+  body.add(upper);
+  body.updateMatrixWorld(true);
+  for (const h of m.hips) body.attach(h);
+  for (const child of [...body.children]) if (child !== legL && child !== legR && child !== upper && !m.hips.includes(child)) upper.attach(child);
+
+  const ring = new THREE.Mesh(new THREE.RingGeometry(W * 0.5, W * 0.62, 24), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0 }));
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.03;
+  root.add(ring);
+
+  body.scale.setScalar(look.height / LOOK_BASE_HEIGHT);
+  const heading = p.side === 'off' ? 0 : Math.PI;
+  root.rotation.y = heading;
+  return { root, body, upper, legL, legR, armL, armR, ring, ballAnchor, width: look?.kind ? widthOf(look.kind) : BODY.width, look: lookKey(look), phase: (index * 1.7) % (Math.PI * 2), heading };
+}
+
+function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'off' | 'def', TeamColors>>, look?: PlayerLook): Character {
   const team = colors?.[p.side] ?? COLORS[p.side];
+  const fromFile = look && buildModelCharacter(p, index, team, look);
+  if (fromFile) return fromFile;
   const H = BODY.height; // 2 yards tall
   const W = BODY.width; // 1 yard wide
   const root = new THREE.Group();
   const body = new THREE.Group();
   root.add(body);
 
-  const jersey = toon(team.jersey);
-  const trim = toon(team.trim);
-  const skin = toon(COLORS.skin[index % COLORS.skin.length]);
+  const outfit = look?.kind ? OUTFITS[look.kind] : undefined;
+  const dress = outfit?.style === 'dress';
+  const creature = outfit?.style === 'creature';
+  const skin = toon(outfit ? outfit.skin : COLORS.skin[index % COLORS.skin.length]);
+  // Jersey and pants: the team's, or the character's own clothes (only the helmet stays team-colored).
+  const jersey = toon(outfit ? outfit.top : team.jersey);
+  const trim = outfit ? (dress ? skin : toon(outfit.bottom)) : toon(team.trim);
+  const handMat = outfit?.gloves !== undefined ? toon(outfit.gloves) : creature ? jersey : skin;
 
   // Legs pivot at the hip.
   const leg = (dz: number) => {
     const pivot = new THREE.Group();
     pivot.position.set(0, H * 0.42, dz);
-    const m = new THREE.Mesh(new THREE.CapsuleGeometry(W * 0.13, H * 0.26, 4, 8), trim);
+    const m = new THREE.Mesh(new THREE.CapsuleGeometry(W * (dress ? 0.08 : 0.13), H * 0.26, 4, 8), trim);
     m.position.y = -H * 0.2;
     m.castShadow = true;
-    const shoe = new THREE.Mesh(new THREE.BoxGeometry(W * 0.32, W * 0.14, W * 0.22), toon(0x222222));
+    const shoe = new THREE.Mesh(new THREE.BoxGeometry(W * (dress ? 0.24 : 0.32), W * 0.14, W * (dress ? 0.16 : 0.22)), toon(outfit ? outfit.shoes : 0x222222));
     shoe.position.set(W * 0.07, -H * 0.4, 0);
     pivot.add(m, shoe);
     body.add(pivot);
@@ -182,6 +414,8 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
   };
   const legL = leg(-W * 0.17);
   const legR = leg(W * 0.17);
+  legL.name = 'LegL';
+  legR.name = 'LegR';
 
   // Torso: a rounded barrel with shoulder pads.
   const torso = new THREE.Mesh(new THREE.CapsuleGeometry(W * 0.34, H * 0.16, 6, 12), jersey);
@@ -193,10 +427,11 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
   pads.castShadow = true;
   body.add(torso, pads);
 
-  // Jersey label on the back and chest.
-  const label = textTexture(p.slot, 128, 64, '#ffffff', 46);
-  for (const sx of [-1, 1]) {
-    const tag = new THREE.Mesh(new THREE.PlaneGeometry(W * 0.6, W * 0.3), new THREE.MeshBasicMaterial({ map: label, transparent: true }));
+  // Jersey label on the back and chest (characters with their own model wear no jersey, so no name).
+  const text = look?.label ?? p.slot;
+  const label = outfit ? undefined : textTexture(text, 256, 64, '#ffffff', Math.min(46, Math.floor(480 / Math.max(4, text.length))));
+  if (label) for (const sx of [-1, 1]) {
+    const tag = new THREE.Mesh(new THREE.PlaneGeometry(W * 0.9, W * 0.225), new THREE.MeshBasicMaterial({ map: label, transparent: true }));
     tag.position.set(sx * W * 0.28, H * 0.6, 0);
     tag.rotation.y = (sx * Math.PI) / 2;
     body.add(tag);
@@ -209,7 +444,7 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
     const m = new THREE.Mesh(new THREE.CapsuleGeometry(W * 0.1, H * 0.2, 4, 8), jersey);
     m.position.y = -H * 0.13;
     m.castShadow = true;
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(W * 0.11, 10, 8), skin);
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(W * 0.11, 10, 8), handMat);
     hand.position.y = -H * 0.26;
     pivot.add(m, hand);
     body.add(pivot);
@@ -217,6 +452,8 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
   };
   const armL = arm(-W * 0.5);
   const armR = arm(W * 0.5);
+  armL.name = 'ArmL';
+  armR.name = 'ArmR';
   const ballAnchor = new THREE.Object3D();
   ballAnchor.position.set(W * 0.12, -H * 0.25, -W * 0.08);
   armR.add(ballAnchor);
@@ -224,26 +461,168 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
   // Big cartoon head with a helmet and face.
   const head = new THREE.Group();
   head.position.y = H * 0.86;
-  // Helmet shell all round, with the face peeking out the front (+x).
-  const helmet = new THREE.Mesh(new THREE.SphereGeometry(W * 0.33, 18, 14), toon(team.helmet));
-  helmet.scale.set(1, 0.95, 0.95);
+  head.name = 'Head';
+  const helmetSpot = new THREE.Group();
+  helmetSpot.name = 'Helmet';
+  helmetSpot.add(buildHelmet(W * 0.33, team.helmet));
+  head.add(helmetSpot);
+  // The face sits in the helmet's front opening (+x).
   const face = new THREE.Mesh(new THREE.SphereGeometry(W * 0.24, 16, 12), skin);
-  face.position.set(W * 0.14, -W * 0.03, 0);
-  const stripe = new THREE.Mesh(new THREE.BoxGeometry(W * 0.62, W * 0.07, W * 0.09), toon(team.jersey));
-  stripe.position.set(-W * 0.02, W * 0.29, 0);
+  face.position.set(W * 0.1, -W * 0.05, 0);
+  face.castShadow = true;
   const eyeMat = new THREE.MeshBasicMaterial({ color: 0x111111 });
-  for (const dz of [-W * 0.1, W * 0.1]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(W * 0.05, 8, 6), eyeMat);
-    eye.position.set(W * 0.36, W * 0.02, dz);
+  for (const dz of [-W * 0.09, W * 0.09]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(W * 0.045, 8, 6), eyeMat);
+    eye.position.set(W * 0.325, W * 0.0, dz);
     eye.scale.set(0.6, 1.4, 1);
     head.add(eye);
   }
-  const mask = new THREE.Mesh(new THREE.TorusGeometry(W * 0.22, W * 0.025, 6, 16, Math.PI), toon(0xdddddd));
-  mask.position.set(W * 0.36, -W * 0.06, 0);
-  mask.rotation.set(0, Math.PI / 2, Math.PI);
-  face.castShadow = true;
-  helmet.castShadow = true;
-  head.add(face, helmet, stripe, mask);
+  head.add(face);
+  if (outfit) {
+    const hairMat = toon(outfit.hair);
+    const add = (parent: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, sx = 1, sy = 1, sz = 1) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.scale.set(sx, sy, sz);
+      m.castShadow = true;
+      parent.add(m);
+      return m;
+    };
+    // Hair pokes out under the back of the helmet.
+    if (outfit.hairStyle === 'short') {
+      add(head, new THREE.SphereGeometry(W * 0.2, 10, 8), hairMat, -W * 0.22, -W * 0.2, 0, 1, 0.7, 1.5);
+      for (const dz of [-1, 1]) add(head, new THREE.SphereGeometry(W * 0.08, 8, 6), hairMat, W * 0.02, -W * 0.14, dz * W * 0.27, 1, 1.3, 0.8);
+    } else if (outfit.hairStyle === 'long') {
+      // Long hair down the back, past the shoulders.
+      add(head, new THREE.CapsuleGeometry(W * 0.2, W * 0.75, 4, 10), hairMat, -W * 0.3, -W * 0.5, 0, 0.7, 1, 1.45);
+    } else if (outfit.hairStyle === 'spiky') {
+      // Big spikes sticking out from under the helmet, back and sides.
+      for (const [y, dz, rx, rz] of [[-0.05, 0, 0, 2.0], [-0.25, 0.22, 0.6, 2.2], [-0.25, -0.22, -0.6, 2.2], [-0.35, 0, 0, 2.4], [0.05, 0.25, 0.9, 1.8], [0.05, -0.25, -0.9, 1.8]]) {
+        const sp = add(head, new THREE.ConeGeometry(W * 0.1, W * 0.42, 6), hairMat, -W * 0.3, W * y, W * dz);
+        sp.rotation.set(rx, 0, rz);
+      }
+    } else if (outfit.hairStyle === 'bun') {
+      add(head, new THREE.SphereGeometry(W * 0.17, 10, 8), hairMat, -W * 0.38, -W * 0.05, 0);
+      add(head, new THREE.SphereGeometry(W * 0.22, 10, 8), hairMat, -W * 0.2, -W * 0.22, 0, 0.9, 0.7, 1.3);
+    } else if (outfit.hairStyle === 'ponytail') {
+      add(head, new THREE.SphereGeometry(W * 0.24, 10, 8), hairMat, -W * 0.2, -W * 0.18, 0, 0.9, 0.8, 1.35);
+      const tail = add(head, new THREE.CapsuleGeometry(W * 0.1, W * 0.42, 4, 8), hairMat, -W * 0.46, -W * 0.32, 0);
+      tail.rotation.z = 0.5;
+    }
+    if (outfit.pointyEars) {
+      for (const dz of [-1, 1]) {
+        const ear = add(head, new THREE.ConeGeometry(W * 0.06, W * 0.3, 6), skin, -W * 0.02, -W * 0.05, dz * W * 0.36);
+        ear.rotation.x = dz * (Math.PI / 2 - 0.35);
+      }
+    }
+    if (outfit.mask !== undefined) {
+      // Face wrap or mask over the lower face (eyes stay visible above it).
+      add(head, new THREE.SphereGeometry(W * 0.25, 14, 10, 0, Math.PI * 2, Math.PI * 0.52, Math.PI * 0.48), toon(outfit.mask), W * 0.1, -W * 0.05, 0);
+    }
+    if (outfit.nose) add(head, new THREE.SphereGeometry(W * 0.085, 8, 6), skin, W * 0.4, -W * 0.03, 0);
+    if (outfit.charm !== undefined) {
+      const c = toon(outfit.charm);
+      for (const dz of [-1, 1]) add(head, new THREE.SphereGeometry(W * 0.07, 8, 6), c, W * 0.05, W * 0.12, dz * W * 0.31);
+    }
+
+    const bottom = toon(outfit.bottom);
+    if (outfit.style === 'overalls') {
+      // Bib, straps and buttons over the shirt; a round, stocky middle.
+      torso.scale.set(0.95, 1, 1.05);
+      add(body, new THREE.BoxGeometry(W * 0.12, H * 0.17, W * 0.46), bottom, W * 0.24, H * 0.55, 0);
+      add(body, new THREE.CapsuleGeometry(W * 0.33, H * 0.04, 6, 12), bottom, 0, H * 0.47, 0, 0.82, 1, 1.02);
+      for (const dz of [-1, 1]) {
+        add(body, new THREE.BoxGeometry(W * 0.62, H * 0.17, W * 0.07), bottom, 0, H * 0.64, dz * W * 0.17).rotation.z = 0;
+        add(body, new THREE.SphereGeometry(W * 0.045, 8, 6), toon(0xffd84a), W * 0.31, H * 0.62, dz * W * 0.17);
+      }
+      // Shorter sleeves: the shirt shows, then bare forearms.
+      for (const a of [armL, armR]) add(a, new THREE.CapsuleGeometry(W * 0.105, H * 0.04, 4, 8), skin, 0, -H * 0.2, 0);
+      // Chunky boots.
+      for (const lg of [legL, legR]) add(lg, new THREE.SphereGeometry(W * 0.17, 10, 8), toon(outfit.shoes), W * 0.08, -H * 0.39, 0, 1.2, 0.7, 0.9);
+    } else if (outfit.style === 'creature') {
+      pads.visible = false;
+      torso.scale.set(0.95, 1.05, 1);
+      // Lighter belly and chest.
+      add(body, new THREE.SphereGeometry(W * 0.3, 14, 10), toon(outfit.belly ?? outfit.skin), W * 0.1, H * 0.56, 0, 0.75, 1.15, 0.85);
+      // Round shoulders instead of pads, and big feet.
+      for (const dz of [-1, 1]) add(body, new THREE.SphereGeometry(W * 0.17, 10, 8), jersey, 0, H * 0.69, dz * W * 0.36);
+      for (const lg of [legL, legR]) add(lg, new THREE.SphereGeometry(W * 0.17, 10, 8), toon(outfit.shoes), W * 0.1, -H * 0.39, 0, 1.4, 0.65, 0.95);
+      if (outfit.reach) for (const a of [armL, armR]) a.scale.y = outfit.reach;
+      if (outfit.muzzle) add(head, new THREE.SphereGeometry(W * 0.15, 12, 8), skin, W * 0.3, -W * 0.13, 0, 0.8, 0.7, 1.1);
+      add(head, new THREE.SphereGeometry(W * 0.05, 8, 6), toon(0x1a1a1a), W * 0.42, -W * 0.08, 0);
+      if (outfit.ears) for (const dz of [-1, 1]) add(head, new THREE.SphereGeometry(W * 0.09, 8, 6), jersey, -W * 0.02, -W * 0.05, dz * W * 0.36, 0.5, 1, 0.6);
+      if (outfit.quills) {
+        // Three big quills swept back from under the helmet, and a short one down the back.
+        const qm = outfit.quillColor !== undefined ? toon(outfit.quillColor) : jersey;
+        for (const [y, dz, tilt] of [[-0.05, 0, 0], [-0.25, 0.16, 0.25], [-0.25, -0.16, -0.25], [-0.45, 0, 0]]) {
+          const q = add(head, new THREE.ConeGeometry(W * 0.11, W * 0.5, 8), qm, -W * 0.45, W * y, W * dz);
+          q.rotation.set(tilt, 0, Math.PI / 2 + 0.35);
+        }
+      }
+      if (outfit.shell) {
+        // Domed shell on the back with a rim and rows of spikes.
+        const [shellC, spikeC] = outfit.shell;
+        add(body, new THREE.SphereGeometry(W * 0.42, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2), toon(shellC), -W * 0.22, H * 0.6, 0, 0.75, 1.1, 1.05).rotation.z = Math.PI / 2;
+        add(body, new THREE.TorusGeometry(W * 0.4, W * 0.05, 6, 20), toon(spikeC), -W * 0.22, H * 0.6, 0, 1, 1.1, 1.05).rotation.y = Math.PI / 2;
+        const spikeMat = toon(spikeC);
+        for (const [y, dz] of [[0.72, 0], [0.6, 0.2], [0.6, -0.2], [0.48, 0], [0.62, 0]] as const) {
+          const sp = add(body, new THREE.ConeGeometry(W * 0.07, W * 0.18, 8), spikeMat, -W * 0.52, H * y, W * dz);
+          sp.rotation.z = Math.PI / 2;
+        }
+        // Spiked cuffs on the wrists.
+        for (const a of [armL, armR]) add(a, new THREE.TorusGeometry(W * 0.11, W * 0.035, 6, 12), toon(0x222222), 0, -H * 0.2, 0).rotation.x = Math.PI / 2;
+      }
+    } else if (outfit.style === 'round') {
+      // One big ball for a body, stubby arms and feet.
+      pads.visible = false;
+      torso.visible = false;
+      add(body, new THREE.SphereGeometry(W * 0.42, 20, 16), jersey, 0, H * 0.52, 0);
+      for (const a of [armL, armR]) a.scale.set(1, 0.55, 1);
+      for (const lg of [legL, legR]) add(lg, new THREE.SphereGeometry(W * 0.17, 10, 8), toon(outfit.shoes), W * 0.08, -H * 0.38, 0, 1.4, 0.75, 1);
+      // Rosy cheeks or a visor glow.
+      add(head, new THREE.SphereGeometry(W * 0.05, 8, 6), toon(outfit.mask !== undefined ? 0xffe060 : 0xff6f9a), W * 0.33, -W * 0.08, W * 0.14);
+      add(head, new THREE.SphereGeometry(W * 0.05, 8, 6), toon(outfit.mask !== undefined ? 0xffe060 : 0xff6f9a), W * 0.33, -W * 0.08, -W * 0.14);
+    } else if (outfit.style === 'tunic') {
+      // Tunic over the shirt; tights below (legs in `bottom`), sleeves in the tunic color.
+      torso.scale.set(0.85, 1, 0.95);
+      pads.visible = false;
+      for (const dz of [-1, 1]) add(body, new THREE.SphereGeometry(W * 0.15, 10, 8), jersey, 0, H * 0.69, dz * W * 0.36);
+      for (const lg of [legL, legR]) add(lg, new THREE.CapsuleGeometry(W * 0.15, H * 0.1, 4, 8), toon(outfit.shoes), W * 0.02, -H * 0.34, 0);
+    } else {
+      // Slim bodice with a wide, floor-length gown.
+      torso.scale.set(0.62, 1, 0.66);
+      pads.visible = false;
+      // Puffed sleeves at the shoulders, long gloves below.
+      for (const a of [armL, armR]) {
+        add(a, new THREE.SphereGeometry(W * 0.15, 10, 8), bottom, 0, -H * 0.02, 0);
+        add(a, new THREE.CapsuleGeometry(W * 0.085, H * 0.09, 4, 8), handMat, 0, -H * 0.19, 0);
+      }
+      // A thin waistline trim and a jewel at the collar.
+      add(body, new THREE.CylinderGeometry(W * 0.23, W * 0.23, H * 0.03, 16), bottom, 0, H * 0.47, 0);
+      add(body, new THREE.SphereGeometry(W * 0.06, 8, 6), toon(outfit.charm ?? 0x4aa8ff), W * 0.2, H * 0.67, 0);
+    }
+    if (outfit.cape !== undefined) {
+      // A cape from the shoulders down the back.
+      const cape = add(body, new THREE.CylinderGeometry(W * 0.36, W * 0.55, H * 0.6, 16, 1, true, Math.PI * 0.25, Math.PI * 1.5), toon(outfit.cape), -W * 0.08, H * 0.42, 0);
+      (cape.material as THREE.Material).side = THREE.DoubleSide;
+      cape.rotation.y = Math.PI / 2;
+    }
+    if (outfit.belt !== undefined) add(body, new THREE.CylinderGeometry(W * 0.3, W * 0.3, H * 0.04, 16), toon(outfit.belt), 0, H * 0.47, 0, 0.85, 1, 1);
+    if (outfit.pauldron !== undefined) add(armL, new THREE.SphereGeometry(W * 0.17, 10, 8, 0, Math.PI * 2, 0, Math.PI / 2), toon(outfit.pauldron), 0, W * 0.02, 0, 1, 0.8, 1);
+    if (outfit.sword !== undefined) {
+      // A blade across the back, hilt over the shoulder.
+      const sword = new THREE.Group();
+      sword.add(new THREE.Mesh(new THREE.BoxGeometry(W * 0.05, H * 0.45, W * 0.12), toon(0xd8dce4)));
+      const guard = new THREE.Mesh(new THREE.BoxGeometry(W * 0.08, W * 0.06, W * 0.3), toon(outfit.sword));
+      guard.position.y = H * 0.24;
+      const grip = new THREE.Mesh(new THREE.CylinderGeometry(W * 0.03, W * 0.03, W * 0.2, 6), toon(0x4a3020));
+      grip.position.y = H * 0.24 + W * 0.12;
+      sword.add(guard, grip);
+      sword.position.set(-W * 0.32, H * 0.62, 0);
+      sword.rotation.x = 0.6;
+      body.add(sword);
+    }
+  }
   body.add(head);
 
   // Waist pivot: move the torso, arms and head onto a group at hip height.
@@ -253,6 +632,40 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
   body.add(upper);
   upper.updateMatrixWorld(true);
   for (const child of [...body.children]) if (child !== legL && child !== legR && child !== upper) upper.attach(child);
+  if (outfit?.tail) {
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(W * 0.16, W * 0.75, 10), toon(outfit.top));
+    tail.position.set(-W * 0.45, H * 0.3, 0);
+    tail.rotation.z = Math.PI / 2 + 0.7;
+    tail.castShadow = true;
+    tail.name = 'HipsTail';
+    body.add(tail);
+  }
+  if (outfit?.style === 'tunic') {
+    // The tunic's skirt hangs from the hips to mid-thigh.
+    const skirt = new THREE.Mesh(new THREE.CylinderGeometry(W * 0.3, W * 0.42, H * 0.17, 16, 1, true), toon(outfit.top));
+    (skirt.material as THREE.Material).side = THREE.DoubleSide;
+    skirt.position.y = H * 0.38;
+    skirt.castShadow = true;
+    skirt.name = 'HipsTunic';
+    body.add(skirt);
+  }
+  if (outfit?.style === 'dress') {
+    // The gown hangs from the hips (stays put when the upper body bends) and flares to the ankles.
+    const gown = new THREE.Mesh(new THREE.CylinderGeometry(W * 0.22, W * 0.5, H * 0.4, 20, 1, true), toon(outfit.top));
+    (gown.material as THREE.Material).side = THREE.DoubleSide;
+    gown.position.y = H * 0.25;
+    gown.castShadow = true;
+    const hem = new THREE.Mesh(new THREE.TorusGeometry(W * 0.5, W * 0.04, 6, 24), toon(outfit.bottom));
+    hem.rotation.x = Math.PI / 2;
+    hem.position.y = H * 0.06;
+    const ruffle = new THREE.Mesh(new THREE.CylinderGeometry(W * 0.3, W * 0.38, H * 0.08, 20, 1, true), toon(outfit.bottom));
+    (ruffle.material as THREE.Material).side = THREE.DoubleSide;
+    ruffle.position.y = H * 0.36;
+    gown.name = 'HipsGown';
+    hem.name = 'HipsHem';
+    ruffle.name = 'HipsRuffle';
+    body.add(gown, hem, ruffle);
+  }
 
   // Ring on the ground: white while blocking or being blocked.
   const ring = new THREE.Mesh(new THREE.RingGeometry(W * 0.5, W * 0.62, 24), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0 }));
@@ -260,9 +673,18 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
   ring.position.y = 0.03;
   root.add(ring);
 
+  // Stocky or slim builds are wider or narrower across the shoulders and hips (the same build
+  // the simulation uses for the player's width, src/game/characters.ts).
+  if (outfit && look?.kind) {
+    const b = buildOf(look.kind);
+    body.scale.set(Math.sqrt(b), 1, b);
+  }
+  // Taller or shorter characters: the whole body scales with height (the ring on the ground doesn't).
+  if (look) body.scale.multiplyScalar(look.height / LOOK_BASE_HEIGHT);
+
   const heading = p.side === 'off' ? 0 : Math.PI;
   root.rotation.y = heading;
-  return { root, body, upper, legL, legR, armL, armR, ring, ballAnchor, phase: (index * 1.7) % (Math.PI * 2), heading };
+  return { root, body, upper, legL, legR, armL, armR, ring, ballAnchor, width: look?.kind ? widthOf(look.kind) : BODY.width, look: lookKey(look), phase: (index * 1.7) % (Math.PI * 2), heading };
 }
 
 function buildBall() {
@@ -273,6 +695,7 @@ function buildBall() {
   const lace = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.03, 0.05), new THREE.MeshBasicMaterial({ color: 0xffffff }));
   lace.position.y = 0.27;
   g.add(ball, lace);
+  g.scale.setScalar(0.72); // smaller ball to match the character models
   return g;
 }
 
@@ -290,14 +713,24 @@ export interface Replay3DOptions {
   onClose?: () => void;
   /** Text for the close button, e.g. "Continue ▶". */
   closeLabel?: string;
+  /** Asked before the close button closes the viewer; return false to stay. */
+  confirmClose?: () => boolean;
+  /** Esc closes the viewer (default true). */
+  closeOnEsc?: boolean;
   /** Uniform colors for each side, by who is on offense this play. */
   colors?: Partial<Record<'off' | 'def', TeamColors>>;
   /** Draw a yellow first-down line at this ball spot. */
   firstDownX?: number;
   /** A line of text shown at the top of the field, like a TV score bug. */
   hud?: string;
+  /** Live game view: shows a "Pause" button in the top left that freezes the action and calls this. */
+  onPause?: () => void;
   /** Camera to start with (default broadcast). */
   camera?: CameraMode;
+  /** Which game mode's field to draw (default 7v7: 80 x 40 yards; 11v11: 100 x 55). */
+  mode?: GameMode;
+  /** Jersey name and height for each player id. Asked again whenever a player is built. */
+  looks?: (id: string) => PlayerLook | undefined;
 }
 
 /** Who will be on the field for the next snap, and where the teams huddle up. */
@@ -333,6 +766,8 @@ export interface GameView extends Replay3D {
   run(result: PlayResult, describe: (r: PlayResult) => string, opts?: LivePlayOptions): void;
   /** Camera currently shown. */
   readonly camera: CameraMode;
+  /** Freeze or unfreeze the action (the game's pause). */
+  setPaused(paused: boolean): void;
 }
 
 const lerp = (a: number, b: number, f: number) => a + (b - a) * f;
@@ -403,6 +838,8 @@ interface Mover {
 }
 
 function createView(opts: Replay3DOptions, live: boolean): GameView {
+  F = fieldFor(opts.mode);
+  preloadModels();
   // ---- the current play (empty until run() is called)
   let result: PlayResult | null = null;
   let describe: (r: PlayResult) => string = () => '';
@@ -432,6 +869,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
         <option value="closeup">Close-up</option>
         <option value="overhead">Overhead</option>
       </select></label>
+      <button data-a="mute" title="Sound on/off">🔊</button>
       <input data-a="scrub" type="range" min="0" max="0" step="0.01" value="0">
       <span class="r3-clock"></span>
       <span class="r3-result"></span>
@@ -447,6 +885,16 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   const speedSel = q<HTMLSelectElement>('[data-a=speed]');
   const camSel = q<HTMLSelectElement>('[data-a=camera]');
   const scrub = q<HTMLInputElement>('[data-a=scrub]');
+  const audio = createAudio();
+  const muteBtn = q<HTMLButtonElement>('[data-a=mute]');
+  const showMute = () => {
+    muteBtn.textContent = audio.muted ? '🔇' : '🔊';
+  };
+  showMute();
+  muteBtn.onclick = () => {
+    audio.setMuted(!audio.muted);
+    showMute();
+  };
   const clock = q<HTMLSpanElement>('.r3-clock');
   const resultEl = q<HTMLSpanElement>('.r3-result');
   const logEl = q<HTMLDivElement>('.r3-log');
@@ -479,19 +927,19 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   buildField(scene);
 
   // Line of scrimmage (blue) and line to gain (yellow).
-  const losLine = new THREE.Mesh(new THREE.PlaneGeometry(0.3, FIELD.width), new THREE.MeshBasicMaterial({ color: 0x3aa0ff, transparent: true, opacity: 0.85 }));
+  const losLine = new THREE.Mesh(new THREE.PlaneGeometry(0.3, F.width), new THREE.MeshBasicMaterial({ color: 0x3aa0ff, transparent: true, opacity: 0.85 }));
   losLine.rotation.x = -Math.PI / 2;
-  losLine.position.set(0, 0.025, FIELD.width / 2);
+  losLine.position.set(0, 0.025, F.width / 2);
   losLine.visible = false;
-  const fdLine = new THREE.Mesh(new THREE.PlaneGeometry(0.3, FIELD.width), new THREE.MeshBasicMaterial({ color: 0xffe000, transparent: true, opacity: 0.9 }));
+  const fdLine = new THREE.Mesh(new THREE.PlaneGeometry(0.3, F.width), new THREE.MeshBasicMaterial({ color: 0xffe000, transparent: true, opacity: 0.9 }));
   fdLine.rotation.x = -Math.PI / 2;
-  fdLine.position.set(0, 0.026, FIELD.width / 2);
+  fdLine.position.set(0, 0.026, F.width / 2);
   fdLine.visible = false;
   scene.add(losLine, fdLine);
   const setLines = (los: number | null, firstDownX?: number) => {
     losLine.visible = los !== null;
     if (los !== null) losLine.position.x = los;
-    fdLine.visible = firstDownX !== undefined && firstDownX < FIELD.length;
+    fdLine.visible = firstDownX !== undefined && firstDownX < F.length;
     if (fdLine.visible) fdLine.position.x = firstDownX!;
   };
 
@@ -502,7 +950,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   const teamOf = (id: string) => id.slice(0, id.lastIndexOf('-'));
   let charIndex = 0;
   function addChar(p: { id: string; slot: string; side: 'off' | 'def' }, colors?: Partial<Record<'off' | 'def', TeamColors>>) {
-    const c = buildCharacter(p as FramePlayer, charIndex++, colors);
+    const c = buildCharacter(p as FramePlayer, charIndex++, colors, opts.looks?.(p.id));
     chars.set(p.id, c);
     scene.add(c.root);
     return c;
@@ -518,7 +966,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
 
   const ball = buildBall();
   scene.add(ball);
-  const ballShadow = new THREE.Mesh(new THREE.CircleGeometry(0.3, 16), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25 }));
+  const ballShadow = new THREE.Mesh(new THREE.CircleGeometry(0.22, 16), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25 }));
   ballShadow.rotation.x = -Math.PI / 2;
   ballShadow.scale.set(1.5, 1, 1);
   scene.add(ballShadow);
@@ -539,7 +987,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   let freeT = 0;
   let freeKind: 'huddle' | 'break' = 'huddle';
   const movers = new Map<string, Mover>();
-  const ballSpot = new THREE.Vector3(FIELD.length / 2, 0.17, FIELD.width / 2);
+  const ballSpot = new THREE.Vector3(F.length / 2, 0.17, F.width / 2);
   /** Middle of the two huddles, for the camera. */
   const huddleFocus = new THREE.Vector3();
 
@@ -820,7 +1268,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     clock.textContent = post > 0 ? `+${post.toFixed(1)}s after whistle` : `t = ${cur.t.toFixed(2)}s`;
     scrub.value = String(time);
     resultEl.textContent = time >= duration - 1e-6 ? describe(result!) : '';
-    playBtn.textContent = playing ? '⏸ Pause' : '▶ Play';
+    playBtn.textContent = live ? '⏸ Pause' : playing ? '⏸ Pause' : '▶ Play';
     const lines = result!.events.filter((e) => e.t <= time + 1e-6).slice(-4);
     logEl.textContent = lines.map((e) => `${e.t.toFixed(2)}s  ${e.text}`).join('\n');
   }
@@ -989,7 +1437,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   // drawn models; the recorded play is unchanged.
   const BODY_R = 0.34; // a little under half a yard, so some contact still shows
   const TORSO = 1.35; // feet to shoulders, in yards
-  const segs = new Map<string, { ax: number; az: number; bx: number; bz: number; w: number }>();
+  const segs = new Map<string, { ax: number; az: number; bx: number; bz: number; w: number; r: number }>();
 
   function closest(ax: number, az: number, bx: number, bz: number, px: number, pz: number) {
     const dx = bx - ax;
@@ -1031,7 +1479,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
       const w = rag && time >= rag.t0 && rag.role === 'down' ? 0.05 : 1;
       const ax = c.root.position.x;
       const az = c.root.position.z;
-      segs.set(id, { ax, az, bx: ax + Math.cos(h) * reach + Math.sin(h) * side, bz: az - Math.sin(h) * reach + Math.cos(h) * side, w });
+      segs.set(id, { ax, az, bx: ax + Math.cos(h) * reach + Math.sin(h) * side, bz: az - Math.sin(h) * reach + Math.cos(h) * side, w, r: (BODY_R * c.width) / BODY.width });
     }
     for (let pass = 0; pass < (skip ? 0 : 5); pass++) {
       for (let i = 0; i < ids.length; i++) {
@@ -1040,7 +1488,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
           const B = segs.get(ids[j])!;
           if (Math.abs(A.ax - B.ax) > 4 || Math.abs(A.az - B.az) > 4) continue;
           const g = segGap(A, B);
-          const overlap = BODY_R * 2 - g.d;
+          const overlap = A.r + B.r - g.d;
           if (overlap <= 0) continue;
           let nx = g.pa.x - g.pb.x;
           let nz = g.pa.z - g.pb.z;
@@ -1080,16 +1528,16 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     const look = new THREE.Vector3();
     if (mode === 'free' && freeKind === 'huddle') {
       // Both huddles from the sideline, kept in the top half of the screen above the play-call sheet.
-      look.set(huddleFocus.x, 0, FIELD.width / 2 + 9);
-      pos.set(huddleFocus.x - 1, 11, FIELD.width + 13);
+      look.set(huddleFocus.x, 0, F.width / 2 + 9);
+      pos.set(huddleFocus.x - 1, 11, F.width + 13);
     } else {
       switch (camMode) {
         case 'broadcast':
-          look.set(focus.x + 3, 0, FIELD.width / 2 + (focus.z - FIELD.width / 2) * 0.5);
-          pos.set(look.x - 2, 16, FIELD.width + 22);
+          look.set(focus.x + 3, 0, F.width / 2 + (focus.z - F.width / 2) * 0.5);
+          pos.set(look.x - 2, 16, F.width + 22);
           break;
         case 'behind':
-          look.set(focus.x + 10, 1, focus.z * 0.6 + (FIELD.width / 2) * 0.4);
+          look.set(focus.x + 10, 1, focus.z * 0.6 + (F.width / 2) * 0.4);
           pos.set(focus.x - 16, 9, look.z);
           break;
         case 'follow':
@@ -1101,8 +1549,8 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
           pos.set(focus.x - 3, 5.5, focus.z + 10);
           break;
         case 'overhead':
-          look.set(focus.x + 4, 0, FIELD.width / 2);
-          pos.set(focus.x + 4, 52, FIELD.width / 2 + 0.01);
+          look.set(focus.x + 4, 0, F.width / 2);
+          pos.set(focus.x + 4, 52, F.width / 2 + 0.01);
           break;
       }
     }
@@ -1136,19 +1584,22 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     renderer.render(scene, camera);
   }
 
+  let gamePaused = false;
   function loop(now: number) {
     const realDt = Math.min(0.1, (now - last) / 1000);
     last = now;
-    if (mode === 'play' && playing) {
+    if (mode === 'play' && playing && !gamePaused) {
+      const prevT = t;
       t += realDt * Number(speedSel.value);
+      audio.advance(prevT, Math.min(t, total));
       if (t >= total) {
         t = total;
         playing = false;
       }
     }
-    const animDt = mode === 'free' ? realDt : playing ? realDt * Number(speedSel.value) : 0;
+    const animDt = gamePaused ? 0 : mode === 'free' ? realDt : playing ? realDt * Number(speedSel.value) : 0;
     render(animDt, false, realDt);
-    if (mode === 'play' && t >= total && !doneFired) {
+    if (!gamePaused && mode === 'play' && t >= total && !doneFired) {
       doneFired = true;
       playOpts.onDone?.();
     }
@@ -1174,30 +1625,34 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
 
   function huddle(spec: HuddleSpec, instant = false) {
     const prev = new Map([...chars].map(([id, c]) => [id, { x: c.root.position.x, z: c.root.position.z, heading: c.root.rotation.y, pose: currentPose(c), team: teamOf(id) }]));
-    const mirror = (x: number, z: number) => (spec.flip ? { x: FIELD.length - x, z: FIELD.width - z } : { x, z });
+    const mirror = (x: number, z: number) => (spec.flip ? { x: F.length - x, z: F.width - z } : { x, z });
     // Old players by team, in order, so a team's new lineup can start where its old one stood.
     const oldByTeam = new Map<string, string[]>();
     for (const [id, p] of prev) oldByTeam.set(p.team, [...(oldByTeam.get(p.team) ?? []), id]);
     for (const id of [...chars.keys()]) if (!spec.players.some((p) => p.id === id && sideOf.get(id) === p.side)) removeChar(id);
 
     const huddleX = {
-      off: Math.max(-3, Math.min(FIELD.length - 4, spec.ballX - 7)),
-      def: Math.max(4, Math.min(FIELD.length + 3, spec.ballX + 6)),
+      off: Math.max(-3, Math.min(F.length - 4, spec.ballX - 7)),
+      def: Math.max(4, Math.min(F.length + 3, spec.ballX + 6)),
     };
-    huddleFocus.set((huddleX.off + huddleX.def) / 2, 0, FIELD.width / 2);
-    ballSpot.set(Math.max(0.5, Math.min(FIELD.length - 0.5, spec.ballX)), 0.17, FIELD.width / 2);
+    huddleFocus.set((huddleX.off + huddleX.def) / 2, 0, F.width / 2);
+    ballSpot.set(Math.max(0.5, Math.min(F.length - 0.5, spec.ballX)), 0.17, F.width / 2);
     movers.clear();
+    // A player whose name or height changed (new character picks) is built again.
+    for (const p of spec.players) if (chars.get(p.id) && chars.get(p.id)!.look !== lookKey(opts.looks?.(p.id))) removeChar(p.id);
     const bySide = { off: spec.players.filter((p) => p.side === 'off'), def: spec.players.filter((p) => p.side === 'def') };
     const usedOld = new Map<string, number>();
     for (const side of ['off', 'def'] as const) {
       // The QB stands on the line-of-scrimmage side of his huddle, facing his teammates.
       const list = [...bySide[side]].sort((a, b) => Number(b.slot === 'QB') - Number(a.slot === 'QB'));
       const cx = huddleX[side];
-      const cz = FIELD.width / 2;
+      const cz = F.width / 2;
+      // Bigger huddles (11v11) get a wider ring so nobody overlaps.
+      const r = HUDDLE_R * Math.max(1, list.length / 7);
       list.forEach((p, k) => {
         const a = (side === 'off' ? 0 : Math.PI) + (k / list.length) * Math.PI * 2;
-        const tx = cx + Math.cos(a) * HUDDLE_R;
-        const tz = cz - Math.sin(a) * HUDDLE_R;
+        const tx = cx + Math.cos(a) * r;
+        const tz = cz - Math.sin(a) * r;
         const face = Math.atan2(-(cz - tz), cx - tx);
         let c = chars.get(p.id);
         let sx: number;
@@ -1227,7 +1682,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
           } else {
             // Nobody to take over from: come on from the near sideline.
             sx = tx + (k - 3) * 1.5;
-            sz = FIELD.width + 4;
+            sz = F.width + 4;
           }
         }
         const fallen = Math.abs(from.lean) > 0.5 || Math.abs(from.roll) > 0.5;
@@ -1263,6 +1718,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     // What each player does and when (throws, catches, jukes, the tackle...), worked out once up front.
     plan = choreograph(r);
     total = plan.total;
+    audio.setCues(buildCues(plan, duration));
     actionsFor = new Map();
     for (const a of plan.actions) actionsFor.set(a.id, [...(actionsFor.get(a.id) ?? []), a]);
     frameMaps = frames.map(byId);
@@ -1276,7 +1732,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     for (const id of [...chars.keys()]) if (!ids.includes(id)) removeChar(id);
     const fresh: string[] = [];
     for (const p of frames[0].players) {
-      if (chars.has(p.id) && sideOf.get(p.id) === p.side) continue;
+      if (chars.has(p.id) && sideOf.get(p.id) === p.side && chars.get(p.id)!.look === lookKey(opts.looks?.(p.id))) continue;
       removeChar(p.id);
       addChar(p, o.colors ?? opts.colors);
       sideOf.set(p.id, p.side);
@@ -1309,6 +1765,11 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
 
   // ---- controls
   playBtn.onclick = () => {
+    if (live) {
+      gamePaused = true;
+      opts.onPause?.();
+      return;
+    }
     if (mode !== 'play') return;
     if (!playing && t >= total) t = 0;
     playing = !playing;
@@ -1325,7 +1786,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   };
   camSel.onchange = () => render(0, true);
   const onKey = (e: KeyboardEvent) => {
-    if (e.key === 'Escape') api.close();
+    if (e.key === 'Escape' && opts.closeOnEsc !== false) api.close();
     if (e.key === ' ' && e.target === document.body && !live) {
       e.preventDefault();
       playBtn.click();
@@ -1333,12 +1794,17 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   };
   window.addEventListener('keydown', onKey);
   window.addEventListener('resize', resize);
-  q<HTMLButtonElement>('[data-a=close]').onclick = () => api.close();
+  q<HTMLButtonElement>('[data-a=close]').onclick = () => {
+    if (!opts.confirmClose || opts.confirmClose()) api.close();
+  };
 
   let closed = false;
   const api: GameView = {
     huddle,
     run,
+    setPaused(p: boolean) {
+      gamePaused = p;
+    },
     get camera() {
       return camSel.value as CameraMode;
     },
@@ -1346,6 +1812,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
       if (closed) return;
       closed = true;
       cancelAnimationFrame(raf);
+      audio.close();
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('resize', resize);
       disposeTree(scene);
@@ -1388,4 +1855,76 @@ function disposeTree(root: THREE.Object3D) {
       }
     }
   });
+}
+
+// ---------------------------------------------------------------- character preview
+
+/**
+ * A small turntable of one character in team colors, for character select on the phones
+ * (web/phone.ts). Uses the same model as the 3D game. Call `show()` to switch characters.
+ */
+export function openCharacterPreview(canvas: HTMLCanvasElement, colors: TeamColors) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  const scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x3a6b3a, 1.8));
+  const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+  sun.position.set(3, 6, 4);
+  scene.add(sun);
+  const pad = new THREE.Mesh(new THREE.CircleGeometry(0.9, 32), new THREE.MeshBasicMaterial({ color: 0x5cc84a }));
+  pad.rotation.x = -Math.PI / 2;
+  scene.add(pad);
+  const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 50);
+
+  let current: { root: THREE.Object3D; kind: string } | null = null;
+  let kindShown = '';
+  const build = (kind: string) => {
+    if (current) scene.remove(current.root);
+    const k = kindOf(kind);
+    const player: FramePlayer = { id: 'preview', slot: 'QB', side: 'off', x: 0, y: 0, engaged: false };
+    const look: PlayerLook | undefined = k.id === HUMAN ? undefined : { label: k.name, height: k.height, kind: k.id };
+    const c = buildCharacter(player, 0, { off: colors }, look);
+    c.ring.visible = false;
+    scene.add(c.root);
+    current = { root: c.root, kind };
+    // Frame the whole body: taller characters move the camera back.
+    const h = BODY.height * (k.height / LOOK_BASE_HEIGHT) + 0.35;
+    const dist = h / 2 / Math.tan(THREE.MathUtils.degToRad(16)) + 0.6;
+    camera.position.set(0, h * 0.55, dist);
+    camera.lookAt(0, h * 0.47, 0);
+  };
+  // A model file that finishes loading replaces the built-in look.
+  preloadModels((kind) => {
+    if (kind === kindShown) build(kindShown);
+  });
+
+  let raf = 0;
+  let angle = -0.6;
+  const tick = () => {
+    raf = requestAnimationFrame(tick);
+    const w = canvas.clientWidth;
+    const hpx = canvas.clientHeight;
+    if (!w || !hpx) return;
+    if (canvas.width !== Math.round(w * renderer.getPixelRatio()) || canvas.height !== Math.round(hpx * renderer.getPixelRatio())) {
+      renderer.setSize(w, hpx, false);
+      camera.aspect = w / hpx;
+      camera.updateProjectionMatrix();
+    }
+    angle += 0.012;
+    if (current) current.root.rotation.y = angle;
+    renderer.render(scene, camera);
+  };
+  tick();
+
+  return {
+    show(kind: string) {
+      kindShown = kind;
+      build(kind);
+    },
+    dispose() {
+      cancelAnimationFrame(raf);
+      renderer.dispose();
+    },
+  };
 }

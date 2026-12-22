@@ -1,5 +1,14 @@
 import { OffensivePlay, readOrder, RoutePoint, Spot } from './plays';
-import { FIELD, OFF_SLOTS, OffSlot } from './types';
+import { AnyOffSlot, FieldSpec, fieldFor, GameMode, OFF_SLOTS as OFF_SLOTS_7, OFF_SLOTS_11, OL_SLOTS } from './types';
+
+type OffSlot = AnyOffSlot;
+
+/** 7v7 or 11v11: an 11v11 formation has tackles. */
+export const formationMode = (formation: Partial<Record<AnyOffSlot, Spot>>): GameMode => (formation.LT ? '11v11' : '7v7');
+export const offSlotsFor = (mode: GameMode): readonly OffSlot[] => (mode === '11v11' ? OFF_SLOTS_11 : OFF_SLOTS_7);
+export const diagramMode = (d: { formation: Partial<Record<AnyOffSlot, Spot>> }) => formationMode(d.formation);
+const slotsOf = (d: { formation: Partial<Record<AnyOffSlot, Spot>> }) => offSlotsFor(formationMode(d.formation));
+const fieldOf = (d: { formation: Partial<Record<AnyOffSlot, Spot>> }): FieldSpec => fieldFor(formationMode(d.formation));
 
 /**
  * Play designer model: an offensive play as it is drawn on a whiteboard. Each player
@@ -15,7 +24,8 @@ import { FIELD, OFF_SLOTS, OffSlot } from './types';
  * into a diagram, so drawn plays and built-in plays are interchangeable.
  *
  * All spots use the playbook's coordinates: `dx` from the line of scrimmage (negative =
- * backfield) and absolute `y` across the 40-yard-wide field (X lines up near 6, Z near 34).
+ * backfield) and absolute `y` across the field (40 wide in 7v7, 55 in 11v11). Diagrams with
+ * tackles (LT, RT) are 11v11 plays; the rest are 7v7.
  */
 
 export type LineKind = 'route' | 'run' | 'block';
@@ -59,7 +69,7 @@ export function lineStart(d: PlayDiagram, slot: OffSlot): Spot {
 
 /** Run plays: who carries the ball (the player with the run line). */
 export function carrierOf(d: PlayDiagram): OffSlot | null {
-  return OFF_SLOTS.find((s) => d.lines[s]?.kind === 'run') ?? null;
+  return slotsOf(d).find((s) => d.lines[s]?.kind === 'run') ?? null;
 }
 
 /** How far (yards) the ball carrier's run line can pass from the QB and still be a handoff. Farther = a toss. */
@@ -94,9 +104,9 @@ export function closestToQb(d: PlayDiagram, c: OffSlot): number {
 }
 
 /** Players who can go in motion. */
-export const canMotion = (slot: OffSlot) => slot === 'RB' || slot === 'X' || slot === 'Z';
+export const canMotion = (slot: OffSlot) => slot === 'RB' || slot === 'X' || slot === 'Z' || slot === 'Y' || slot === 'TE';
 
-export const LINEMEN: readonly OffSlot[] = ['LG', 'C', 'RG'];
+export const LINEMEN: readonly OffSlot[] = OL_SLOTS;
 export const isLineman = (s: OffSlot) => LINEMEN.includes(s);
 
 /** Which kinds of line each player can have. */
@@ -110,7 +120,24 @@ export function allowedLines(slot: OffSlot): LineKind[] {
 export const DROP_DX = { quick: -5.5, medium: -6.5, deep: -7.5 } as const;
 
 /** The starting formation for a new drawing: 3-man line, two wide receivers, QB in the gun, back offset. */
-export function defaultFormation(): Record<OffSlot, Spot> {
+export function defaultFormation(mode: GameMode = '7v7'): Record<OffSlot, Spot> {
+  if (mode === '11v11') {
+    const c = fieldFor('11v11').center;
+    const w = fieldFor('11v11').width;
+    return {
+      QB: { dx: -4.5, y: c },
+      RB: { dx: -5, y: c + 1.8 },
+      C: { dx: -0.5, y: c },
+      LG: { dx: -0.75, y: c - 2.4 },
+      RG: { dx: -0.75, y: c + 2.4 },
+      LT: { dx: -0.75, y: c - 4.8 },
+      RT: { dx: -0.75, y: c + 4.8 },
+      TE: { dx: -0.75, y: c + 7.2 },
+      X: { dx: -0.75, y: 6 },
+      Z: { dx: -0.75, y: w - 6 },
+      Y: { dx: -1.8, y: 16 },
+    };
+  }
   return {
     QB: { dx: -4.5, y: 20 },
     RB: { dx: -5, y: 21.8 },
@@ -119,11 +146,11 @@ export function defaultFormation(): Record<OffSlot, Spot> {
     RG: { dx: -0.75, y: 22.4 },
     X: { dx: -0.75, y: 6 },
     Z: { dx: -0.75, y: 34 },
-  };
+  } as Record<OffSlot, Spot>;
 }
 
-export function emptyDiagram(name = 'New Play'): PlayDiagram {
-  return { name, formation: defaultFormation(), lines: {}, reads: [], drop: 'auto', readStart: null };
+export function emptyDiagram(name = 'New Play', mode: GameMode = '7v7'): PlayDiagram {
+  return { name, formation: defaultFormation(mode), lines: {}, reads: [], drop: 'auto', readStart: null };
 }
 
 const r1 = (n: number) => Math.round(n * 10) / 10 + 0; // + 0 turns -0 into 0
@@ -133,7 +160,7 @@ const rDx = (n: number) => Math.round(n * 20) / 20 + 0;
 /** Players who block on this diagram even without drawing an arrow. */
 export function impliedBlockers(d: PlayDiagram): OffSlot[] {
   const run = playType(d) === 'run';
-  return OFF_SLOTS.filter((s) => {
+  return slotsOf(d).filter((s) => {
     if (s === 'QB') return false;
     const line = d.lines[s];
     if (line) return line.kind === 'block';
@@ -147,7 +174,7 @@ export const playType = (d: PlayDiagram): 'run' | 'pass' => (carrierOf(d) ? 'run
 
 /** Route runners, in the order the QB will read them. */
 export function diagramReadOrder(d: PlayDiagram): OffSlot[] {
-  const runners = OFF_SLOTS.filter((s) => d.lines[s]?.kind === 'route' && s !== carrierOf(d));
+  const runners = slotsOf(d).filter((s) => d.lines[s]?.kind === 'route' && s !== carrierOf(d));
   const listed = d.reads.filter((s) => runners.includes(s));
   return [...listed, ...runners.filter((s) => !listed.includes(s))];
 }
@@ -156,6 +183,8 @@ export function diagramReadOrder(d: PlayDiagram): OffSlot[] {
 export function validate(d: PlayDiagram): string[] {
   const out: string[] = [];
   const run = playType(d) === 'run';
+  const OFF_SLOTS = slotsOf(d);
+  const FIELD = fieldOf(d);
   for (const s of OFF_SLOTS) {
     const f = d.formation[s];
     if (f.dx > -0.5) out.push(`${s} has to line up behind the line of scrimmage.`);
@@ -259,7 +288,9 @@ const slugify = (s: string) =>
 /** Turn a drawing into playbook data the simulation runs. */
 export function toPlay(d: PlayDiagram): OffensivePlay {
   const type = playType(d);
-  const formation = Object.fromEntries(OFF_SLOTS.map((s) => [s, { dx: rDx(d.formation[s].dx), y: r1(d.formation[s].y) }])) as Record<OffSlot, Spot>;
+  const OFF_SLOTS = slotsOf(d);
+  const FIELD = fieldOf(d);
+  const formation = Object.fromEntries(OFF_SLOTS.map((s) => [s, { dx: rDx(d.formation[s].dx), y: r1(d.formation[s].y) }])) as Record<OffSlot, Spot> as OffensivePlay['formation'];
   const play: OffensivePlay = {
     id: d.id || slugify(d.name),
     name: d.name.trim() || 'Designed Play',
@@ -354,9 +385,10 @@ export function describe(d: PlayDiagram): string {
   const parts: string[] = [];
   if (playType(d) === 'run') {
     const c = carrierOf(d)!;
-    const lane = laneCrossing(lineStart(d, c), d.lines[c]!.pts) ?? 20;
+    const mid = fieldOf(d).center;
+    const lane = laneCrossing(lineStart(d, c), d.lines[c]!.pts) ?? mid;
     const who = c === 'RB' ? 'the back' : c === 'QB' ? 'the QB keeps it and' : c;
-    parts.push(`Run: ${isToss(d) ? `QB tosses it to ${who}, who` : who} hits the line at ${lane < 18 ? 'the left side' : lane > 22 ? 'the right side' : 'the middle'}.`);
+    parts.push(`Run: ${isToss(d) ? `QB tosses it to ${who}, who` : who} hits the line at ${lane < mid - 2 ? 'the left side' : lane > mid + 2 ? 'the right side' : 'the middle'}.`);
   } else {
     parts.push(`Pass: QB reads ${diagramReadOrder(d).join(', then ')}.`);
   }
@@ -368,11 +400,13 @@ export function describe(d: PlayDiagram): string {
 
 /** Draw any playbook play as a diagram (for editing a built-in play, or loading an exported one). */
 export function toDiagram(play: OffensivePlay): PlayDiagram {
+  const OFF_SLOTS = slotsOf(play);
+  const FIELD = fieldOf(play);
   const formation = Object.fromEntries(OFF_SLOTS.map((s) => [s, { ...play.formation[s] }])) as Record<OffSlot, Spot>;
   const lines: Partial<Record<OffSlot, DiagramLine>> = {};
   const run = play.type === 'run';
-  const carrier = play.carrier ?? 'RB';
-  const motion = play.motion?.path.length ? { slot: play.motion.slot, pts: play.motion.path.map((p) => ({ ...p })) } : undefined;
+  const carrier = (play.carrier ?? 'RB') as OffSlot;
+  const motion = play.motion?.path.length ? { slot: play.motion.slot as OffSlot, pts: play.motion.path.map((p) => ({ ...p })) } : undefined;
   const startOf = (s: OffSlot) => (motion && motion.slot === s ? motion.pts[motion.pts.length - 1] : formation[s]);
   for (const s of OFF_SLOTS) {
     const route = play.routes?.[s];
@@ -409,7 +443,7 @@ export function toDiagram(play: OffensivePlay): PlayDiagram {
   }
   const out: PlayDiagram = { ...draft, lines };
   if (!run) {
-    out.reads = readOrder(play);
+    out.reads = readOrder(play) as OffSlot[];
     out.drop = play.dropDx ?? 'auto';
     out.readStart = play.readStart ?? null;
   }
@@ -422,12 +456,13 @@ export function toDiagram(play: OffensivePlay): PlayDiagram {
 export function toTypeScript(play: OffensivePlay): string {
   const spot = (p: Spot) => `{ dx: ${p.dx}, y: ${p.y} }`;
   const rp = (p: RoutePoint) => `{ dx: ${p.dx}, in: ${p.in} }`;
+  const OFF_SLOTS = slotsOf(play);
   const L: string[] = ['{'];
   L.push(`  id: ${JSON.stringify(play.id)},`);
   L.push(`  name: ${JSON.stringify(play.name)},`);
   L.push(`  description: ${JSON.stringify(play.description)},`);
   L.push(`  type: '${play.type}',`);
-  L.push(`  formation: { ${OFF_SLOTS.map((s) => `${s}: ${spot(play.formation[s])}`).join(', ')} },`);
+  L.push(`  formation: { ${OFF_SLOTS.map((s) => `${s}: ${spot(play.formation[s]!)}`).join(', ')} },`);
   if (play.routes) {
     L.push('  routes: {');
     for (const s of OFF_SLOTS) if (play.routes[s]) L.push(`    ${s}: [${play.routes[s]!.map(rp).join(', ')}],`);
@@ -460,6 +495,7 @@ export function parsePlay(json: unknown): OffensivePlay {
   if (!p || typeof p !== 'object') throw new Error('Not a play.');
   if (p.type !== 'run' && p.type !== 'pass') throw new Error('Play type must be "run" or "pass".');
   if (typeof p.name !== 'string') throw new Error('Play needs a name.');
+  const OFF_SLOTS = p.formation && typeof p.formation === 'object' ? slotsOf(p) : OFF_SLOTS_7;
   for (const s of OFF_SLOTS) {
     const f = p.formation?.[s];
     if (!f || !num(f.dx) || !num(f.y)) throw new Error(`Formation is missing ${s}.`);
@@ -470,8 +506,8 @@ export function parsePlay(json: unknown): OffensivePlay {
   for (const [s, path] of Object.entries(p.blockPaths ?? {})) {
     if (!OFF_SLOTS.includes(s as OffSlot) || !Array.isArray(path) || !path.every((x) => num(x.dx) && num(x.y))) throw new Error(`Bad block path for ${s}.`);
   }
-  if (p.carrier !== undefined && !OFF_SLOTS.includes(p.carrier)) throw new Error('Bad ball carrier.');
-  if (p.motion !== undefined && (!OFF_SLOTS.includes(p.motion.slot) || !Array.isArray(p.motion.path) || !p.motion.path.every((x) => num(x.dx) && num(x.y)))) {
+  if (p.carrier !== undefined && !(OFF_SLOTS as readonly string[]).includes(p.carrier)) throw new Error('Bad ball carrier.');
+  if (p.motion !== undefined && (!(OFF_SLOTS as readonly string[]).includes(p.motion.slot) || !Array.isArray(p.motion.path) || !p.motion.path.every((x) => num(x.dx) && num(x.y)))) {
     throw new Error('Bad motion.');
   }
   const out: OffensivePlay = { ...p, id: p.id || slugify(p.name), description: p.description ?? '' };
