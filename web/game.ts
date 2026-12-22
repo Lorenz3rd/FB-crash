@@ -487,6 +487,8 @@ function openBox(m: 'paused' | 'final') {
   $('bx-close').textContent = m === 'paused' ? '▶ Resume' : '✕ Close';
   $('bx-quit').hidden = m !== 'paused';
   $('bx-pos').hidden = m !== 'paused';
+  $('bx-crowd').hidden = m !== 'paused' || !view;
+  renderCrowd();
   // A play already on screen was run with the current lineups, so positions change between plays only.
   $<HTMLButtonElement>('bx-pos').disabled = busy;
   $('bx-pos').title = busy ? 'Positions can be changed between plays' : '';
@@ -495,6 +497,15 @@ function openBox(m: 'paused' | 'final') {
   boxEl.hidden = false;
   renderBox();
 }
+
+function renderCrowd() {
+  const on = view?.crowdOn ?? true;
+  $('bx-crowd').textContent = on ? '🔊 Crowd: On' : '🔇 Crowd: Off';
+}
+$('bx-crowd').onclick = () => {
+  view?.setCrowd(!view.crowdOn);
+  renderCrowd();
+};
 
 function closeBox() {
   boxEl.hidden = true;

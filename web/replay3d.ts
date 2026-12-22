@@ -769,6 +769,9 @@ export interface GameView extends Replay3D {
   readonly camera: CameraMode;
   /** Freeze or unfreeze the action (the game's pause). */
   setPaused(paused: boolean): void;
+  /** Crowd noise on/off (remembered between sessions); returns nothing, read it back with crowdOn. */
+  setCrowd(on: boolean): void;
+  readonly crowdOn: boolean;
 }
 
 const lerp = (a: number, b: number, f: number) => a + (b - a) * f;
@@ -1851,6 +1854,12 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     run,
     setPaused(p: boolean) {
       gamePaused = p;
+    },
+    setCrowd(on: boolean) {
+      audio.setCrowd(on);
+    },
+    get crowdOn() {
+      return audio.crowd;
     },
     get camera() {
       return camSel.value as CameraMode;
