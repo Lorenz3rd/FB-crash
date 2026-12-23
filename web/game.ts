@@ -1,9 +1,9 @@
 /**
- * Home screen and exhibition game. Bundled by `npm run build:web` into site/index.html.
+ * Home screen and the two single-player games. Bundled by `npm run build:web` into site/index.html.
  *
- * Flow: Home -> Exhibition -> (Customize rosters) -> Coin toss -> play calling and
- * 3D replays for four drives -> Final score. The game rules live in src/game/exhibition.ts;
- * this file is only the screens.
+ * Flow: Home -> Exhibition (timed, four quarters) or Quick Crash (four drives) -> (Customize
+ * rosters) -> Coin toss -> play calling and 3D replays -> Final score. The rules live in
+ * src/game/exhibition.ts and src/game/quickcrash.ts; this file is only the screens.
  */
 import {
   ALL_DEF_SLOTS,
@@ -19,19 +19,8 @@ import {
 } from '../src/sim';
 import { playbookFor } from '../src/game/playbook';
 import { callSets, CallSet, describe, drawDefense, drawOffense, setCardMode } from './playcards';
-import {
-  applyPlay,
-  downAndDistance,
-  GameState,
-  newGame,
-  other,
-  PlayOutcome,
-  spotName,
-  TeamId,
-  teamDriveNumber,
-  totalDrives,
-  winner,
-} from '../src/game/exhibition';
+import { applyPlay, downAndDistance, GameState, newGame, other, PlayOutcome, spotName, TeamId, winner } from '../src/game/quickcrash';
+import * as ex from '../src/game/exhibition';
 import { defaultTeam, lineups, swapPositions, Team } from '../src/game/team';
 import { makePicker, renderPositions } from './positions-ui';
 import { addPlay, BoxScore, newBoxScore } from '../src/game/boxscore';
@@ -46,12 +35,33 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 
 // ---------------------------------------------------------------- screens
 
-type Screen = 'home' | 'exhibition' | 'rosters' | 'characters' | 'toss' | 'game' | 'final';
+type Screen = 'home' | 'gamemenu' | 'rosters' | 'characters' | 'toss' | 'game' | 'final';
 function show(screen: Screen) {
   for (const el of document.querySelectorAll<HTMLElement>('.screen')) el.hidden = el.id !== screen;
   window.scrollTo(0, 0);
 }
 for (const b of document.querySelectorAll<HTMLElement>('[data-go]')) b.onclick = () => show(b.dataset.go as Screen);
+
+// ---------------------------------------------------------------- which game
+
+/** Exhibition is the timed four-quarter game, Quick Crash the short four-drive one. */
+type Kind = 'exhibition' | 'quick';
+let kind: Kind = 'exhibition';
+let quarterMinutes = ex.DEFAULT_QUARTER_MINUTES;
+const qlen = $<HTMLSelectElement>('qlen');
+for (const m of ex.QUARTER_MINUTES_CHOICES) qlen.append(new Option(`${m} minute${m === 1 ? '' : 's'}`, String(m), m === quarterMinutes, m === quarterMinutes));
+qlen.onchange = () => (quarterMinutes = Number(qlen.value));
+function setKind(k: Kind) {
+  kind = k;
+  $('menu-title').textContent = k === 'exhibition' ? 'Exhibition' : 'Quick Crash';
+  $('menu-blurb').textContent =
+    k === 'exhibition'
+      ? 'A full game: four quarters, kickoffs, punts, and the clock stops after every play.'
+      : 'Two drives each, every drive from your own 20. Most points wins.';
+  $('qlen-row').hidden = k !== 'exhibition';
+}
+for (const b of document.querySelectorAll<HTMLElement>('[data-type]')) b.addEventListener('click', () => setKind(b.dataset.type as Kind));
+setKind('exhibition');
 
 // ---------------------------------------------------------------- teams
 
@@ -63,7 +73,7 @@ const TEAM_COLORS: Record<TeamId, TeamColors> = {
 const user: TeamId = 'home';
 
 /** Each team is seven characters who play both offense and defense (see src/game/team.ts). */
-/** 7v7 or 11v11, picked on the exhibition menu. Changing it resets both rosters to that mode's defaults. */
+/** 7v7 or 11v11, picked on the game menu. Changing it resets both rosters to that mode's defaults. */
 let mode: GameMode = '7v7';
 const newTeam = (team: TeamId) => defaultTeam(team.toUpperCase(), mode);
 const teams: Record<TeamId, Team> = { home: newTeam('home'), away: newTeam('away') };
@@ -199,13 +209,23 @@ $('toss-start').onclick = () => startGame(cpuFirst);
 
 // ---------------------------------------------------------------- game
 
-let game: GameState = newGame('home');
+type Game = GameState | ex.ExState;
+const isEx = (g: Game): g is ex.ExState => 'quarter' in g;
+let game: Game = newGame('home');
 let busy = false;
+/** What just happened off the snap (kickoff, punt, turnover...), shown in the 3D view's score pill. */
+let note = '';
 /** Per-character stats for the game in progress. */
 let box: BoxScore = newBoxScore();
 
 function startGame(first: TeamId) {
-  game = newGame(first, mode);
+  note = '';
+  if (kind === 'exhibition') {
+    // `first` is who receives the opening kickoff.
+    const k = ex.kickoff(ex.newGame(first, mode, quarterMinutes), seedNow());
+    game = k.state;
+    note = `Kickoff to ${TEAM_NAME[first] === 'You' ? 'you' : 'the CPU'}. ${k.outcome.text}`;
+  } else game = newGame(first, mode);
   box = newBoxScore();
   if (view && viewMode !== mode) view.close();
   pending = null;
@@ -234,10 +254,11 @@ function spotFor(ballOn: number, offense: TeamId) {
 
 // ---------------------------------------------------------------- running a play
 
+const seedNow = () => 1 + Math.floor(Math.random() * 999999);
 const pick = <T>(list: T[]) => list[Math.floor(Math.random() * list.length)];
 
 
-type Snap = { result: PlayResult; offPlay: OffensivePlay; defPlay: DefensivePlay; before: GameState };
+type Snap = { result: PlayResult; offPlay: OffensivePlay; defPlay: DefensivePlay; before: Game };
 /** The play on the field that hasn't been added to the game yet. */
 let pending: Snap | null = null;
 
@@ -277,7 +298,7 @@ function onViewClosed() {
   if (!game.over) show('home');
 }
 
-const lineupFor = (state: GameState) => {
+const lineupFor = (state: Game) => {
   const off = rosters[state.offense].off;
   const def = rosters[other(state.offense)].def;
   return [
@@ -286,16 +307,17 @@ const lineupFor = (state: GameState) => {
   ];
 };
 
-const scoreLine = (state: GameState) => `YOU ${state.score.home}  ·  CPU ${state.score.away}`;
+const scoreLine = (state: Game) =>
+  `${isEx(state) ? `${ex.clockLine(state)}  ·  ` : ''}YOU ${state.score.home}  ·  CPU ${state.score.away}`;
 
-function huddleSpec(state: GameState, flip: boolean): HuddleSpec {
+function huddleSpec(state: Game, flip: boolean): HuddleSpec {
   return {
     ballX: state.ballOn,
     players: lineupFor(state),
     colors: { off: TEAM_COLORS[state.offense], def: TEAM_COLORS[other(state.offense)] },
     flip,
     firstDownX: state.lineToGain,
-    hud: `${scoreLine(state)}   ·   ${downAndDistance(state)} at ${spotFor(state.ballOn, state.offense)}`,
+    hud: `${note ? `${note}   ·   ` : ''}${scoreLine(state)}   ·   ${downAndDistance(state)} at ${spotFor(state.ballOn, state.offense)}`,
   };
 }
 
@@ -304,6 +326,8 @@ async function callPlay(userPlay: OffensivePlay | DefensivePlay) {
   busy = true;
   hideSheet();
   const onOffense = game.offense === user;
+  // On the CPU's 4th down it may punt instead of running a play (your defensive call isn't used).
+  if (!onOffense && isEx(game) && ex.cpuShouldPunt(game)) return doPunt();
   const offPlay = (onOffense ? userPlay : pick(pb().offense)) as OffensivePlay;
   const defPlay = (onOffense ? pick(pb().defense) : userPlay) as DefensivePlay;
   const off = rosters[game.offense].off;
@@ -349,13 +373,50 @@ function afterPlay(snap: Snap) {
   showSheet(outcome);
 }
 
-function finishPlay({ before, result }: Snap): PlayOutcome {
-  const { state, outcome } = applyPlay(before, result);
+const QUARTER_END = ['', 'End of the 1st quarter.', 'Halftime.', 'End of the 3rd quarter.', 'Final.'];
+
+function finishPlay({ before, result }: Snap): PlayOutcome | ex.ExOutcome {
+  const { state, outcome } = isEx(before) ? ex.applyPlay(before, result) : applyPlay(before as GameState, result);
   box = addPlay(box, before.offense, rosters[before.offense].off, rosters[other(before.offense)].def, result);
   game = state;
   busy = false;
+  note = '';
+  if (isEx(state) && 'quarterEnded' in outcome) {
+    const pieces: string[] = [];
+    if (outcome.change === 'turnover' || outcome.points) pieces.push(outcome.text);
+    if (outcome.quarterEnded) pieces.push(QUARTER_END[outcome.quarterEnded]);
+    // Scores and halftime are followed by a kickoff, which has no animation: it is just spotted.
+    if (!state.over && state.phase === 'kickoff') {
+      const k = ex.kickoff(state, seedNow());
+      game = k.state;
+      pieces.push(`${TEAM_NAME[k.state.offense] === 'You' ? 'You receive' : 'The CPU receives'}. ${k.outcome.text}`);
+    }
+    note = pieces.join(' ');
+  }
   return outcome;
 }
+
+/** A 4th-down punt (yours from the play-call sheet, or the CPU's). Spotted, not animated. */
+function doPunt() {
+  if (!isEx(game) || game.over) return;
+  busy = true;
+  hideSheet();
+  const before = game;
+  const p = ex.punt(before, seedNow());
+  game = p.state;
+  busy = false;
+  const who = before.offense === user ? 'You punt' : 'The CPU punts';
+  note = `${who}. ${p.outcome.text}${p.outcome.quarterEnded ? ` ${QUARTER_END[p.outcome.quarterEnded]}` : ''}`;
+  if (isEx(game) && !game.over && game.phase === 'kickoff') {
+    const k = ex.kickoff(game, seedNow());
+    game = k.state;
+    note += ` ${k.outcome.text}`;
+  }
+  if (!view) return;
+  if (!game.over) view.huddle(huddleSpec(game, true));
+  showSheet(null);
+}
+$('cs-punt').onclick = doPunt;
 
 // ---------------------------------------------------------------- play-call sheet
 // Pops up from the bottom of the 3D view while the teams huddle. Plays come in sets of
@@ -368,11 +429,12 @@ let sheetPage = 0;
 let sheetPages = 0;
 
 /** Just the play cards: the score and situation stay in the pill at the top of the 3D view. */
-function showSheet(_outcome: PlayOutcome | null) {
+function showSheet(_outcome: PlayOutcome | ex.ExOutcome | null) {
   const over = game.over;
   $('cs-over').hidden = !over;
   $('cs-calls').hidden = over;
   sheet.hidden = false;
+  $('cs-punt').hidden = over || !isEx(game) || game.offense !== user || game.down < 4;
   if (!over) buildPages(callSets(game.offense === user));
   sheet.classList.remove('up');
   void sheet.offsetWidth; // restart the slide-up
@@ -527,13 +589,22 @@ window.addEventListener('keydown', (e) => {
 });
 
 function showFinal() {
-  const w = winner(game);
+  const w = (isEx(game) ? ex.winner(game) : winner(game));
   $('final-title').textContent = w === 'tie' ? "It's a tie!" : w === user ? 'You win! 🏆' : 'The CPU wins';
   $('final-score').textContent = `You ${game.score.home}  ·  CPU ${game.score.away}`;
   const t = $<HTMLTableElement>('final-drives');
+  if (isEx(game)) {
+    t.innerHTML = '<tr><th>Quarter</th><th>Team</th><th>Score</th><th>Points</th></tr>';
+    for (const sp of game.scoring) {
+      const r = t.insertRow();
+      for (const v of [`Q${sp.quarter}`, TEAM_NAME[sp.team], sp.text, String(sp.points)]) r.insertCell().textContent = v;
+    }
+    show('final');
+    return;
+  }
   t.innerHTML = '<tr><th>Drive</th><th>Team</th><th>Plays</th><th>Yards</th><th>Result</th><th>Points</th></tr>';
   const how = { touchdown: 'Touchdown', interception: 'Interception', fumble: 'Fumble', downs: 'Turnover on downs', safety: 'Safety' };
-  game.drives.forEach((d, i) => {
+  (game as GameState).drives.forEach((d, i) => {
     const r = t.insertRow();
     for (const v of [String(i + 1), TEAM_NAME[d.offense], String(d.plays), String(Math.round(d.yards)), how[d.end], String(d.points)]) r.insertCell().textContent = v;
   });

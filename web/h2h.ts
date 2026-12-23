@@ -10,7 +10,7 @@
  * Player 1 (first to join) is the home team and calls the coin toss.
  */
 import { ALL_DEF_SLOTS, ALL_OFF_SLOTS, DefensivePlay, OffensivePlay, PlayResult, simulatePlay } from '../src/sim';
-import { applyPlay, downAndDistance, GameState, newGame, other, spotName, TeamId, teamDriveNumber, DRIVES_PER_TEAM, winner } from '../src/game/exhibition';
+import { applyPlay, downAndDistance, GameState, newGame, other, spotName, TeamId, teamDriveNumber, DRIVES_PER_TEAM, winner } from '../src/game/quickcrash';
 import { playbookFor } from '../src/game/playbook';
 import { defaultTeam, lineups, setKind, swapPositions, Team } from '../src/game/team';
 import { HUMAN } from '../src/game/characters';

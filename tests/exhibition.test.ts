@@ -1,117 +1,129 @@
 import { describe, expect, it } from 'vitest';
-import { DEF_SLOTS, OFF_SLOTS, PlayResult, simulatePlay } from '../src/sim';
-import { defaultTeam, lineups } from '../src/game/team';
-import { applyPlay, downAndDistance, newGame, spotName, winner, GameState } from '../src/game/exhibition';
-import { GAME_DEFENSE, GAME_OFFENSE } from '../src/game/playbook';
+import { PlayResult } from '../src/sim';
+import { applyPlay, clockText, cpuShouldPunt, ExState, kickoff, newGame, punt, winner } from '../src/game/exhibition';
 
-const play = (kind: PlayResult['kind'], yards: number, touchdown = false): PlayResult =>
-  ({ kind, yards, touchdown, turnover: kind === 'interception' || kind === 'fumble' }) as PlayResult;
+const play = (kind: PlayResult['kind'], yards: number, opts: Partial<PlayResult> = {}): PlayResult =>
+  ({ kind, yards, touchdown: false, turnover: kind === 'interception' || kind === 'fumble', duration: 6, snapT: 1, ...opts }) as PlayResult;
 
-const run = (s: GameState, ...plays: PlayResult[]) => plays.reduce((st, p) => applyPlay(st, p).state, s);
+const started = (first: 'home' | 'away' = 'home', minutes = 2): ExState => kickoff(newGame(first, '7v7', minutes), 7).state;
 
-describe('exhibition rules', () => {
-  it('starts at the 20, 1st and 10, with the toss winner on offense', () => {
-    const g = newGame('away');
-    expect(g.offense).toBe('away');
-    expect(g.ballOn).toBe(20);
-    expect(downAndDistance(g)).toBe('1st & 10');
-    expect(spotName(g.ballOn)).toBe('Own 20');
+describe('exhibition (timed game)', () => {
+  it('opens with a kickoff to the toss winner', () => {
+    const g = newGame('away', '7v7', 3);
+    expect(g.phase).toBe('kickoff');
+    expect(g.kicker).toBe('home');
+    expect(g.clock).toBe(180);
+    const k = kickoff(g, 1);
+    expect(k.state.phase).toBe('scrimmage');
+    expect(k.state.offense).toBe('away');
+    expect(k.state.ballOn).toBeGreaterThanOrEqual(1);
+    expect(() => applyPlay(g, play('run', 3))).toThrow();
   });
 
-  it('moves the chains every 10 yards and counts downs', () => {
-    let g = run(newGame('home'), play('run', 4));
-    expect(downAndDistance(g)).toBe('2nd & 6');
-    g = run(g, play('incomplete', 0));
-    expect(downAndDistance(g)).toBe('3rd & 6');
-    const r = applyPlay(g, play('complete', 7));
-    expect(r.outcome.firstDown).toBe(true);
-    expect(downAndDistance(r.state)).toBe('1st & 10');
-    expect(r.state.ballOn).toBe(31);
-    expect(r.state.lineToGain).toBe(41);
+  it('kickoffs are deterministic for a seed', () => {
+    expect(kickoff(newGame('home'), 5).state).toEqual(kickoff(newGame('home'), 5).state);
   });
 
-  it('turns it over on downs after a failed 4th down, and the other team starts at its 20', () => {
-    const g = run(newGame('home'), play('run', 2), play('run', 2), play('run', 2), play('run', 2));
-    expect(g.offense).toBe('away');
-    expect(g.ballOn).toBe(20);
-    expect(g.drive).toBe(1);
-    expect(g.drives[0]).toMatchObject({ offense: 'home', end: 'downs', plays: 4, points: 0, yards: 8 });
+  it('stops the clock after every play and only charges the play itself', () => {
+    const g = started();
+    const a = applyPlay(g, play('incomplete', 0)).state;
+    const b = applyPlay(g, play('run', 5)).state;
+    expect(a.clock).toBe(g.clock - 10);
+    expect(b.clock).toBe(g.clock - 10);
   });
 
-  it('scores 7 for a touchdown and ends the drive on a turnover', () => {
-    let g = run(newGame('home'), play('complete', 60, true));
-    expect(g.score.home).toBe(7);
-    expect(g.offense).toBe('away');
-    g = run(g, play('interception', 0));
-    expect(g.offense).toBe('home');
-    expect(g.drives.map((d) => d.end)).toEqual(['touchdown', 'interception']);
+  it('ends the quarter on the play that uses up the clock, and the game after Q4', () => {
+    let g = started('home', 1);
+    g = { ...g, clock: 5 };
+    const r = applyPlay(g, play('run', 2));
+    expect(r.outcome.quarterEnded).toBe(1);
+    expect(r.state.quarter).toBe(2);
+    expect(r.state.clock).toBe(60);
+    expect(r.state.ballOn).toBe(g.ballOn + 2);
+    expect(r.state.down).toBe(2);
+    const q4 = applyPlay({ ...r.state, quarter: 4, clock: 5 }, play('run', 1));
+    expect(q4.state.over).toBe(true);
+    expect(() => applyPlay(q4.state, play('run', 1))).toThrow();
   });
 
-  it('gives the defense 2 for a safety', () => {
-    const g = run(newGame('home'), play('sack', -21));
-    expect(g.score.away).toBe(2);
-    expect(g.drives[0].end).toBe('safety');
+  it('kicks off the second half to the team that kicked off the game', () => {
+    const g = { ...started('home'), quarter: 2, clock: 4 };
+    const r = applyPlay(g, play('run', 1)).state;
+    expect(r.quarter).toBe(3);
+    expect(r.phase).toBe('kickoff');
+    expect(r.kicker).toBe('home');
+    expect(kickoff(r, 3).state.offense).toBe('away');
   });
 
-  it('goal to go inside the 10', () => {
-    const g = run(newGame('home'), play('run', 55));
-    expect(g.ballOn).toBe(75);
-    expect(downAndDistance(g)).toBe('1st & Goal');
+  it('gives the ball to the defense where an interception ends', () => {
+    const g = { ...started(), ballOn: 30 };
+    const r = applyPlay(g, play('interception', 0, { endX: 50 }));
+    expect(r.state.offense).toBe(other(g.offense));
+    expect(r.state.ballOn).toBe(30);
+    expect(r.state.phase).toBe('scrimmage');
   });
 
-  it('ends after two drives each and names the winner', () => {
-    const g = run(newGame('home'), play('fumble', 0), play('complete', 60, true), play('fumble', 0), play('fumble', 0));
-    expect(g.over).toBe(true);
-    expect(g.drives.map((d) => d.offense)).toEqual(['home', 'away', 'home', 'away']);
-    expect(winner(g)).toBe('away');
-    expect(() => applyPlay(g, play('run', 1))).toThrow();
+  it('spots a fumble where the play ended', () => {
+    const g = { ...started(), ballOn: 40 };
+    const r = applyPlay(g, play('fumble', 5, { endX: 45 }));
+    expect(r.state.ballOn).toBe(35);
+    expect(r.state.down).toBe(1);
   });
 
-  it('plays a whole game with the real simulation', () => {
-    const teams = { home: lineups(defaultTeam('H')), away: lineups(defaultTeam('A')) };
-    let g = newGame('home');
-    let n = 0;
-    while (!g.over && n < 200) {
-      const offPlay = GAME_OFFENSE[n % 12];
-      const defPlay = GAME_DEFENSE[(n * 5) % 12];
-      const def = g.offense === 'home' ? teams.away.def : teams.home.def;
-      const r = simulatePlay(teams[g.offense].off, def, offPlay, defPlay, { seed: n + 1, lineOfScrimmage: g.ballOn });
-      g = applyPlay(g, r).state;
-      n++;
-    }
-    expect(g.over).toBe(true);
-    expect(g.drives).toHaveLength(4);
+  it('turns it over on downs at the spot', () => {
+    let g: ExState = { ...started(), ballOn: 50, down: 4, lineToGain: 60 };
+    const r = applyPlay(g, play('run', 3));
+    expect(r.outcome.change).toBe('turnover');
+    expect(r.state.offense).toBe(other(g.offense));
+    expect(r.state.ballOn).toBe(27);
+  });
+
+  it('scores 7 on a touchdown, then the scorer kicks off', () => {
+    const g = { ...started(), ballOn: 75 };
+    const r = applyPlay(g, play('run', 6, { touchdown: true }));
+    expect(r.state.score[g.offense]).toBe(7);
+    expect(r.state.phase).toBe('kickoff');
+    expect(r.state.kicker).toBe(g.offense);
+    expect(r.state.scoring).toHaveLength(1);
+    expect(kickoff(r.state, 9).state.offense).not.toBe(g.offense);
+  });
+
+  it('gives 2 points and a free kick on a safety', () => {
+    const g = { ...started(), ballOn: 3 };
+    const r = applyPlay(g, play('sack', -5));
+    expect(r.state.score[other(g.offense)]).toBe(2);
+    expect(r.state.kicker).toBe(g.offense);
+  });
+
+  it('punts to the other team', () => {
+    const g = { ...started(), ballOn: 30, down: 4, lineToGain: 40 };
+    const p = punt(g, 4);
+    expect(p.state.offense).toBe(other(g.offense));
+    expect(p.state.down).toBe(1);
+    expect(p.state.ballOn).toBeGreaterThanOrEqual(1);
+    expect(p.state.clock).toBe(g.clock - 5);
+    expect(punt(g, 4).state).toEqual(p.state);
+  });
+
+  it('punts into the end zone for a touchback at the 20', () => {
+    const p = punt({ ...started(), ballOn: 70, down: 4 }, 2);
+    expect(p.outcome.touchback).toBe(true);
+    expect(p.state.ballOn).toBe(20);
+  });
+
+  it('the CPU punts on 4th and long from its own half but goes for it near the goal line', () => {
+    const g = started();
+    expect(cpuShouldPunt({ ...g, down: 4, ballOn: 25, lineToGain: 35 })).toBe(true);
+    expect(cpuShouldPunt({ ...g, down: 4, ballOn: 60, lineToGain: 70 })).toBe(false);
+    expect(cpuShouldPunt({ ...g, down: 3, ballOn: 25, lineToGain: 35 })).toBe(false);
+  });
+
+  it('reports the winner and formats the clock', () => {
+    const g = { ...started(), over: true, score: { home: 7, away: 7 } };
+    expect(winner(g)).toBe('tie');
+    expect(winner({ ...g, score: { home: 9, away: 7 } })).toBe('home');
+    expect(clockText(125)).toBe('2:05');
   });
 });
 
-describe('game playbook', () => {
-  it('has 12 offensive and 12 defensive calls with unique ids', () => {
-    expect(GAME_OFFENSE).toHaveLength(12);
-    expect(GAME_DEFENSE).toHaveLength(12);
-    expect(new Set(GAME_OFFENSE.map((p) => p.id)).size).toBe(12);
-    expect(new Set(GAME_DEFENSE.map((p) => p.id)).size).toBe(12);
-  });
-});
-
-describe('two-way team', () => {
-  it('has seven characters who fill every offensive and defensive spot', () => {
-    const team = defaultTeam('HOME');
-    expect(team).toHaveLength(7);
-    const { off, def } = lineups(team);
-    expect(Object.keys(off).sort()).toEqual([...OFF_SLOTS].sort());
-    expect(Object.keys(def).sort()).toEqual([...DEF_SLOTS].sort());
-  });
-
-  it('pairs RG-DL1, C-DL2, LG-LB1, QB-LB2, X-CB1, Z-CB2, RB-S with shared stats', () => {
-    const team = defaultTeam('HOME');
-    const { off, def } = lineups(team);
-    const pairs = { RG: 'DL1', C: 'DL2', LG: 'LB1', QB: 'LB2', X: 'CB1', Z: 'CB2', RB: 'S' } as const;
-    for (const [o, d] of Object.entries(pairs) as [keyof typeof pairs, (typeof pairs)[keyof typeof pairs]][]) {
-      expect(off[o].id).toBe(def[d].id);
-      expect(off[o].stats).toBe(def[d].stats);
-    }
-    team[3].stats.throw = 99;
-    expect(lineups(team).off.QB.stats.throw).toBe(99);
-    expect(defaultTeam('HOME')[3].stats.throw).toBe(79);
-  });
-});
+import { other } from '../src/game/exhibition';

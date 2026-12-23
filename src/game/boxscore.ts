@@ -7,7 +7,7 @@
  * row holds both the offensive and defensive lines.
  */
 import { DefenseLineup, OffenseLineup, PlayResult } from '../sim';
-import { TeamId } from './exhibition';
+import { TeamId } from './quickcrash';
 
 export interface CharacterLine {
   // Passing
