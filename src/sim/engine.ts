@@ -5,6 +5,7 @@ import { ALL_DEF_SLOTS, ALL_OFF_SLOTS, AnyDefSlot, AnyOffSlot, BODY, DEF_MIN_DX,
 type OffSlot = AnyOffSlot;
 type DefSlot = AnyDefSlot;
 import { deriveAttributes } from './attributes';
+import { DEF_POSITIONS } from './roster';
 import { add, clamp, clampLen, dist, dot, distToSegment, fromAngle, len, lerp, norm, scale, sub, Vec, vec } from './vec';
 
 /*
@@ -219,6 +220,17 @@ const RUN_READ = {
   jumpHigh: 0.95,
   /** Read time when he jumps it. */
   jump: 0.2,
+  /**
+   * Linebackers, corners and the safety are slower to see it than the line. A jump comes anywhere
+   * from `backJump` (right away) to `backJumpBy` after the snap (95 Insight) or `backJumpByLow`
+   * (15 Insight), and a late read takes `backLate` to `backLatest`.
+   */
+  backJump: 0.15,
+  backJumpBy: 0.95,
+  backJumpByLow: 1.4,
+  backLate: 1,
+  backLatest: 2.5,
+  backSpread: 0.15,
   /** Read time when he doesn't: from `late` (95 Insight) up to `latest` (15 Insight), with spread. */
   late: 0.6,
   latest: 2.0,
@@ -484,9 +496,10 @@ export class PlaySim {
 
   /**
    * Run plays: when a defender diagnoses run and attacks the ball. Defensive Insight decides the
-   * chance he jumps it right away (about 0.2 s): almost every time at 95, about 1 in 10 at 15.
-   * Otherwise he reads it late: around 0.6 s at high Insight, around 2 s at 15, with more
-   * spread the lower his Insight, and a low-Insight defender who reads it late may flow the
+   * chance he jumps it: almost every time at 95, about 1 in 10 at 15. Linemen who jump it go right
+   * away (about 0.2 s); linebackers, corners and the safety go anywhere from right away to about a
+   * second in. Otherwise he reads it late: around 0.6 s at high Insight and 2 s at 15 for linemen,
+   * 1 s and 2.5 s for everyone behind them, with more spread the lower his Insight, and a low-Insight defender who reads it late may flow the
    * wrong way for a moment first. Defenders in the secondary have pass to respect, deep zone
    * players hold their zone longer, and motion slows everyone down.
    */
@@ -495,16 +508,24 @@ export class PlaySim {
     // 95% at 95 Insight, 10% at 15, curved so average (60s) defenders jump about 35-40% of the time.
     const jumpChance = RUN_READ.jumpLow + (RUN_READ.jumpHigh - RUN_READ.jumpLow) * (1 - x) ** 2;
     let t: number;
-    if (this.rng.chance(jumpChance)) {
-      t = RUN_READ.jump + this.rng.normal(0, 0.04);
+    // Linebackers and the secondary read it slower than the linemen in the middle of it.
+    const line = DEF_POSITIONS[d.slot as DefSlot] === 'DL';
+    const jumps = this.rng.chance(jumpChance);
+    if (jumps) {
+      t = line
+        ? RUN_READ.jump + this.rng.normal(0, 0.04)
+        : this.rng.range(RUN_READ.backJump, RUN_READ.backJumpBy + (RUN_READ.backJumpByLow - RUN_READ.backJumpBy) * x);
     } else {
-      t = RUN_READ.late + (RUN_READ.latest - RUN_READ.late) * x + this.rng.normal(0, 0.05 + RUN_READ.spread * x);
+      const [late, latest, spread] = line ? [RUN_READ.late, RUN_READ.latest, 0.05] : [RUN_READ.backLate, RUN_READ.backLatest, RUN_READ.backSpread];
+      t = late + (latest - late) * x + this.rng.normal(0, spread + RUN_READ.spread * x);
       if (this.rng.chance(RUN_READ.wrongWay * x)) d.runWrongFor = this.rng.range(0.4, 0.9);
     }
     t = Math.max(0.1, t);
     const box = d.pos.x - los < RUN_READ.boxDepth;
-    if (!box) t += RUN_READ.secondary;
-    if (deep) t += RUN_READ.deep;
+    // (A man who jumps it doesn't always wait on the pass first, so even a deep safety can fly up.)
+    const respect = jumps && !line ? this.rng.range(0, 1) : 1;
+    if (!box) t += RUN_READ.secondary * respect;
+    if (deep) t += RUN_READ.deep * respect;
     if (this.offPlay.motion) t += RUN_READ.motion * (0.3 + x);
     return t;
   }
