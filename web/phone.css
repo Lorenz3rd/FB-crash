@@ -103,3 +103,13 @@ body.phone .cc-tools .cc-clear { margin-top: 0; }
 .pos-btn.selected { background: var(--rim, #2b5bd7); color: #fff; }
 .pos-btn:disabled { opacity: .45; }
 .ph-positions { overflow: auto; padding: 8px; }
+
+/* Exhibition: kick buttons, the kickoff screen, and the game picker on the join step */
+.ph-list-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+.ph-list-wrap[hidden], #ph-kickoff[hidden] { display: none; }
+.ph-kicks { flex: none; display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+.ph-kicks .cs-coach-btn[hidden] { display: none; }
+#ph-kickoff { flex: 1; }
+#ph-game-pick { display: flex; flex-direction: column; gap: 8px; align-items: stretch; }
+#ph-game-pick .tabs { justify-content: center; }
+#ph-game-pick[hidden], #ph-game-info[hidden], #ph-qlen-row[hidden] { display: none; }

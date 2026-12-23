@@ -30,6 +30,15 @@
     <input id="ph-name" class="ph-input" type="text" maxlength="16" autocomplete="off" placeholder="Team name">
     <div class="ph-label">Team colors</div>
     <div class="ph-colors" id="ph-colors"></div>
+    <!-- Player 1 picks the game; Player 2 sees it -->
+    <div id="ph-game-pick">
+      <div class="ph-label">Game</div>
+      <div class="tabs"><button data-kind="exhibition" class="active">🏈 Exhibition</button><button data-kind="quick">⚡ Quick Crash</button></div>
+      <div class="tabs"><button data-fmode="7v7" class="active">7 v 7</button><button data-fmode="11v11">11 v 11</button></div>
+      <label class="ph-label" id="ph-qlen-row">Quarter length <select id="ph-qlen"></select></label>
+      <p class="tag" id="ph-game-blurb"></p>
+    </div>
+    <p class="tag" id="ph-game-info" hidden></p>
     <button class="big primary" id="ph-join">Join ▶</button>
   </div>
 </section>
@@ -89,9 +98,16 @@
   </div>
   <div class="ph-panel ph-sheet" id="ph-sheet">
     <button class="cs-coach-btn ph-coach" data-coach>✏️ Coach’s Call</button>
+    <div class="ph-kicks"><button class="cs-coach-btn" id="ph-punt" hidden>🦶 Punt</button> <button class="cs-coach-btn" id="ph-fg" hidden>🥅 Field goal</button></div>
+    <div id="ph-kickoff" class="ph-center" hidden>
+      <p class="tag" id="ph-kickoff-text"></p>
+      <button class="big primary" id="ph-kickoff-go">🦶 Kick off</button>
+    </div>
+    <div class="ph-list-wrap" id="ph-list-wrap">
     <button class="ph-scroll" id="ph-up" aria-label="Previous plays">▲</button>
     <div class="ph-list" id="ph-list"></div>
     <button class="ph-scroll" id="ph-down" aria-label="More plays">▼</button>
+    </div>
     <div class="ph-note" id="ph-note"></div>
   </div>
   <div class="ph-panel ph-positions" id="ph-positions" hidden></div>

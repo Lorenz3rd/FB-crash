@@ -5,10 +5,11 @@
  */
 import { DefensivePlay, OffensivePlay, STAT_KEYS, toDiagram } from '../src/sim';
 import { playbookFor } from '../src/game/playbook';
-import { callSets, drawDefense, drawOffense } from './playcards';
+import { callSets, drawDefense, drawOffense, setCardMode } from './playcards';
+import { QUARTER_MINUTES_CHOICES } from '../src/game/exhibition';
 import { face, STAT_SHORT } from './charselect';
 import { CHARACTER_KINDS, heightText, HUMAN, kindOf } from '../src/game/characters';
-import { CallChoice, PhoneToHost, PhoneView, TEAM_PALETTE } from './h2h-protocol';
+import { CallChoice, GameConfig, PhoneToHost, PhoneView, TEAM_PALETTE } from './h2h-protocol';
 import { openRelay } from './relay';
 import { makePicker, renderPositions } from './positions-ui';
 import { GAME_THEME, initDesigner } from './designer';
@@ -27,7 +28,8 @@ function message(text: string) {
   show('ph-msg');
 }
 
-const pb = playbookFor('7v7');
+/** The playbook for the field size Player 1 picked. */
+const pb = () => playbookFor(view?.config.mode ?? '7v7');
 const room = (new URLSearchParams(location.search).get('room') ?? '').toUpperCase();
 
 /** Kept for this tab so a reload or dropped connection gets the same spot back. */
@@ -70,6 +72,7 @@ function render(v: PhoneView) {
   const prev = view;
   view = v;
   if (v.phase === 'full') return message('This game already has two players.');
+  setCardMode(v.config.mode);
   document.documentElement.style.setProperty('--team', TEAM_PALETTE[v.color].css);
   document.documentElement.style.setProperty('--team-ink', TEAM_PALETTE[v.color].ink);
   if (v.phase === 'lobby') {
@@ -101,6 +104,7 @@ function renderSetup(v: PhoneView, fresh: boolean) {
     $<HTMLInputElement>('ph-name').value = v.name.startsWith('Player ') ? '' : v.name;
     pickedColor = v.color;
   }
+  renderGameSettings(v);
   if (v.taken.includes(pickedColor)) pickedColor = TEAM_PALETTE.findIndex((_, i) => !v.taken.includes(i));
   const box = $('ph-colors');
   box.innerHTML = '';
@@ -120,9 +124,34 @@ function renderSetup(v: PhoneView, fresh: boolean) {
   });
   show('ph-setup');
 }
+/** Player 1 picks the game here: Exhibition or Quick Crash, 7 v 7 or 11 v 11, quarter length. Player 2 sees what was picked. */
+let picked: GameConfig = { kind: 'exhibition', mode: '7v7', quarterMinutes: 2 };
+function renderGameSettings(v: PhoneView) {
+  const mine = v.seat === 1;
+  $('ph-game-pick').hidden = !mine;
+  $('ph-game-info').hidden = mine;
+  if (!mine) {
+    const c = v.config;
+    $('ph-game-info').textContent = `${c.kind === 'exhibition' ? `Exhibition, ${c.quarterMinutes} minute quarters` : 'Quick Crash'} · ${c.mode === '11v11' ? '11 v 11' : '7 v 7'} (Player 1 picked)`;
+    return;
+  }
+  for (const b of document.querySelectorAll<HTMLElement>('[data-kind]')) b.classList.toggle('active', b.dataset.kind === picked.kind);
+  for (const b of document.querySelectorAll<HTMLElement>('[data-fmode]')) b.classList.toggle('active', b.dataset.fmode === picked.mode);
+  $('ph-qlen-row').hidden = picked.kind !== 'exhibition';
+  $('ph-game-blurb').textContent =
+    picked.kind === 'exhibition'
+      ? 'A full game: four quarters, kickoffs, punts and field goals. The clock stops after every play.'
+      : 'Two drives each, every drive from your own 20. Most points wins.';
+}
+const qlen = $<HTMLSelectElement>('ph-qlen');
+for (const m of QUARTER_MINUTES_CHOICES) qlen.append(new Option(`${m} minute${m === 1 ? '' : 's'}`, String(m), m === picked.quarterMinutes, m === picked.quarterMinutes));
+qlen.onchange = () => (picked.quarterMinutes = Number(qlen.value));
+for (const b of document.querySelectorAll<HTMLElement>('[data-kind]')) b.onclick = () => ((picked.kind = b.dataset.kind as GameConfig['kind']), view && renderGameSettings(view));
+for (const b of document.querySelectorAll<HTMLElement>('[data-fmode]')) b.onclick = () => ((picked.mode = b.dataset.fmode as GameConfig['mode']), view && renderGameSettings(view));
+
 $('ph-join').onclick = () => {
   const name = $<HTMLInputElement>('ph-name').value.trim() || `Player ${view?.seat ?? 1}`;
-  send({ k: 'team', name, color: pickedColor });
+  send({ k: 'team', name, color: pickedColor, config: view?.seat === 1 ? { ...picked } : undefined });
 };
 $<HTMLInputElement>('ph-name').onkeydown = (e) => {
   if (e.key === 'Enter') $('ph-join').click();
@@ -305,7 +334,7 @@ function renderPositionsTab() {
 
 const list = $('ph-list');
 /** Which side the cards were last built for, so a new state only rebuilds them when it changes. */
-let builtFor: boolean | null = null;
+let builtFor: string | null = null;
 let page = 0;
 let pages = 0;
 
@@ -324,17 +353,31 @@ function renderGame(v: PhoneView, prev: PhoneView | null) {
     theirs.style.color = TEAM_PALETTE[v.opponent.color].ink;
   }
   $('ph-score').append(mine, theirs);
-  $('ph-sit').textContent = `${g.onOffense ? '🏈 Offense' : '🛡 Defense'} · ${g.situation}${g.last ? ` · Last: ${g.last}` : ''}`;
-  if (builtFor !== g.onOffense || prev?.phase === 'lobby' || prev?.phase === 'toss') buildList(g.onOffense);
+  const kickoff = g.kickoff && v.phase === 'call';
+  $('ph-sit').textContent = `${g.drive} · ${kickoff ? (g.kickoff === 'kick' ? '🦶 You kick off' : '🏈 Kickoff coming') : `${g.onOffense ? '🏈 Offense' : '🛡 Defense'} · ${g.situation}`}${g.last ? ` · Last: ${g.last}` : ''}`;
+  const key = `${v.config.mode}:${g.onOffense}`;
+  if (builtFor !== key || prev?.phase === 'lobby' || prev?.phase === 'toss') buildList(g.onOffense);
+  // Kickoff: the kicking phone taps to kick, the other waits. Otherwise punt and field goal ride next to Coach's Call.
+  $('ph-kickoff').hidden = !kickoff;
+  $('ph-kickoff-go').hidden = g.kickoff !== 'kick';
+  $('ph-kickoff-text').textContent = g.kickoff === 'kick' ? 'Your team kicks off.' : `${oppName} kicks off to you. Watch the TV!`;
+  $('ph-list-wrap').hidden = !!kickoff;
+  $('ph-punt').hidden = !g.kicks?.punt;
+  const fgBtn = $('ph-fg');
+  fgBtn.hidden = !g.kicks?.fieldGoal;
+  if (g.kicks?.fieldGoal) fgBtn.textContent = `🥅 Field goal: ${g.kicks.fieldGoal.yards} yds, ${Math.round(g.kicks.fieldGoal.chance * 100)}%`;
 
   const running = v.phase === 'running';
   $('ph-sheet').classList.toggle('locked', running);
   for (const c of list.querySelectorAll<HTMLElement>('.ph-card')) c.classList.toggle('picked', !running && !!g.called && c.dataset.name === g.called);
   const coach = document.querySelector<HTMLElement>('.ph-coach')!;
   coach.classList.toggle('picked', !running && !!g.called && !list.querySelector('.ph-card.picked'));
+  coach.hidden = !!kickoff;
   $('ph-note').textContent = running
     ? '📺 Play in progress. Watch the TV!'
-    : g.called
+    : kickoff
+      ? ''
+      : g.called
       ? `✔ ${g.called} called. ${g.oppCalled ? 'Snapping…' : `Waiting for ${oppName}…`}`
       : g.oppCalled
         ? `${oppName} has called a play. Your call!`
@@ -345,9 +388,9 @@ function renderGame(v: PhoneView, prev: PhoneView | null) {
 }
 
 function buildList(onOffense: boolean) {
-  builtFor = onOffense;
+  builtFor = `${view?.config.mode}:${onOffense}`;
   list.innerHTML = '';
-  const book = onOffense ? pb.offense : pb.defense;
+  const book = onOffense ? pb().offense : pb().defense;
   const sets = callSets(onOffense);
   pages = sets.length;
   sets.forEach((set) => {
@@ -385,6 +428,10 @@ function call(choice: CallChoice) {
   if (!view || view.phase !== 'call') return;
   send({ k: 'call', play: choice });
 }
+
+$('ph-kickoff-go').onclick = () => call({ kick: 'kickoff' });
+$('ph-punt').onclick = () => call({ kick: 'punt' });
+$('ph-fg').onclick = () => call({ kick: 'fieldgoal' });
 
 function goToPage(i: number) {
   page = Math.max(0, Math.min(pages - 1, i));
@@ -429,11 +476,13 @@ function openCoachCall() {
   coachDialog.showModal();
   if (!coachTools) {
     coachTools = {
-      off: initDesigner({ playbook: pb.offense, defense: () => pb.defense[0], run: (play) => callCoach(play), savedChanged: () => {}, theme: GAME_THEME }),
-      def: initDefDesigner({ calls: pb.defense, offense: pb.offense, run: (play) => callCoach(play) }),
+      off: initDesigner({ playbook: pb().offense, defense: () => pb().defense[0], run: (play) => callCoach(play), savedChanged: () => {}, theme: GAME_THEME }),
+      def: initDefDesigner({ calls: pb().defense, offense: pb().offense, run: (play) => callCoach(play) }),
     };
   }
-  const base = pb.offense.find((p) => p.id === 'inside-run') ?? pb.offense[0];
+  coachTools.off.setMode(view.config.mode, pb().offense);
+  coachTools.def.setBook(pb().defense, pb().offense);
+  const base = pb().offense.find((p) => p.id === 'inside-run') ?? pb().offense[0];
   const d = toDiagram(base);
   d.lines = {};
   d.reads = [];

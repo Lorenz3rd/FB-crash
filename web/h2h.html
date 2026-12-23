@@ -70,11 +70,28 @@
     <p class="final-score" id="final-score"></p>
     <table class="drives" id="final-drives"></table>
     <div class="row">
+      <button class="big" id="final-box">📊 Box score</button>
       <button class="big primary" id="again">↻ Rematch</button>
       <a class="big button" href="index.html">Home</a>
     </div>
   </div>
 </section>
+
+<!-- Box score: the pause menu in the game, and viewable from the final screen -->
+<div class="bx" id="boxscore" hidden>
+  <div class="bx-card">
+    <div class="bx-head">
+      <h2 id="bx-title">Paused</h2>
+      <span class="bx-score" id="bx-score"></span>
+      <span class="bx-spacer"></span>
+      <span class="bx-tabs"><button id="bx-home" class="small active"></button> <button id="bx-away" class="small"></button></span>
+      <button class="small" id="bx-crowd" title="Turn the crowd noise on or off">🔊 Crowd: On</button>
+      <button class="small primary" id="bx-close">▶ Resume</button>
+      <button class="small" id="bx-quit">✕ Quit game</button>
+    </div>
+    <div id="bx-body"></div>
+  </div>
+</div>
 
 <script type="module" src="h2h.js"></script>
 </body>
