@@ -287,8 +287,10 @@ const qbMobility = (s: Attributes) => p01(s.speed) * 0.6 + p01(s.agility) * 0.4;
 /** Chance a QB who feels the rush breaks the pocket (checked every 0.4 s under pressure). */
 const scrambleChance = (s: Attributes) => 0.04 + 0.8 * qbMobility(s) ** 3;
 const accelRate = (s: Attributes) => ACCEL_SCALE * (5 + (s.acceleration / 100) * 7) * (topSpeed(s) / 9.5);
-const ballSpeed = (s: Attributes) => 15 + (s.throwPower / 100) * 11;
-const maxThrow = (s: Attributes) => 35 + (s.throwPower / 100) * 30;
+/** Ball speed (yd/s) comes from the QB's Strength: a strong arm gets it there sooner. */
+const ballSpeed = (s: Attributes) => 15 + (s.strength / 100) * 11;
+/** Max range is half Throw, half Strength. */
+const maxThrow = (s: Attributes) => 35 + ((s.throwPower + s.strength) / 200) * 30;
 const p01 = (n: number) => n / 100;
 
 /**
@@ -392,15 +394,16 @@ export class PlaySim {
   private pitched = false;
   /** Seconds of pre-snap motion (play clock starts at the snap). */
   private snapT = 0;
-  private qbMisread = new Map<SimPlayer, number>();
+  /** Next time the QB looks the field over and decides whether to throw. */
+  private nextDecisionAt = 0;
+  /** Whether the QB is reading the defense properly this play (decided once, from Offensive Insight). */
+  private qbSmart: boolean | undefined = undefined;
   private throwTarget?: OffSlot;
   private airYards?: number;
   private historyTicks = 0;
   private pressureSince = -1;
   /** undefined = no blitz recognized yet; true/false = whether the QB read it correctly. */
   private hotRead: boolean | undefined = undefined;
-  /** When a poor-decision QB will force a throw (null = he reads the play properly). */
-  private forceThrowAt: number | null | undefined = undefined;
   private holeY: number | null = null;
   /** Run plays: when the ball carrier finished his drawn backfield path. */
   private pathDoneT = -1;
@@ -1179,66 +1182,84 @@ export class PlaySim {
       if (this.t > readStart + 1.5) this.giveUpOnPass(qb);
       return;
     }
-    const readTime = 0.75 - p01(qb.s.awareness) * 0.35;
-    const readIdx = this.t < readStart ? -1 : Math.floor((this.t - readStart) / readTime);
-
-    const options = reads.map((r) => this.evaluateThrow(qb, r));
-    const perceived = (o: ThrowOption) => o.separation + this.misread(o.receiver);
+    // No fixed progression: every so often the QB looks at the whole field and goes to the
+    // receiver who is (or is about to be) open. Quicker eyes (Insight) look more often.
+    if (this.t < this.nextDecisionAt) return;
+    this.nextDecisionAt = this.t + 0.3 - p01(qb.s.awareness) * 0.15;
+    // One call per play on how well he's reading the defense: a great decision or a terrible one.
+    if (this.qbSmart === undefined) this.qbSmart = this.rng.chance(optimalChance(qb.s.offensiveInsight));
+    const smart = this.qbSmart;
+    const options = reads.map((r) => this.evaluateThrow(qb, r)).filter((o) => o.separation > -90);
+    if (!options.length) {
+      if (this.t > readStart + 1.8) this.giveUpOnPass(qb);
+      return;
+    }
+    const perceived = options.map((o) => this.perceivedOpen(qb, o, smart));
     // Deeper throws need more room before the QB trusts them.
     const wanted = (o: ThrowOption) => 0.6 + Math.max(0, o.airDist - 12) * 0.02;
-
-    // Once per play the QB decides how to work the play. A poor decision means he
-    // stares down the wrong receiver and forces the ball to whoever is most covered.
-    if (readIdx >= 0 && this.forceThrowAt === undefined) {
-      this.forceThrowAt = this.rng.chance(optimalChance(qb.s.offensiveInsight)) ? null : this.t + this.rng.range(0, readTime);
+    // Among receivers who look open enough, he prefers the one who gains more.
+    const value = (i: number) => Math.min(perceived[i], 3) + 0.2 * Math.min(20, Math.max(0, options[i].aim.x - this.los));
+    let pick = -1;
+    for (let i = 0; i < options.length; i++) {
+      // A dump-off near the line is the outlet, not the first look: he gives the others a moment (unless he's under pressure).
+      if (!pressured && options[i].aim.x - this.los < 4 && this.t < readStart + 0.5) continue;
+      if (perceived[i] >= wanted(options[i]) && (pick < 0 || value(i) > value(pick))) pick = i;
     }
-    if (this.forceThrowAt !== null && this.forceThrowAt !== undefined && this.t >= this.forceThrowAt) {
-      const inRange = options.filter((o) => o.separation > -90);
-      if (inRange.length) {
-        // The receiver with a defender closest to him.
-        const tightness = (o: ThrowOption) =>
-          Math.min(...this.defenders().filter((d) => !d.engagedWith && !this.isRusher(d)).map((d) => dist(d.pos, o.receiver.pos)));
-        const worst = inRange.reduce((a, b) => (tightness(b) < tightness(a) ? b : a));
-        this.log(`QB stares down ${this.label(worst.receiver)} and forces it into coverage`);
-        // Late and behind, into the defender's hands: the ball ends up between where the
-        // receiver is going and the man covering him.
-        const r = worst.receiver;
-        const cover = this.defenders()
-          .filter((d) => !d.engagedWith && !this.isRusher(d))
-          .reduce((a, d) => (dist(d.pos, r.pos) < dist(a.pos, r.pos) ? d : a));
-        const behind = sub(worst.aim, scale(norm(r.vel), 0.6));
-        const lateAim = lerp(behind, add(cover.pos, scale(cover.vel, worst.flightTime)), FORCED_PULL);
-        this.throwBall(qb, { ...worst, aim: lateAim, airDist: dist(qb.pos, lateAim) }, pressured, false);
-        // He stared it down the whole way, so the defense breaks on the ball instantly.
-        for (const d of this.defenders()) d.reactAt = this.t;
+    if (pick < 0 && pressured) {
+      // Pressured: take whoever looks best, or (smart QBs) get out of there instead of taking the sack.
+      pick = perceived.reduce((bi, v, i) => (v > perceived[bi] ? i : bi), 0);
+      if (perceived[pick] <= -0.6) {
+        if (pressure < 0.15 && this.rng.chance(optimalChance(qb.s.offensiveInsight) * 0.15)) return this.giveUpOnPass(qb);
         return;
       }
     }
-
-    if (readIdx >= 0 && readIdx < reads.length) {
-      const current = options[readIdx];
-      if (perceived(current) >= wanted(current)) return this.throwBall(qb, current, pressured);
-      // A receiver later in the progression who is wide open (usually the checkdown with
-      // nobody near him) catches the QB's eye before the defense closes on him, unless the
-      // QB is locked onto one receiver (a bad decision this play).
-      const wideOpen = this.forceThrowAt === null ? options.find((o, i) => i > readIdx && perceived(o) >= WIDE_OPEN) : undefined;
-      if (wideOpen) return this.throwBall(qb, wideOpen, pressured);
+    if (pick < 0 && this.t > readStart + 1.0) {
+      // Out of patience: best of what he sees.
+      pick = perceived.reduce((bi, v, i) => (v > perceived[bi] ? i : bi), 0);
+      if (perceived[pick] <= -1.2) {
+        if (this.t > readStart + 1.8) this.giveUpOnPass(qb);
+        return;
+      }
     }
-
-    const best = options.reduce((a, b) => (perceived(b) > perceived(a) ? b : a));
-    if (pressured) {
-      if (perceived(best) > -0.6) return this.throwBall(qb, best, true);
-      // Smart QBs get out of there instead of taking the sack.
-      if (pressure < 0.15 && this.rng.chance(optimalChance(qb.s.offensiveInsight) * 0.15)) return this.giveUpOnPass(qb);
-      return;
-    }
-    if (readIdx >= reads.length) {
-      if (perceived(best) > -0.4) return this.throwBall(qb, best, false);
-      if (this.t > readStart + reads.length * readTime + 0.8) return this.giveUpOnPass(qb);
-    }
+    if (pick < 0) return;
+    const chosen = options[pick];
+    // Great decision or terrible one: if he picked a receiver who is not really open, he is
+    // throwing into coverage.
+    if (chosen.separation < 0.3 && !smart) return this.forceIntoCoverage(qb, chosen, pressured);
+    this.throwBall(qb, chosen, pressured);
   }
 
-  /** The QB's progression: the play's read order, then any other route runners it leaves out. */
+  /**
+   * How open the QB thinks a receiver is. A smart read sees where the receiver and the
+   * defenders will be when the ball arrives (so it finds receivers who are about to get open
+   * and avoids ones about to be covered). A poor read goes by how open the receiver looks
+   * right now, with a lot of noise and a lean toward overconfidence.
+   */
+  private perceivedOpen(qb: SimPlayer, o: ThrowOption, smart: boolean): number {
+    if (smart) return o.separation + this.rng.normal(0, 0.3);
+    let nearest = Infinity;
+    for (const d of this.defenders()) {
+      if (d.engagedWith || this.isRusher(d)) continue;
+      nearest = Math.min(nearest, dist(d.pos, o.receiver.pos));
+    }
+    const now = Math.min(8, nearest - 1.5);
+    return now + this.rng.normal(0.8, 2.5);
+  }
+
+  /** A bad decision: the ball goes late and behind into the defender's hands, and the defense breaks on it instantly. */
+  private forceIntoCoverage(qb: SimPlayer, worst: ThrowOption, pressured: boolean) {
+    this.log(`QB stares down ${this.label(worst.receiver)} and forces it into coverage`);
+    const r = worst.receiver;
+    const cover = this.defenders()
+      .filter((d) => !d.engagedWith && !this.isRusher(d))
+      .reduce((a, d) => (dist(d.pos, r.pos) < dist(a.pos, r.pos) ? d : a));
+    const behind = sub(worst.aim, scale(norm(r.vel), 0.6));
+    const lateAim = lerp(behind, add(cover.pos, scale(cover.vel, worst.flightTime)), FORCED_PULL);
+    this.throwBall(qb, { ...worst, aim: lateAim, airDist: dist(qb.pos, lateAim) }, pressured, false);
+    for (const d of this.defenders()) d.reactAt = this.t;
+  }
+
+  /** Everyone the QB can look at: all route runners, listed in the play's read order first (only used as a candidate list). */
   private readOrder(): SimPlayer[] {
     const listed = readOrder(this.offPlay).map((s) => this.p(s)).filter((p) => this.isRouteRunner(p));
     const rest = this.offense_().filter((p) => this.isRouteRunner(p) && !listed.includes(p));
@@ -1326,7 +1347,9 @@ export class PlaySim {
     const options = this.readOrder()
       .map((r) => this.evaluateThrow(qb, r))
       .filter((o) => o.separation > -90 && o.aim.x > this.los);
-    const perceived = (o: ThrowOption) => o.separation + this.misread(o.receiver);
+    if (this.qbSmart === undefined) this.qbSmart = this.rng.chance(optimalChance(qb.s.offensiveInsight));
+    const smart = this.qbSmart;
+    const perceived = (o: ThrowOption) => this.perceivedOpen(qb, o, smart);
     const wanted = (o: ThrowOption) => 0.9 + Math.max(0, o.airDist - 12) * 0.03;
     const open = options.filter((o) => perceived(o) >= wanted(o));
     // He needs a moment to get his eyes back downfield after escaping.
@@ -1386,18 +1409,6 @@ export class PlaySim {
       // A rusher his blocker is just about to pick up isn't pressure yet.
       if (this.players.some((b) => b.blockTarget === d && !b.engagedWith && this.isBlocker(b) && dist(b.pos, d.pos) < 1.8)) continue;
       m = Math.min(m, Math.max(0, dist(d.pos, qb.pos) - TACKLE_RANGE - wider(d, qb)) / d.maxSpeed);
-    }
-    return m;
-  }
-
-  /** Per-play perception error: low-Insight QBs misjudge how open receivers are. */
-  private misread(r: SimPlayer) {
-    let m = this.qbMisread.get(r);
-    if (m === undefined) {
-      const qb = this.p('QB');
-      // A good read sees the field as it is; a bad one can be badly wrong.
-      m = this.rng.chance(optimalChance(qb.s.offensiveInsight)) ? this.rng.normal(0, 0.15) : this.rng.normal(0.8, 2.5); // bad reads lean overconfident
-      this.qbMisread.set(r, m);
     }
     return m;
   }

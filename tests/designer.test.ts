@@ -150,17 +150,17 @@ describe('play designer: drawn plays in the simulation', () => {
     }
   });
 
-  it('the QB throws to the read order the drawing marks', () => {
+  it('the QB ignores the drawn read order and goes to whoever is open', () => {
     const d = slantGo();
-    const throwsTo = (slot: 'X' | 'Z', reads: PlayDiagram['reads']) => {
+    const throwsTo = (reads: PlayDiagram['reads']) => {
       const play = toPlay({ ...d, reads });
-      let n = 0;
-      for (let seed = 1; seed <= 150; seed++) if (simulatePlay(offense, defense, play, findDefense('cover-1'), { seed }).target === slot) n++;
-      return n;
+      const out: string[] = [];
+      for (let seed = 1; seed <= 40; seed++) out.push(String(simulatePlay(offense, defense, play, findDefense('cover-1'), { seed }).target));
+      return out;
     };
-    // A receiver gets more of the throws when he is read first than when he is read second.
-    expect(throwsTo('X', ['X', 'Z'])).toBeGreaterThan(throwsTo('X', ['Z', 'X']) + 10);
-    expect(throwsTo('Z', ['Z', 'X'])).toBeGreaterThan(throwsTo('Z', ['X', 'Z']));
+    // There is no progression any more: the order the play marks doesn't change who gets the ball.
+    const share = (reads: PlayDiagram['reads']) => throwsTo(reads).filter((t) => t === 'X').length;
+    expect(Math.abs(share(['X', 'Z']) - share(['Z', 'X']))).toBeLessThanOrEqual(8);
   });
 
   it('a back who stays in to block cuts sacks against the blitz', () => {
