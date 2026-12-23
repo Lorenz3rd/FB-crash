@@ -1,47 +1,46 @@
 import { describe, expect, it } from 'vitest';
-import { PlayResult } from '../src/sim';
-import { applyPlay, clockText, cpuShouldPunt, ExState, kickoff, newGame, punt, winner } from '../src/game/exhibition';
+import { KickResult, PlayResult } from '../src/sim';
+import { applyKick, applyPlay, clockText, cpuKick, ExState, newGame, other, winner } from '../src/game/exhibition';
 
 const play = (kind: PlayResult['kind'], yards: number, opts: Partial<PlayResult> = {}): PlayResult =>
   ({ kind, yards, touchdown: false, turnover: kind === 'interception' || kind === 'fumble', duration: 6, snapT: 1, ...opts }) as PlayResult;
 
-const started = (first: 'home' | 'away' = 'home', minutes = 2): ExState => kickoff(newGame(first, '7v7', minutes), 7).state;
+const kick = (kind: KickResult['kind'], outcome: KickResult['outcome'], endX: number, opts: Partial<KickResult> = {}): KickResult =>
+  ({ kind, outcome, endX, distance: 40, returnYards: 0, touchdown: false, clock: 5, ...opts }) as KickResult;
+
+/** After an opening kickoff touchback: 1st and 10 at the receiver's 20, clock untouched. */
+const started = (first: 'home' | 'away' = 'home', minutes = 2): ExState =>
+  applyKick(newGame(first, '7v7', minutes), kick('kickoff', 'touchback', 80, { clock: 0 })).state;
 
 describe('exhibition (timed game)', () => {
   it('opens with a kickoff to the toss winner', () => {
     const g = newGame('away', '7v7', 3);
-    expect(g.phase).toBe('kickoff');
-    expect(g.kicker).toBe('home');
-    expect(g.clock).toBe(180);
-    const k = kickoff(g, 1);
-    expect(k.state.phase).toBe('scrimmage');
-    expect(k.state.offense).toBe('away');
-    expect(k.state.ballOn).toBeGreaterThanOrEqual(1);
+    expect(g).toMatchObject({ phase: 'kickoff', offense: 'home', ballOn: 24, clock: 180 });
+    const k = applyKick(g, kick('kickoff', 'returned', 55, { returnYards: 20, clock: 4 }));
+    expect(k.state).toMatchObject({ phase: 'scrimmage', offense: 'away', ballOn: 25, down: 1, lineToGain: 35, clock: 176 });
     expect(() => applyPlay(g, play('run', 3))).toThrow();
+    expect(() => applyKick(g, kick('punt', 'downed', 50))).toThrow();
+    expect(() => applyKick(k.state, kick('kickoff', 'touchback', 80))).toThrow();
   });
 
-  it('kickoffs are deterministic for a seed', () => {
-    expect(kickoff(newGame('home'), 5).state).toEqual(kickoff(newGame('home'), 5).state);
-  });
-
-  it('stops the clock after every play and only charges the play itself', () => {
+  it('stops the clock after every play and charges one game second per simulated second', () => {
     const g = started();
     const a = applyPlay(g, play('incomplete', 0)).state;
     const b = applyPlay(g, play('run', 5)).state;
-    expect(a.clock).toBe(g.clock - 10);
-    expect(b.clock).toBe(g.clock - 10);
+    expect(a.clock).toBe(g.clock - 5);
+    expect(b.clock).toBe(g.clock - 5);
   });
 
   it('ends the quarter on the play that uses up the clock, and the game after Q4', () => {
     let g = started('home', 1);
-    g = { ...g, clock: 5 };
+    g = { ...g, clock: 4 };
     const r = applyPlay(g, play('run', 2));
     expect(r.outcome.quarterEnded).toBe(1);
     expect(r.state.quarter).toBe(2);
     expect(r.state.clock).toBe(60);
     expect(r.state.ballOn).toBe(g.ballOn + 2);
     expect(r.state.down).toBe(2);
-    const q4 = applyPlay({ ...r.state, quarter: 4, clock: 5 }, play('run', 1));
+    const q4 = applyPlay({ ...r.state, quarter: 4, clock: 4 }, play('run', 1));
     expect(q4.state.over).toBe(true);
     expect(() => applyPlay(q4.state, play('run', 1))).toThrow();
   });
@@ -51,8 +50,7 @@ describe('exhibition (timed game)', () => {
     const r = applyPlay(g, play('run', 1)).state;
     expect(r.quarter).toBe(3);
     expect(r.phase).toBe('kickoff');
-    expect(r.kicker).toBe('home');
-    expect(kickoff(r, 3).state.offense).toBe('away');
+    expect(r.offense).toBe('home'); // kicking to the team that kicked off the game
   });
 
   it('gives the ball to the defense where an interception ends', () => {
@@ -83,39 +81,61 @@ describe('exhibition (timed game)', () => {
     const r = applyPlay(g, play('run', 6, { touchdown: true }));
     expect(r.state.score[g.offense]).toBe(7);
     expect(r.state.phase).toBe('kickoff');
-    expect(r.state.kicker).toBe(g.offense);
+    expect(r.state.offense).toBe(g.offense);
     expect(r.state.scoring).toHaveLength(1);
-    expect(kickoff(r.state, 9).state.offense).not.toBe(g.offense);
   });
 
   it('gives 2 points and a free kick on a safety', () => {
     const g = { ...started(), ballOn: 3 };
     const r = applyPlay(g, play('sack', -5));
     expect(r.state.score[other(g.offense)]).toBe(2);
-    expect(r.state.kicker).toBe(g.offense);
+    expect(r.state).toMatchObject({ phase: 'kickoff', offense: g.offense });
   });
 
-  it('punts to the other team', () => {
-    const g = { ...started(), ballOn: 30, down: 4, lineToGain: 40 };
-    const p = punt(g, 4);
-    expect(p.state.offense).toBe(other(g.offense));
-    expect(p.state.down).toBe(1);
-    expect(p.state.ballOn).toBeGreaterThanOrEqual(1);
-    expect(p.state.clock).toBe(g.clock - 5);
-    expect(punt(g, 4).state).toEqual(p.state);
+  it('scores a touchdown for the defense on a fumble lost in the end zone', () => {
+    const g = { ...started(), ballOn: 3 };
+    const r = applyPlay(g, play('fumble', -5, { endX: -2 }));
+    expect(r.state.score[other(g.offense)]).toBe(7);
+    expect(r.state).toMatchObject({ phase: 'kickoff', offense: other(g.offense) });
   });
 
-  it('punts into the end zone for a touchback at the 20', () => {
-    const p = punt({ ...started(), ballOn: 70, down: 4 }, 2);
-    expect(p.outcome.touchback).toBe(true);
-    expect(p.state.ballOn).toBe(20);
+  it('gives the ball away where a punt ends, or at the 20 on a touchback', () => {
+    const g: ExState = { ...started(), ballOn: 30, down: 4, lineToGain: 40 };
+    expect(applyKick(g, kick('punt', 'returned', 62)).state).toMatchObject({ offense: 'away', ballOn: 18, down: 1, lineToGain: 28, clock: g.clock - 5 });
+    expect(applyKick(g, kick('punt', 'downed', 78)).state.ballOn).toBe(2);
+    expect(applyKick(g, kick('punt', 'touchback', 80)).state.ballOn).toBe(20);
   });
 
-  it('the CPU punts on 4th and long from its own half but goes for it near the goal line', () => {
-    const g = started();
-    expect(cpuShouldPunt({ ...g, down: 4, ballOn: 25, lineToGain: 35 })).toBe(true);
-    expect(cpuShouldPunt({ ...g, down: 4, ballOn: 60, lineToGain: 70 })).toBe(false);
-    expect(cpuShouldPunt({ ...g, down: 3, ballOn: 25, lineToGain: 35 })).toBe(false);
+  it('puts a kickoff out of bounds at the 28 (35% of the field)', () => {
+    expect(applyKick(newGame('home'), kick('kickoff', 'outOfBounds', 70)).state.ballOn).toBe(28);
+  });
+
+  it('scores 7 for a return touchdown, then that team kicks off', () => {
+    const r = applyKick(newGame('home'), kick('kickoff', 'returned', 0, { touchdown: true }));
+    expect(r.state.score.home).toBe(7);
+    expect(r.state).toMatchObject({ phase: 'kickoff', offense: 'home' });
+  });
+
+  it('scores 3 on a field goal; a miss gives the ball up at the spot of the kick', () => {
+    const g = { ...started(), ballOn: 50, down: 4 };
+    const good = applyKick(g, kick('fieldgoal', 'good', 43)).state;
+    expect(good.score.home).toBe(3);
+    expect(good).toMatchObject({ phase: 'kickoff', offense: 'home' });
+    expect(applyKick(g, kick('fieldgoal', 'missed', 43)).state).toMatchObject({ offense: 'away', ballOn: 37 });
+    // From close in, the other team gets at least its 20.
+    expect(applyKick({ ...g, ballOn: 75 }, kick('fieldgoal', 'blocked', 68)).state.ballOn).toBe(20);
+  });
+
+  it('has the CPU kick when it makes sense', () => {
+    const g: ExState = { ...started(), down: 4, ballOn: 25, lineToGain: 35 };
+    expect(cpuKick(g, 0)).toBe('punt');
+    expect(cpuKick({ ...g, down: 3 }, 0)).toBe(null);
+    expect(cpuKick({ ...g, ballOn: 60, lineToGain: 68 }, 0.8)).toBe('fieldgoal');
+    expect(cpuKick({ ...g, ballOn: 60, lineToGain: 68 }, 0.1)).toBe(null);
+    expect(cpuKick({ ...g, ballOn: 60, lineToGain: 61 }, 0.8)).toBe(null);
+    // Losing late, it doesn't punt; with seconds left in the half, it kicks on any down.
+    expect(cpuKick({ ...g, quarter: 4, clock: 20, score: { home: 0, away: 7 } }, 0)).toBe(null);
+    expect(cpuKick({ ...g, down: 1, ballOn: 60, quarter: 2, clock: 4 }, 0.8)).toBe('fieldgoal');
   });
 
   it('reports the winner and formats the clock', () => {
@@ -125,5 +145,3 @@ describe('exhibition (timed game)', () => {
     expect(clockText(125)).toBe('2:05');
   });
 });
-
-import { other } from '../src/game/exhibition';

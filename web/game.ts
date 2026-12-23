@@ -9,9 +9,14 @@ import {
   ALL_DEF_SLOTS,
   ALL_OFF_SLOTS,
   DefensivePlay,
+  fieldGoalChance,
   GameMode,
+  KickResult,
+  KickType,
   OffensivePlay,
+  pickKicker,
   PlayResult,
+  simulateKick,
   simulatePlay,
   STAT_KEYS,
   toDiagram,
@@ -23,9 +28,10 @@ import { applyPlay, downAndDistance, GameState, newGame, other, PlayOutcome, spo
 import * as ex from '../src/game/exhibition';
 import { defaultTeam, lineups, swapPositions, Team } from '../src/game/team';
 import { makePicker, renderPositions } from './positions-ui';
-import { addPlay, BoxScore, newBoxScore } from '../src/game/boxscore';
+import { addKick, addPlay, BoxScore, newBoxScore } from '../src/game/boxscore';
 import { renderBoxScore } from './boxscore-ui';
 import { lookOf, renderCharacterSelect } from './charselect';
+import type { Recorded } from './anim';
 import { HUMAN, kindOf, statsFor } from '../src/game/characters';
 import { GAME_THEME, initDesigner } from './designer';
 import { initDefDesigner } from './defdesigner';
@@ -213,7 +219,7 @@ type Game = GameState | ex.ExState;
 const isEx = (g: Game): g is ex.ExState => 'quarter' in g;
 let game: Game = newGame('home');
 let busy = false;
-/** What just happened off the snap (kickoff, punt, turnover...), shown in the 3D view's score pill. */
+/** The last big thing that happened (score, kick, turnover, end of a quarter), shown in the 3D view's score pill. */
 let note = '';
 /** Per-character stats for the game in progress. */
 let box: BoxScore = newBoxScore();
@@ -221,10 +227,7 @@ let box: BoxScore = newBoxScore();
 function startGame(first: TeamId) {
   note = '';
   if (kind === 'exhibition') {
-    // `first` is who receives the opening kickoff.
-    const k = ex.kickoff(ex.newGame(first, mode, quarterMinutes), seedNow());
-    game = k.state;
-    note = `Kickoff to ${TEAM_NAME[first] === 'You' ? 'you' : 'the CPU'}. ${k.outcome.text}`;
+    game = ex.newGame(first, mode, quarterMinutes); // `first` receives the opening kickoff
   } else game = newGame(first, mode);
   box = newBoxScore();
   if (view && viewMode !== mode) view.close();
@@ -258,7 +261,7 @@ const seedNow = () => 1 + Math.floor(Math.random() * 999999);
 const pick = <T>(list: T[]) => list[Math.floor(Math.random() * list.length)];
 
 
-type Snap = { result: PlayResult; offPlay: OffensivePlay; defPlay: DefensivePlay; before: Game };
+type Snap = { result: Recorded; before: Game };
 /** The play on the field that hasn't been added to the game yet. */
 let pending: Snap | null = null;
 
@@ -316,26 +319,31 @@ function huddleSpec(state: Game, flip: boolean): HuddleSpec {
     players: lineupFor(state),
     colors: { off: TEAM_COLORS[state.offense], def: TEAM_COLORS[other(state.offense)] },
     flip,
-    firstDownX: state.lineToGain,
-    hud: `${note ? `${note}   ·   ` : ''}${scoreLine(state)}   ·   ${downAndDistance(state)} at ${spotFor(state.ballOn, state.offense)}`,
+    firstDownX: isEx(state) && state.phase === 'kickoff' ? undefined : state.lineToGain,
+    hud: `${note ? `${note}   ·   ` : ''}${scoreLine(state)}   ·   ${isEx(state) && state.phase === 'kickoff' ? 'Kickoff' : `${downAndDistance(state)} at ${spotFor(state.ballOn, state.offense)}`}`,
   };
 }
 
 async function callPlay(userPlay: OffensivePlay | DefensivePlay) {
-  if (busy || game.over) return;
+  if (busy || game.over || dueKick()) return;
   busy = true;
   hideSheet();
   const onOffense = game.offense === user;
-  // On the CPU's 4th down it may punt instead of running a play (your defensive call isn't used).
-  if (!onOffense && isEx(game) && ex.cpuShouldPunt(game)) return doPunt();
   const offPlay = (onOffense ? userPlay : pick(pb().offense)) as OffensivePlay;
   const defPlay = (onOffense ? pick(pb().defense) : userPlay) as DefensivePlay;
   const off = rosters[game.offense].off;
   const def = rosters[other(game.offense)].def;
   const seed = 1 + Math.floor(Math.random() * 999999);
   const result = simulatePlay(off, def, offPlay, defPlay, { seed, record: true, lineOfScrimmage: game.ballOn, mode: game.mode });
+  const offName = onOffense ? 'You' : 'CPU';
+  const defName = onOffense ? 'CPU' : 'You';
+  await showPlay(result, `${offName}: ${offPlay.name}  vs  ${defName}: ${defPlay.name}   ·   ${downAndDistance(game)}`);
+}
+
+/** Run a finished play or kick in the 3D view, then count it. */
+async function showPlay(result: Recorded, hud: string) {
   const before = game;
-  const snap: Snap = { result, offPlay, defPlay, before };
+  const snap: Snap = { result, before };
   pending = snap;
   let v: GameView;
   try {
@@ -349,15 +357,53 @@ async function callPlay(userPlay: OffensivePlay | DefensivePlay) {
     show('home');
     return;
   }
-  const offName = before.offense === user ? 'You' : 'CPU';
-  const defName = before.offense === user ? 'CPU' : 'You';
+  const kick = 'kickT' in result;
   v.run(result, describe, {
     colors: { off: TEAM_COLORS[before.offense], def: TEAM_COLORS[other(before.offense)] },
-    firstDownX: before.lineToGain,
-    hud: `${offName}: ${offPlay.name}  vs  ${defName}: ${defPlay.name}   ·   ${downAndDistance(before)}`,
+    firstDownX: kick ? undefined : before.lineToGain,
+    hud,
     onDone: () => afterPlay(snap),
   });
 }
+
+// ---- kicks (Exhibition only)
+
+const nameOf = (team: TeamId, slot: string) => {
+  const c = teams[team].find((p) => p.off === slot)!;
+  if (c.kind && c.kind !== HUMAN) return kindOf(c.kind).name;
+  return `${team === user ? 'your' : 'their'} ${slot}`;
+};
+
+/** Who would kick for the team with the ball, and for a field goal how long it is and the chance it's good. */
+function kickInfo(state: ex.ExState, type: KickType) {
+  const off = rosters[state.offense].off;
+  const yards = ex.fieldGoalLength(state);
+  const slot = pickKicker(type, off, yards);
+  const { strength, agility } = off[slot]!.stats;
+  return { yards, chance: fieldGoalChance({ strength, agility }, yards), who: `${nameOf(state.offense, slot)} (Strength ${strength}, Agility ${agility})` };
+}
+
+/** A kick that happens next whatever the user picks: a kickoff, or the CPU kicking on its own drive. */
+function dueKick(): KickType | null {
+  if (!isEx(game) || game.over) return null;
+  if (game.phase === 'kickoff') return 'kickoff';
+  return game.offense === user ? null : ex.cpuKick(game, kickInfo(game, 'fieldgoal').chance);
+}
+
+async function runKick(type: KickType) {
+  if (busy || !isEx(game) || game.over || (type === 'kickoff') !== (game.phase === 'kickoff')) return;
+  busy = true;
+  hideSheet();
+  const result: KickResult = simulateKick(type, rosters[game.offense].off, rosters[other(game.offense)].def, { seed: seedNow(), record: true, lineOfScrimmage: game.ballOn, mode: game.mode });
+  const verb = { kickoff: 'kick off', punt: 'punt', fieldgoal: `try a ${result.distance}-yard field goal` }[type];
+  await showPlay(result, game.offense === user ? `You ${verb}` : `CPU: ${verb}`);
+}
+$('cs-punt').onclick = () => runKick('punt');
+$('cs-fg').onclick = () => runKick('fieldgoal');
+$('cs-kick-go').onclick = () => {
+  const k = dueKick();
+  if (k) runKick(k);
+};
 
 /** The play is over on screen: count it, send everyone to the huddle and bring up the play-call sheet. */
 function afterPlay(snap: Snap) {
@@ -376,47 +422,23 @@ function afterPlay(snap: Snap) {
 const QUARTER_END = ['', 'End of the 1st quarter.', 'Halftime.', 'End of the 3rd quarter.', 'Final.'];
 
 function finishPlay({ before, result }: Snap): PlayOutcome | ex.ExOutcome {
-  const { state, outcome } = isEx(before) ? ex.applyPlay(before, result) : applyPlay(before as GameState, result);
-  box = addPlay(box, before.offense, rosters[before.offense].off, rosters[other(before.offense)].def, result);
-  game = state;
+  const off = rosters[before.offense].off;
+  const def = rosters[other(before.offense)].def;
   busy = false;
   note = '';
-  if (isEx(state) && 'quarterEnded' in outcome) {
-    const pieces: string[] = [];
-    if (outcome.change === 'turnover' || outcome.points) pieces.push(outcome.text);
-    if (outcome.quarterEnded) pieces.push(QUARTER_END[outcome.quarterEnded]);
-    // Scores and halftime are followed by a kickoff, which has no animation: it is just spotted.
-    if (!state.over && state.phase === 'kickoff') {
-      const k = ex.kickoff(state, seedNow());
-      game = k.state;
-      pieces.push(`${TEAM_NAME[k.state.offense] === 'You' ? 'You receive' : 'The CPU receives'}. ${k.outcome.text}`);
-    }
-    note = pieces.join(' ');
+  if (!isEx(before)) {
+    const { state, outcome } = applyPlay(before, result as PlayResult);
+    box = addPlay(box, before.offense, off, def, result as PlayResult);
+    game = state;
+    return outcome;
   }
+  const kick = 'kickT' in result;
+  const { state, outcome } = kick ? ex.applyKick(before, result) : ex.applyPlay(before, result);
+  box = kick ? addKick(box, before.offense, off, def, result) : addPlay(box, before.offense, off, def, result);
+  game = state;
+  note = [outcome.change ? outcome.text : '', outcome.quarterEnded ? QUARTER_END[outcome.quarterEnded] : ''].filter(Boolean).join(' ');
   return outcome;
 }
-
-/** A 4th-down punt (yours from the play-call sheet, or the CPU's). Spotted, not animated. */
-function doPunt() {
-  if (!isEx(game) || game.over) return;
-  busy = true;
-  hideSheet();
-  const before = game;
-  const p = ex.punt(before, seedNow());
-  game = p.state;
-  busy = false;
-  const who = before.offense === user ? 'You punt' : 'The CPU punts';
-  note = `${who}. ${p.outcome.text}${p.outcome.quarterEnded ? ` ${QUARTER_END[p.outcome.quarterEnded]}` : ''}`;
-  if (isEx(game) && !game.over && game.phase === 'kickoff') {
-    const k = ex.kickoff(game, seedNow());
-    game = k.state;
-    note += ` ${k.outcome.text}`;
-  }
-  if (!view) return;
-  if (!game.over) view.huddle(huddleSpec(game, true));
-  showSheet(null);
-}
-$('cs-punt').onclick = doPunt;
 
 // ---------------------------------------------------------------- play-call sheet
 // Pops up from the bottom of the 3D view while the teams huddle. Plays come in sets of
@@ -432,10 +454,31 @@ let sheetPages = 0;
 function showSheet(_outcome: PlayOutcome | ex.ExOutcome | null) {
   const over = game.over;
   $('cs-over').hidden = !over;
-  $('cs-calls').hidden = over;
+  const due = dueKick();
+  $('cs-calls').hidden = over || due !== null;
+  $('cs-kick').hidden = due === null;
+  if (due && isEx(game)) {
+    const mine = game.offense === user;
+    const { who, yards } = kickInfo(game, due);
+    $('cs-kick-text').textContent =
+      due === 'kickoff'
+        ? mine ? `You kick off. Kicking: ${who}.` : `The CPU kicks off to you. Kicking: ${who}.`
+        : due === 'punt' ? `The CPU is punting. Kicking: ${who}.` : `The CPU is trying a ${yards}-yard field goal. Kicking: ${who}.`;
+    $('cs-kick-go').textContent = due === 'kickoff' ? (mine ? '🦶 Kick off' : '▶ Receive the kick') : '▶ Line up';
+  }
   sheet.hidden = false;
-  $('cs-punt').hidden = over || !isEx(game) || game.offense !== user || game.down < 4;
-  if (!over) buildPages(callSets(game.offense === user));
+  const myBall = !over && !due && isEx(game) && game.offense === user;
+  $('cs-punt').hidden = !myBall || game.down < 4;
+  $('cs-fg').hidden = true;
+  if (myBall && isEx(game)) {
+    // On any down, so you can take the points before a half runs out.
+    const { chance, yards, who } = kickInfo(game, 'fieldgoal');
+    $('cs-fg').hidden = chance < 0.05;
+    $('cs-fg').textContent = `🥅 Field goal: ${yards} yds, ${Math.round(chance * 100)}%`;
+    $('cs-fg').title = `Kicking: ${who}`;
+    $('cs-punt').title = `Kicking: ${kickInfo(game, 'punt').who}`;
+  }
+  if (!over && !due) buildPages(callSets(game.offense === user));
   sheet.classList.remove('up');
   void sheet.offsetWidth; // restart the slide-up
   sheet.classList.add('up');
@@ -502,7 +545,7 @@ track.addEventListener(
 $('cs-prev').onclick = () => goToPage(sheetPage - 1);
 $('cs-next').onclick = () => goToPage(sheetPage + 1);
 window.addEventListener('keydown', (e) => {
-  if (sheet.hidden || game.over || coachDialog.open) return;
+  if (sheet.hidden || game.over || coachDialog.open || dueKick()) return;
   if (e.key === 'ArrowRight') goToPage(sheetPage + 1);
   else if (e.key === 'ArrowLeft') goToPage(sheetPage - 1);
   else if (['1', '2', '3'].includes(e.key)) (track.children[sheetPage]?.children[Number(e.key) - 1] as HTMLElement | undefined)?.click();
@@ -619,7 +662,7 @@ const coachDialog = $<HTMLDialogElement>('coach-call');
 let coachTools: { off: ReturnType<typeof initDesigner>; def: ReturnType<typeof initDefDesigner> } | null = null;
 
 function openCoachCall() {
-  if (busy || game.over) return;
+  if (busy || game.over || dueKick()) return;
   const onOffense = game.offense === user;
   $('cc-title').textContent = onOffense ? "Coach's Call: draw your offense" : "Coach's Call: draw your defense";
   $('cc-off').hidden = !onOffense;
@@ -686,5 +729,7 @@ $('cc-close').onclick = () => coachDialog.close();
   state: () => game,
   callPlay: (i: number) => callPlay(game.offense === user ? pb().offense[i] : pb().defense[i]),
   startGame,
+  dueKick,
+  runKick,
   view: () => view,
 };

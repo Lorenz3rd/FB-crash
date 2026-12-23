@@ -13,6 +13,7 @@
     "stat-impact": "tsx scripts/stat-impact.ts",
     "insight-test": "tsx scripts/insight-test.ts",
     "formations": "tsx scripts/formations.ts",
+    "kicks": "tsx scripts/kicks.ts",
     "hot-read-test": "tsx scripts/hot-read-test.ts",
     "build:web": "node scripts/build-web.mjs",
     "draw-play": "tsx scripts/draw-play.ts",

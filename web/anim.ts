@@ -11,7 +11,11 @@
  *
  * No three.js in here, so it is plain data and easy to test.
  */
-import type { Frame, FramePlayer, PlayResult } from '../src/sim';
+import type { Frame, FramePlayer, KickResult, PlayResult } from '../src/sim';
+
+/** Anything the 3D view can show: a normal snap or a kick (src/sim/kick.ts). */
+export type Recorded = PlayResult | KickResult;
+export const isKick = (r: Recorded): r is KickResult => r.kind === 'kickoff' || r.kind === 'punt' || r.kind === 'fieldgoal';
 
 /** Seconds the replay keeps running after the whistle. */
 export const POST_PLAY = 2.6;
@@ -32,7 +36,9 @@ export type ActionKind =
   | 'swimStuffed' // rusher tries to rip or swim, the blocker stops it
   | 'bullStuffed' // rusher tries to bull rush, the blocker holds
   | 'anchor' // blocker absorbing a shed attempt
-  | 'celebrate'; // touchdown
+  | 'kick' // kicker or punter swings his leg through the ball
+  | 'hold' // holder kneels with the ball on a field goal
+  | 'celebrate'; // touchdown or a made field goal
 
 export interface Action {
   id: string;
@@ -140,7 +146,8 @@ export function carrierOf(fr: Frame): FramePlayer | undefined {
 
 const hash = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 7);
 
-export function choreograph(result: PlayResult): Choreography {
+export function choreograph(result: Recorded): Choreography {
+  const kick = isKick(result) ? result : null;
   const frames = result.frames ?? [];
   const last = frames.length - 1;
   const dt = frames.length > 1 ? frames[1].t - frames[0].t : 0.05;
@@ -163,10 +170,18 @@ export function choreograph(result: PlayResult): Choreography {
   // ---- ball: throws, handoffs, catches, incompletions (from the frames)
   const carriers = frames.map((f) => carrierOf(f)?.id);
   let inAir = false;
+  const kickerId = kick ? idOf(kick.credits.kicker) : undefined;
+  if (kick) {
+    add(kickerId, 'kick', kick.kickT - 0.4, kick.kickT + 0.5);
+    add(idOf(kick.credits.holder), 'hold', 0, kick.kickT + 0.6);
+    if (kick.kind === 'punt') add(kickerId, 'catch', 0.2, 0.7);
+  }
   for (let i = 1; i <= last; i++) {
+    if (kick && !inAir && frames[i].t >= kick.kickT) inAir = true;
     const prev = carriers[i - 1];
     const cur = carriers[i];
     const t = frames[i].t;
+    if (kick && prev === kickerId && !cur) continue; // punted: the kick action covers it
     if (prev && !cur) {
       // Aim at where the ball ends up: the first frame it stops travelling.
       let j = i;
@@ -186,7 +201,7 @@ export function choreograph(result: PlayResult): Choreography {
       const b = frames[i].ball;
       if (a.x === b.x && a.y === b.y && a.z === b.z) {
         // Ball came to rest without a catch: the target still goes up for it.
-        add(idOf(result.target), 'reach', t - 0.45, t + 0.15);
+        if (!kick) add(idOf((result as PlayResult).target), 'reach', t - 0.45, t + 0.15);
         inAir = false;
       }
     }
@@ -298,6 +313,7 @@ export function choreograph(result: PlayResult): Choreography {
   const tackleText = [...texts].reverse().find((t) => EVENT_PATTERNS.tackle.test(t) || EVENT_PATTERNS.sack.test(t));
   const fumble = texts.some((t) => EVENT_PATTERNS.fumble.test(t));
 
+  if (kick?.outcome === 'good') add(kickerId, 'celebrate', duration + 0.1, duration + POST_PLAY);
   if (lastCarrier && touchdown) {
     add(lastCarrier, 'celebrate', duration + 0.15, duration + POST_PLAY);
   } else if (lastCarrier && !outOfBounds && (tackleText || fumble)) {
@@ -335,7 +351,7 @@ export function choreograph(result: PlayResult): Choreography {
     ragdolls.set(tackler.id, fall(tackler, dv, dv, 'dive', duration, hash(tackler.id + result.seed)));
   }
 
-    const looseBall = result.kind === 'incomplete' ? bounceLooseBall(result, frames, carriers) : undefined;
+  const looseBall = !isKick(result) && result.kind === 'incomplete' ? bounceLooseBall(result, frames, carriers) : undefined;
   return { total: duration + POST_PLAY, actions, ragdolls, endVel, carriers, clashes, looseBall };
 }
 

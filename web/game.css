@@ -208,12 +208,17 @@ body.game .page h3 { font-size: 20px; color: #fff; -webkit-text-stroke: 5px var(
 .kind.short { background: linear-gradient(#ffffff, #dff2ff); color: var(--ink); }
 .kind.long { background: linear-gradient(#5a86f0, var(--home)); color: #fff; }
 .kind.formation { background: linear-gradient(#ff7a6e, var(--away)); color: #fff; }
+#cs-kick { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 16px 16px 8px; text-align: center; }
+#cs-kick[hidden], .cs-coach-btn[hidden], .qlen[hidden] { display: none !important; }
+#cs-kick p { margin: 0; font-size: 19px; font-weight: 700; }
+.qlen { display: flex; justify-content: center; align-items: center; gap: 10px; margin: 0 0 14px; font-size: 19px; font-weight: 700; color: var(--ink); }
+.qlen select { font: inherit; padding: 6px 12px; }
 #cs-over { display: flex; justify-content: center; padding: 16px 0 8px; }
 @media (max-width: 700px) { .cs-page { gap: 8px; } .cs-card span { display: none; } .cs-card-head b { font-size: 16px; } .cs-arrow { flex-basis: 36px; height: 36px; font-size: 24px; } }
 
 /* ---- Coach's Call: draw-your-own-play window ---- */
 [data-coach][hidden] { display: none !important; }
-.cs-coach { display: flex; justify-content: center; padding: 6px 0 0; }
+.cs-coach { display: flex; flex-wrap: wrap; gap: 8px 14px; justify-content: center; padding: 6px 0 0; }
 .cs-coach-btn { font-size: 16px; font-weight: 700; padding: 6px 18px; border-radius: 999px !important; color: var(--ink) !important; background: linear-gradient(#fff, #ffe680) !important; border: 3px solid #fff !important;
   box-shadow: 0 0 0 2px var(--ink), 0 4px 0 2px rgba(23, 51, 107, .2); cursor: pointer; font-family: var(--font); }
 .cs-coach-btn:hover { transform: translateY(-2px) scale(1.04); }
