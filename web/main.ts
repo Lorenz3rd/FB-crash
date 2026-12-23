@@ -2,8 +2,17 @@
  * Browser test page for the play simulator. Bundled by `npm run build:web` into site/.
  */
 import {
+  COVERAGES_11,
   DEF_SLOTS,
+  DEF_SLOTS_11,
   DEFENSIVE_FORMATIONS,
+  DEFENSIVE_FORMATIONS_11,
+  fieldFor,
+  findOffense11,
+  GameMode,
+  inFormation11,
+  OFFENSIVE_PLAYS_11,
+  OFF_SLOTS_11,
   DEFENSIVE_PLAYS,
   DefenseLineup,
   findDefense,
@@ -54,19 +63,29 @@ const draftGroup = Object.assign(document.createElement('optgroup'), { label: 'P
 for (const p of OFFENSIVE_PLAYS) bookGroup.append(option(p.id, p.name));
 draftGroup.hidden = true;
 offenseSel.append(bookGroup, mineGroup, draftGroup);
-const getOffense = (id: string) => custom.get(id) ?? findOffense(id);
-formationSel.append(option('', 'Coverage default'));
-for (const f of DEFENSIVE_FORMATIONS) formationSel.append(option(f.id, f.name));
-for (const p of DEFENSIVE_PLAYS) coverageSel.append(option(p.id, p.name));
-offenseSel.value = 'deep-shot';
-formationSel.value = 'press';
-coverageSel.value = 'blitz';
+const getOffense = (id: string) => custom.get(id) ?? (mode === '11v11' ? findOffense11(id) : findOffense(id));
+
+/** 7v7 or 11v11 (the mode picker at the top of the page). The play designer follows it. */
+let mode: GameMode = '7v7';
+const modeSel = $<HTMLSelectElement>('mode');
+
+/** Fill the play lists for the current mode. */
+function fillPlays() {
+  bookGroup.replaceChildren(...(mode === '11v11' ? OFFENSIVE_PLAYS_11 : OFFENSIVE_PLAYS).map((p) => option(p.id, p.name)));
+  formationSel.replaceChildren(option('', mode === '11v11' ? 'Base' : 'Coverage default'));
+  for (const f of mode === '11v11' ? DEFENSIVE_FORMATIONS_11 : DEFENSIVE_FORMATIONS) formationSel.append(option(f.id, f.name));
+  coverageSel.replaceChildren(...(mode === '11v11' ? COVERAGES_11 : DEFENSIVE_PLAYS).map((p) => option(p.id, p.name)));
+  offenseSel.value = 'deep-shot';
+  formationSel.value = 'press';
+  coverageSel.value = 'blitz';
+}
+fillPlays();
 
 // ---------------------------------------------------------------- player stats
 
 let offense: OffenseLineup = makeOffense('HOME');
 let defense: DefenseLineup = makeDefense('AWAY');
-const defaults = { off: makeOffense('HOME'), def: makeDefense('AWAY') };
+let defaults = { off: makeOffense('HOME'), def: makeDefense('AWAY') };
 
 function buildTable(table: HTMLTableElement, lineup: Record<string, { stats: Record<StatKey, number>; position: string }>, base: typeof lineup, slots: readonly string[]) {
   table.innerHTML = '';
@@ -91,25 +110,33 @@ function buildTable(table: HTMLTableElement, lineup: Record<string, { stats: Rec
 }
 
 function renderTables() {
-  buildTable($('off-stats'), offense, defaults.off, OFF_SLOTS);
-  buildTable($('def-stats'), defense, defaults.def, DEF_SLOTS);
+  buildTable($('off-stats'), offense, defaults.off, mode === '11v11' ? OFF_SLOTS_11 : OFF_SLOTS);
+  buildTable($('def-stats'), defense, defaults.def, mode === '11v11' ? DEF_SLOTS_11 : DEF_SLOTS);
 }
 renderTables();
+const freshLineups = () => {
+  offense = makeOffense('HOME', undefined, 0, 6, mode);
+  defense = makeDefense('AWAY', undefined, 0, 6, mode);
+  defaults = { off: makeOffense('HOME', undefined, 0, 6, mode), def: makeDefense('AWAY', undefined, 0, 6, mode) };
+};
 $('reset-stats').onclick = () => {
-  offense = makeOffense('HOME');
-  defense = makeDefense('AWAY');
+  freshLineups();
   renderTables();
 };
 
 // ---------------------------------------------------------------- simulation
 
 function defensiveCall() {
+  if (mode === '11v11') {
+    const cov = COVERAGES_11.find((c) => c.id === coverageSel.value) ?? COVERAGES_11[0];
+    return inFormation11(cov, DEFENSIVE_FORMATIONS_11.find((f) => f.id === (formationSel.value || 'base')) ?? DEFENSIVE_FORMATIONS_11[1]);
+  }
   const coverage = findDefense(coverageSel.value);
   return formationSel.value ? inFormation(coverage, findFormation(formationSel.value)) : coverage;
 }
 
 function simulate(seed: number, record: boolean): PlayResult {
-  return simulatePlay(offense, defense, getOffense(offenseSel.value), defensiveCall(), { seed, record });
+  return simulatePlay(offense, defense, getOffense(offenseSel.value), defensiveCall(), { seed, record, mode });
 }
 
 const describe = (r: PlayResult) => {
@@ -137,7 +164,7 @@ function load(result: PlayResult) {
   const minX = Math.floor(Math.min(...xs)) - 3;
   const maxX = Math.ceil(Math.max(...xs)) + 3;
   const minY = Math.max(0, Math.floor(Math.min(...ys)) - 3);
-  const maxY = Math.min(40, Math.ceil(Math.max(...ys)) + 3);
+  const maxY = Math.min(fieldFor(mode).width, Math.ceil(Math.max(...ys)) + 3);
   const room = Math.min(1100, document.querySelector('.field-wrap')!.clientWidth || 1100);
   const s = Math.max(12, Math.min(room / (maxX - minX), 560 / (maxY - minY)));
   view = { minX, minY, s };
@@ -242,7 +269,7 @@ $('view3d').onclick = async () => {
   btn.disabled = true;
   try {
     const { open3DReplay } = await import('./replay3d');
-    open3DReplay(current, describe);
+    open3DReplay(current, describe, { mode });
   } catch (err) {
     alert(`Could not open the 3D view: ${(err as Error).message}`);
   } finally {
@@ -327,11 +354,25 @@ const designer = initDesigner({
       mineGroup.append(option(`mine:${p.id}`, p.name));
     }
     mineGroup.hidden = !plays.length;
-    offenseSel.value = custom.has(keep) || OFFENSIVE_PLAYS.some((p) => p.id === keep) ? keep : 'deep-shot';
+    offenseSel.value = custom.has(keep) || (mode === '11v11' ? OFFENSIVE_PLAYS_11 : OFFENSIVE_PLAYS).some((p) => p.id === keep) ? keep : 'deep-shot';
   },
 });
 formationSel.addEventListener('change', designer.redraw);
 coverageSel.addEventListener('change', designer.redraw);
+
+modeSel.onchange = () => {
+  mode = modeSel.value as GameMode;
+  playing = false;
+  fillPlays();
+  freshLineups();
+  renderTables();
+  custom.delete(DRAFT_ID);
+  draftGroup.replaceChildren();
+  draftGroup.hidden = true;
+  designer.setMode(mode, mode === '11v11' ? OFFENSIVE_PLAYS_11 : OFFENSIVE_PLAYS);
+  $('batch-panel').hidden = true;
+  runSeed(Math.max(1, Math.floor(Number(seedInput.value) || 1)));
+};
 $('dz-toggle').onclick = () => {
   const hide = !$('designer').classList.toggle('collapsed');
   $('dz-toggle').textContent = hide ? 'Hide' : 'Show';

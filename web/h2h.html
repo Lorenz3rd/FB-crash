@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FB Crash: Head-To-Head</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="game.css">
+<link rel="stylesheet" href="h2h.css">
+</head>
+<body class="game">
+
+<!-- Lobby: scan the code to join -->
+<section class="screen" id="lobby">
+  <div class="menu">
+    <h2 class="menu-title">Head-To-Head</h2>
+    <p class="tag">Scan the code with your phone to join. Two players, on Wi-Fi or mobile data.</p>
+    <div class="h2h-lobby">
+      <div class="h2h-slot" id="slot-1"></div>
+      <div class="h2h-qr">
+        <div id="qr" class="h2h-qr-img"></div>
+        <div class="h2h-code">Room <b id="room-code">····</b></div>
+        <div class="h2h-url" id="join-url"></div>
+        <div class="h2h-alts" id="join-alts" hidden></div>
+      </div>
+      <div class="h2h-slot" id="slot-2"></div>
+    </div>
+    <p class="tag" id="lobby-status">Waiting for players…</p>
+    <a class="back" href="index.html">← Back</a>
+  </div>
+</section>
+
+<!-- Shown when the PC can't reach the game relay -->
+<section class="screen" id="offline" hidden>
+  <div class="menu">
+    <h2 class="menu-title">Head-To-Head</h2>
+    <p class="tag">Can't reach the game relay, which Head-To-Head uses to talk to the phones. Check that this PC is online. If you're on a work or school network, it may block the relay; try another network or a phone hotspot.</p>
+    <button class="big primary" id="retry">↻ Try again</button>
+    <a class="back" href="index.html">← Back</a>
+  </div>
+</section>
+
+<!-- Character select: picked on the TV before the coin toss (web/charselect.ts) -->
+<section class="screen" id="characters" hidden>
+  <div class="chs-page">
+    <div class="page-head"><h2>Choose your characters</h2></div>
+    <div id="chs-select"></div>
+    <div class="page-foot"><button class="big primary" id="chs-continue">▶ To the coin toss</button></div>
+  </div>
+</section>
+
+<!-- Coin toss: shown on the TV, called on Player 1's phone -->
+<section class="screen" id="toss" hidden>
+  <div class="menu">
+    <h2 class="menu-title">Coin toss</h2>
+    <div class="coin" id="coin"><div class="face heads">H</div><div class="face tails">T</div></div>
+    <p class="tag" id="toss-text"></p>
+  </div>
+</section>
+
+<!-- Game: only the 3D view (web/replay3d.ts), which covers this screen -->
+<section class="screen" id="game" hidden>
+  <div class="busy" id="busy" hidden>Loading the 3D view…</div>
+</section>
+
+<!-- Final -->
+<section class="screen" id="final" hidden>
+  <div class="menu">
+    <h2 class="menu-title" id="final-title"></h2>
+    <p class="final-score" id="final-score"></p>
+    <table class="drives" id="final-drives"></table>
+    <div class="row">
+      <button class="big primary" id="again">↻ Rematch</button>
+      <a class="big button" href="index.html">Home</a>
+    </div>
+  </div>
+</section>
+
+<script type="module" src="h2h.js"></script>
+</body>
+</html>
