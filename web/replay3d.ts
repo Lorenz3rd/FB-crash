@@ -150,6 +150,11 @@ interface Character {
   legR: THREE.Object3D;
   armL: THREE.Object3D;
   armR: THREE.Object3D;
+  /** Knee and elbow pivots, inside the legs and arms. Missing when a model file has one-piece limbs. */
+  shinL?: THREE.Object3D;
+  shinR?: THREE.Object3D;
+  foreL?: THREE.Object3D;
+  foreR?: THREE.Object3D;
   ring: THREE.Mesh;
   /** Point in the right hand where a carried ball sits. */
   ballAnchor: THREE.Object3D;
@@ -159,6 +164,16 @@ interface Character {
   look: string;
   phase: number;
   heading: number;
+  /** How far into each stance the player is (0-1), so they settle into it instead of snapping. */
+  stance: { block: number; carry: number; pocket: number; back: number };
+  /** Speed the run cycle is drawn at (yd/s), eased so a sudden stop or start doesn't jerk the legs. */
+  pace: number;
+  /** How they were last drawn on their feet, so a hit takes over from there. */
+  upright?: { pose: Pose; tilt: THREE.Quaternion };
+  /** Waist bend of the block they're in (or were just in). */
+  contact: number;
+  /** How much of each leg movement the outfit leaves room for: 1, or less under a long gown. */
+  stride: number;
 }
 
 /**
@@ -335,7 +350,7 @@ function buildModelCharacter(p: FramePlayer, index: number, team: TeamColors, lo
   if (!m) return undefined;
   const W = BODY.width;
   const root = new THREE.Group();
-  const { body, legL, legR, armL, armR } = m;
+  const { body, legL, legR, armL, armR, shinL, shinR, foreL, foreR } = m;
   root.add(body);
 
   // Team helmet: at the "Helmet" empty (its size sets the helmet's), else fitted around "Head".
@@ -359,8 +374,10 @@ function buildModelCharacter(p: FramePlayer, index: number, team: TeamColors, lo
   body.updateMatrixWorld(true);
   const armBox = new THREE.Box3().setFromObject(armR);
   const ballAnchor = new THREE.Object3D();
-  ballAnchor.position.set(W * 0.12, armBox.isEmpty() ? -BODY.height * 0.25 : armBox.min.y - armR.position.y + W * 0.08, -W * 0.08);
-  armR.add(ballAnchor);
+  const hand = foreR ?? armR;
+  const handY = hand.getWorldPosition(new THREE.Vector3()).y;
+  ballAnchor.position.set(W * 0.12, armBox.isEmpty() ? -BODY.height * 0.25 : armBox.min.y - handY + W * 0.08, -W * 0.08);
+  hand.add(ballAnchor);
 
   // Hip pieces stay with the legs; everything else bends at the waist.
   const upper = new THREE.Group();
@@ -378,7 +395,7 @@ function buildModelCharacter(p: FramePlayer, index: number, team: TeamColors, lo
   body.scale.setScalar(look.height / LOOK_BASE_HEIGHT);
   const heading = p.side === 'off' ? 0 : Math.PI;
   root.rotation.y = heading;
-  return { root, body, upper, head: m.helmet ?? m.head ?? upper, legL, legR, armL, armR, ring, ballAnchor, width: look?.kind ? widthOf(look.kind) : BODY.width, look: lookKey(look), phase: (index * 1.7) % (Math.PI * 2), heading };
+  return { root, body, upper, head: m.helmet ?? m.head ?? upper, legL, legR, armL, armR, shinL, shinR, foreL, foreR, ring, ballAnchor, width: look?.kind ? widthOf(look.kind) : BODY.width, look: lookKey(look), phase: (index * 1.7) % (Math.PI * 2), heading, stance: { block: 0, carry: 0, pocket: 0, back: 0 }, pace: 0, contact: 0, stride: 1 };
 }
 
 function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'off' | 'def', TeamColors>>, look?: PlayerLook): Character {
@@ -400,23 +417,33 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
   const trim = outfit ? (dress ? skin : toon(outfit.bottom)) : toon(team.trim);
   const handMat = outfit?.gloves !== undefined ? toon(outfit.gloves) : creature ? jersey : skin;
 
-  // Legs pivot at the hip.
+  // Legs pivot at the hip and bend at the knee: a thigh, and a shin (with the shoe) on its own pivot.
+  const KNEE = H * 0.2;
   const leg = (dz: number) => {
     const pivot = new THREE.Group();
     pivot.position.set(0, H * 0.42, dz);
-    const m = new THREE.Mesh(new THREE.CapsuleGeometry(W * (dress ? 0.08 : 0.13), H * 0.26, 4, 8), trim);
-    m.position.y = -H * 0.2;
-    m.castShadow = true;
+    const shin = new THREE.Group();
+    shin.position.y = -KNEE;
+    // Rounded ends meet at the knee, so it stays closed however far it bends.
+    const r = W * (dress ? 0.08 : 0.13);
+    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(r, H * 0.13, 4, 8), trim);
+    thigh.position.y = -H * 0.135;
+    const calf = new THREE.Mesh(new THREE.CapsuleGeometry(r, H * 0.13, 4, 8), trim);
+    calf.position.y = -H * 0.065;
+    thigh.castShadow = calf.castShadow = true;
     const shoe = new THREE.Mesh(new THREE.BoxGeometry(W * (dress ? 0.24 : 0.32), W * 0.14, W * (dress ? 0.16 : 0.22)), toon(outfit ? outfit.shoes : 0x222222));
-    shoe.position.set(W * 0.07, -H * 0.4, 0);
-    pivot.add(m, shoe);
+    shoe.position.set(W * 0.07, KNEE - H * 0.4, 0);
+    shin.add(calf, shoe);
+    pivot.add(thigh, shin);
     body.add(pivot);
-    return pivot;
+    return [pivot, shin] as const;
   };
-  const legL = leg(-W * 0.17);
-  const legR = leg(W * 0.17);
+  const [legL, shinL] = leg(-W * 0.17);
+  const [legR, shinR] = leg(W * 0.17);
   legL.name = 'LegL';
   legR.name = 'LegR';
+  shinL.name = 'ShinL';
+  shinR.name = 'ShinR';
 
   // Torso: a rounded barrel with shoulder pads.
   const torso = new THREE.Mesh(new THREE.CapsuleGeometry(W * 0.34, H * 0.16, 6, 12), jersey);
@@ -438,26 +465,34 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
     body.add(tag);
   }
 
-  // Arms pivot at the shoulder.
+  // Arms pivot at the shoulder and bend at the elbow.
+  const ELBOW = H * 0.13;
   const arm = (dz: number) => {
     const pivot = new THREE.Group();
     pivot.position.set(0, H * 0.7, dz);
-    const m = new THREE.Mesh(new THREE.CapsuleGeometry(W * 0.1, H * 0.2, 4, 8), jersey);
-    m.position.y = -H * 0.13;
-    m.castShadow = true;
+    const fore = new THREE.Group();
+    fore.position.y = -ELBOW;
+    const upperArm = new THREE.Mesh(new THREE.CapsuleGeometry(W * 0.1, H * 0.1, 4, 8), jersey);
+    upperArm.position.y = -H * 0.08;
+    const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(W * 0.1, H * 0.1, 4, 8), jersey);
+    forearm.position.y = -H * 0.05;
+    upperArm.castShadow = forearm.castShadow = true;
     const hand = new THREE.Mesh(new THREE.SphereGeometry(W * 0.11, 10, 8), handMat);
-    hand.position.y = -H * 0.26;
-    pivot.add(m, hand);
+    hand.position.y = ELBOW - H * 0.26;
+    fore.add(forearm, hand);
+    pivot.add(upperArm, fore);
     body.add(pivot);
-    return pivot;
+    return [pivot, fore] as const;
   };
-  const armL = arm(-W * 0.5);
-  const armR = arm(W * 0.5);
+  const [armL, foreL] = arm(-W * 0.5);
+  const [armR, foreR] = arm(W * 0.5);
   armL.name = 'ArmL';
   armR.name = 'ArmR';
+  foreL.name = 'ForearmL';
+  foreR.name = 'ForearmR';
   const ballAnchor = new THREE.Object3D();
-  ballAnchor.position.set(W * 0.12, -H * 0.25, -W * 0.08);
-  armR.add(ballAnchor);
+  ballAnchor.position.set(W * 0.12, ELBOW - H * 0.25, -W * 0.08);
+  foreR.add(ballAnchor);
 
   // Big cartoon head with a helmet and face.
   const head = new THREE.Group();
@@ -537,9 +572,9 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
         add(body, new THREE.SphereGeometry(W * 0.045, 8, 6), toon(0xffd84a), W * 0.31, H * 0.62, dz * W * 0.17);
       }
       // Shorter sleeves: the shirt shows, then bare forearms.
-      for (const a of [armL, armR]) add(a, new THREE.CapsuleGeometry(W * 0.105, H * 0.04, 4, 8), skin, 0, -H * 0.2, 0);
+      for (const a of [foreL, foreR]) add(a, new THREE.CapsuleGeometry(W * 0.105, H * 0.04, 4, 8), skin, 0, ELBOW - H * 0.2, 0);
       // Chunky boots.
-      for (const lg of [legL, legR]) add(lg, new THREE.SphereGeometry(W * 0.17, 10, 8), toon(outfit.shoes), W * 0.08, -H * 0.39, 0, 1.2, 0.7, 0.9);
+      for (const sh of [shinL, shinR]) add(sh, new THREE.SphereGeometry(W * 0.17, 10, 8), toon(outfit.shoes), W * 0.08, KNEE - H * 0.39, 0, 1.2, 0.7, 0.9);
     } else if (outfit.style === 'creature') {
       pads.visible = false;
       torso.scale.set(0.95, 1.05, 1);
@@ -547,8 +582,7 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
       add(body, new THREE.SphereGeometry(W * 0.3, 14, 10), toon(outfit.belly ?? outfit.skin), W * 0.1, H * 0.56, 0, 0.75, 1.15, 0.85);
       // Round shoulders instead of pads, and big feet.
       for (const dz of [-1, 1]) add(body, new THREE.SphereGeometry(W * 0.17, 10, 8), jersey, 0, H * 0.69, dz * W * 0.36);
-      for (const lg of [legL, legR]) add(lg, new THREE.SphereGeometry(W * 0.17, 10, 8), toon(outfit.shoes), W * 0.1, -H * 0.39, 0, 1.4, 0.65, 0.95);
-      if (outfit.reach) for (const a of [armL, armR]) a.scale.y = outfit.reach;
+      for (const sh of [shinL, shinR]) add(sh, new THREE.SphereGeometry(W * 0.17, 10, 8), toon(outfit.shoes), W * 0.1, KNEE - H * 0.39, 0, 1.4, 0.65, 0.95);
       if (outfit.muzzle) add(head, new THREE.SphereGeometry(W * 0.15, 12, 8), skin, W * 0.3, -W * 0.13, 0, 0.8, 0.7, 1.1);
       add(head, new THREE.SphereGeometry(W * 0.05, 8, 6), toon(0x1a1a1a), W * 0.42, -W * 0.08, 0);
       if (outfit.ears) for (const dz of [-1, 1]) add(head, new THREE.SphereGeometry(W * 0.09, 8, 6), jersey, -W * 0.02, -W * 0.05, dz * W * 0.36, 0.5, 1, 0.6);
@@ -571,15 +605,14 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
           sp.rotation.z = Math.PI / 2;
         }
         // Spiked cuffs on the wrists.
-        for (const a of [armL, armR]) add(a, new THREE.TorusGeometry(W * 0.11, W * 0.035, 6, 12), toon(0x222222), 0, -H * 0.2, 0).rotation.x = Math.PI / 2;
+        for (const a of [foreL, foreR]) add(a, new THREE.TorusGeometry(W * 0.11, W * 0.035, 6, 12), toon(0x222222), 0, ELBOW - H * 0.2, 0).rotation.x = Math.PI / 2;
       }
     } else if (outfit.style === 'round') {
       // One big ball for a body, stubby arms and feet.
       pads.visible = false;
       torso.visible = false;
       add(body, new THREE.SphereGeometry(W * 0.42, 20, 16), jersey, 0, H * 0.52, 0);
-      for (const a of [armL, armR]) a.scale.set(1, 0.55, 1);
-      for (const lg of [legL, legR]) add(lg, new THREE.SphereGeometry(W * 0.17, 10, 8), toon(outfit.shoes), W * 0.08, -H * 0.38, 0, 1.4, 0.75, 1);
+      for (const sh of [shinL, shinR]) add(sh, new THREE.SphereGeometry(W * 0.17, 10, 8), toon(outfit.shoes), W * 0.08, KNEE - H * 0.38, 0, 1.4, 0.75, 1);
       // Rosy cheeks or a visor glow.
       add(head, new THREE.SphereGeometry(W * 0.05, 8, 6), toon(outfit.mask !== undefined ? 0xffe060 : 0xff6f9a), W * 0.33, -W * 0.08, W * 0.14);
       add(head, new THREE.SphereGeometry(W * 0.05, 8, 6), toon(outfit.mask !== undefined ? 0xffe060 : 0xff6f9a), W * 0.33, -W * 0.08, -W * 0.14);
@@ -588,16 +621,14 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
       torso.scale.set(0.85, 1, 0.95);
       pads.visible = false;
       for (const dz of [-1, 1]) add(body, new THREE.SphereGeometry(W * 0.15, 10, 8), jersey, 0, H * 0.69, dz * W * 0.36);
-      for (const lg of [legL, legR]) add(lg, new THREE.CapsuleGeometry(W * 0.15, H * 0.1, 4, 8), toon(outfit.shoes), W * 0.02, -H * 0.34, 0);
+      for (const sh of [shinL, shinR]) add(sh, new THREE.CapsuleGeometry(W * 0.15, H * 0.1, 4, 8), toon(outfit.shoes), W * 0.02, KNEE - H * 0.34, 0);
     } else {
       // Slim bodice with a wide, floor-length gown.
       torso.scale.set(0.62, 1, 0.66);
       pads.visible = false;
       // Puffed sleeves at the shoulders, long gloves below.
-      for (const a of [armL, armR]) {
-        add(a, new THREE.SphereGeometry(W * 0.15, 10, 8), bottom, 0, -H * 0.02, 0);
-        add(a, new THREE.CapsuleGeometry(W * 0.085, H * 0.09, 4, 8), handMat, 0, -H * 0.19, 0);
-      }
+      for (const a of [armL, armR]) add(a, new THREE.SphereGeometry(W * 0.15, 10, 8), bottom, 0, -H * 0.02, 0);
+      for (const a of [foreL, foreR]) add(a, new THREE.CapsuleGeometry(W * 0.085, H * 0.09, 4, 8), handMat, 0, ELBOW - H * 0.19, 0);
       // A thin waistline trim and a jewel at the collar.
       add(body, new THREE.CylinderGeometry(W * 0.23, W * 0.23, H * 0.03, 16), bottom, 0, H * 0.47, 0);
       add(body, new THREE.SphereGeometry(W * 0.06, 8, 6), toon(outfit.charm ?? 0x4aa8ff), W * 0.2, H * 0.67, 0);
@@ -625,6 +656,21 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
     }
   }
   body.add(head);
+
+  // Longer or stubbier arms: stretch each half along its length. The joints themselves aren't
+  // scaled, so the forearm keeps its shape when the elbow bends.
+  const armLength = outfit?.style === 'creature' ? (outfit.reach ?? 1) : outfit?.style === 'round' ? 0.55 : 1;
+  if (armLength !== 1) {
+    for (const half of [armL, armR, foreL, foreR]) {
+      const stretched = new THREE.Group();
+      stretched.scale.y = armLength;
+      for (const o of [...half.children]) {
+        if (o === foreL || o === foreR || o === ballAnchor) o.position.y *= armLength;
+        else stretched.add(o);
+      }
+      half.add(stretched);
+    }
+  }
 
   // Waist pivot: move the torso, arms and head onto a group at hip height.
   const upper = new THREE.Group();
@@ -685,7 +731,7 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
 
   const heading = p.side === 'off' ? 0 : Math.PI;
   root.rotation.y = heading;
-  return { root, body, upper, head, legL, legR, armL, armR, ring, ballAnchor, width: look?.kind ? widthOf(look.kind) : BODY.width, look: lookKey(look), phase: (index * 1.7) % (Math.PI * 2), heading };
+  return { root, body, upper, head, legL, legR, armL, armR, shinL, shinR, foreL, foreR, ring, ballAnchor, width: look?.kind ? widthOf(look.kind) : BODY.width, look: lookKey(look), phase: (index * 1.7) % (Math.PI * 2), heading, stance: { block: 0, carry: 0, pocket: 0, back: 0 }, pace: 0, contact: 0, stride: dress ? 0.5 : 1 };
 }
 
 function buildBall() {
@@ -804,9 +850,16 @@ export function openGameView(opts: Replay3DOptions = {}): GameView {
 const HUDDLE_R = 1.75; // yards from the middle of a huddle to each player
 /** Hip height in yards: where the upper body bends. */
 const WAIST = BODY.height * 0.42;
-const STAND: Pose = { bend: 0, lean: 0, roll: 0, twist: 0, lift: 0, armL: 0, armR: 0, armLx: 0.08, armRx: 0.08, legL: 0, legR: 0 };
+const STAND: Pose = { bend: 0, lean: 0, roll: 0, twist: 0, lift: 0, armL: 0, armR: 0, armLx: 0.08, armRx: 0.08, turnL: 0, turnR: 0, elbowL: 0.15, elbowR: 0.15, legL: 0, legR: 0, kneeL: 0, kneeR: 0 };
+/** Athletic stance: knees bent, one foot a little ahead, hands up in front. */
+const READY: Pose = { ...STAND, bend: -0.28, armL: 0.2, armR: 0.2, armLx: 0.18, armRx: 0.18, turnL: 0.35, turnR: 0.35, elbowL: 1.0, elbowR: 1.0, legL: 0.52, legR: 0.22, kneeL: 0.62, kneeR: 0.62 };
 
-/** Joint angles for one character. lean < 0 tips forward; arm/leg > 0 swings forward; armLx/armRx raise the arm out sideways. */
+/**
+ * Joint angles for one character. lean < 0 tips forward; arm/leg > 0 swings forward; armLx/armRx
+ * raise the arm out sideways (with the arms overhead it's the other way round: < 0 spreads them).
+ * Elbows and knees only bend one way, so 0 is straight and positive is bent. Feet are kept on the
+ * turf whatever the legs do (see applyPose).
+ */
 interface Pose {
   /** Bend at the waist (< 0 forward). */
   bend: number;
@@ -816,13 +869,62 @@ interface Pose {
   bendSide?: number;
   roll: number;
   twist: number;
+  /** Height of the lower foot above the turf (jumps, the flight phase of a run). */
   lift: number;
   armL: number;
   armR: number;
   armLx: number;
   armRx: number;
+  /** Each arm turned about its own length: > 0 brings a bent forearm in across the body, < 0 turns it out (and up, with the arm raised sideways). */
+  turnL: number;
+  turnR: number;
+  elbowL: number;
+  elbowR: number;
   legL: number;
   legR: number;
+  kneeL: number;
+  kneeR: number;
+}
+
+const blend = (a: Pose, b: Pose, k: number): Pose => {
+  const out = { ...a };
+  for (const key of Object.keys(a) as (keyof Pose)[]) out[key] = lerp(a[key] ?? 0, b[key] ?? 0, k);
+  return out;
+};
+
+/** The ball carried in one arm: elbow in at the ribs, forearm level with the ball resting on it. */
+const TUCK = { armR: 0, armRx: 0.1, turnR: 0.55, elbowR: 1.75 };
+/** The passer's grip before a throw: both hands on the ball in front of the chest. */
+const POCKET = { armL: 0.75, armLx: -0.4, turnL: 1.15, elbowL: 1.35, armR: 0.45, armRx: -0.25, turnR: 0.8, elbowR: 1.7 };
+
+/** Fills in a pose from keyframes: [progress, angles], each listing the same joints. Eases between them. */
+function keyed(u: number, keys: [number, Partial<Pose>][]): Partial<Pose> {
+  let i = 0;
+  while (i < keys.length - 2 && u > keys[i + 1][0]) i++;
+  const [t0, a] = keys[i];
+  const [t1, b] = keys[i + 1];
+  const k = Math.max(0, Math.min(1, (u - t0) / (t1 - t0)));
+  const e = k * k * (3 - 2 * k);
+  const out: Partial<Pose> = {};
+  for (const j of Object.keys(a) as (keyof Pose)[]) out[j] = lerp(a[j]!, b[j] ?? a[j]!, e);
+  return out;
+}
+
+/** The same move done to the other side: left and right swapped, sideways angles flipped. */
+function mirror(p: Partial<Pose>, arms = true): Partial<Pose> {
+  const out: Partial<Pose> = {};
+  for (const [k, v] of Object.entries(p) as [keyof Pose, number][]) {
+    const side = /^(arm|turn|elbow|leg|knee)(L|R)(x?)$/.exec(k);
+    if (side && (arms || /^(leg|knee)/.test(k))) out[`${side[1]}${side[2] === 'L' ? 'R' : 'L'}${side[3]}` as keyof Pose] = v;
+    else out[k] = k === 'roll' || k === 'twist' || k === 'bendSide' ? -v : v;
+  }
+  return out;
+}
+
+/** Keyframes written for a move to the player's right (dir > 0), mirrored for the left. */
+function sided(u: number, dir: number, keys: [number, Partial<Pose>][], arms = true): Partial<Pose> {
+  const pose = keyed(u, keys);
+  return dir > 0 ? pose : mirror(pose, arms);
 }
 
 /** A player moving on their own between plays (to the huddle, or from it to the line). */
@@ -851,7 +953,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   let frames: Frame[] = [];
   let dt = 0.05;
   let duration = 0;
-  let plan: Choreography = { total: 0, actions: [], ragdolls: new Map(), endVel: new Map(), carriers: [], clashes: [] };
+  let plan: Choreography = { total: 0, actions: [], ragdolls: new Map(), endVel: new Map(), carriers: [], clashes: [], puffs: [] };
   let total = 0;
   let actionsFor = new Map<string, Action[]>();
   let frameMaps: Map<string, FramePlayer>[] = [];
@@ -1010,73 +1112,239 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   };
   const ease = (x: number) => 1 - (1 - Math.max(0, Math.min(1, x))) ** 3;
 
-  /** Target pose for an action at progress u (0-1), or null if nothing to change. */
+  /** Upper-arm swing that points a slightly bent arm at a ball `z` yards up (shoulder height is about 1.4). */
+  const reachAngle = (z: number) => Math.PI / 2 + Math.asin(Math.max(-0.9, Math.min(1, (z - BODY.height * 0.7) / 0.5)));
+
+  /** Target pose for an action at progress u (0-1). Joints it leaves out keep the running or blocking pose. */
   function actionPose(a: Action, u: number, time: number): Partial<Pose> {
     const arc = Math.sin(Math.PI * u);
     switch (a.kind) {
-      case 'throw': {
-        if (u < 0.6) {
-          const k = ease(u / 0.6);
-          return { armR: lerp(0.3, -2.6, k), armRx: 0.5 * k, armL: 1.2, twist: 0.6 * k, lean: 0.12 * k };
-        }
-        const k = (u - 0.6) / 0.4;
-        return { armR: lerp(-2.6, 1.5, ease(k * 2.2)), armRx: 0.5 * (1 - k), armL: lerp(1.2, 0.3, k), twist: lerp(0.6, -0.4, ease(k * 2)), lean: lerp(0.12, -0.35, ease(k * 2)) };
-      }
+      case 'throw':
+        // Ball at the chest, cocked by the ear with the elbow up and the front shoulder turned to
+        // the target, elbow leads through, arm snaps straight at release (u = 0.62), follow through.
+        return keyed(u, [
+          [0, { ...POCKET, twist: -0.2, bend: 0, lean: 0, legL: 0.35, kneeL: 0.45, legR: 0.1, kneeR: 0.45 }],
+          [0.34, { armR: -0.35, armRx: 1.35, turnR: -1.5, elbowR: 1.75, armL: 1.3, armLx: 0.35, turnL: 0.2, elbowL: 0.35, twist: -0.75, bend: 0.12, lean: 0.06, legL: 0.6, kneeL: 0.7, legR: -0.05, kneeR: 0.55 }],
+          [0.5, { armR: 0.3, armRx: 1.6, turnR: -1.8, elbowR: 1.6, armL: 0.8, armLx: 0.4, turnL: 0.4, elbowL: 1.0, twist: -0.1, bend: 0, lean: 0, legL: 0.5, kneeL: 0.35, legR: -0.25, kneeR: 0.5 }],
+          [0.63, { armR: 0.8, armRx: 1.95, turnR: -1.0, elbowR: 0.12, armL: 0.2, armLx: 0.25, turnL: 0.6, elbowL: 1.7, twist: 0.35, bend: -0.2, lean: -0.08, legL: 0.4, kneeL: 0.25, legR: -0.5, kneeR: 0.55 }],
+          [0.84, { armR: 0.95, armRx: 0.2, turnR: 0.5, elbowR: 0.35, armL: 0, armLx: 0.2, turnL: 0.4, elbowL: 1.5, twist: 0.5, bend: -0.5, lean: -0.1, legL: 0.45, kneeL: 0.4, legR: -0.5, kneeR: 0.9 }],
+          [1, { armR: 0.5, armRx: 0.1, turnR: 0.5, elbowR: 0.8, armL: 0.1, armLx: 0.15, turnL: 0.4, elbowL: 1.2, twist: 0.2, bend: -0.25, lean: 0, legL: 0.4, kneeL: 0.5, legR: 0, kneeR: 0.6 }],
+        ]);
       case 'handoff':
-        return { armR: 1.35, armL: 0.9, lean: -0.15 };
-      case 'catch':
-      case 'reach':
-        return { armL: 2.7, armR: 2.7, armLx: 0.25, armRx: 0.25, lean: 0.05, lift: a.kind === 'reach' ? 0.25 * arc : 0.1 * arc };
+        // Reach the ball out to the runner, then pull the empty hand back.
+        return keyed(u, [
+          [0, { armR: 0.4, armRx: 0.05, turnR: 0.6, elbowR: 1.6, armL: 0.35, turnL: 0.6, elbowL: 1.6, bend: -0.15 }],
+          [0.6, { armR: 1.1, armRx: 0.1, turnR: 0.3, elbowR: 0.3, armL: 0.5, turnL: 0.6, elbowL: 1.4, bend: -0.35 }],
+          [1, { armR: 0.6, armRx: 0.1, turnR: 0.4, elbowR: 1.0, armL: 0.3, turnL: 0.5, elbowL: 1.3, bend: -0.1 }],
+        ]);
+      case 'take':
+        // The pocket: near elbow up with that forearm across the chest, the other hand under the ball.
+        return keyed(u, [
+          [0, { armL: 0.9, armLx: 0.5, turnL: 1.1, elbowL: 1.5, armR: 0.2, armRx: 0.05, turnR: 1.0, elbowR: 1.4, bend: -0.2 }],
+          [0.7, { armL: 0.7, armLx: 0.35, turnL: 1.2, elbowL: 1.8, armR: 0.25, armRx: 0.05, turnR: 1.0, elbowR: 1.6, bend: -0.4 }],
+          [1, { armL: 0.2, armLx: 0.2, turnL: 0.8, elbowL: 1.7, armR: 0, armRx: 0.12, turnR: 0.6, elbowR: 1.75, bend: -0.2 }],
+        ]);
+      case 'catch': {
+        // Hands out to the ball with soft elbows, thumbs together; the elbows give as it arrives
+        // (u = 0.75) and pull it in to the chest.
+        const up = reachAngle(a.ballZ ?? 1.3);
+        const hands = { armLx: 0.02, armRx: 0.02, turnL: 0.5, turnR: 0.5 };
+        return keyed(u, [
+          [0, { ...hands, armL: 0.4, armR: 0.4, elbowL: 1.5, elbowR: 1.5, bend: 0 }],
+          [0.55, { ...hands, armL: up - 0.1, armR: up - 0.1, elbowL: 0.3, elbowR: 0.3, bend: -0.12 }],
+          [0.75, { ...hands, armL: up - 0.25, armR: up - 0.25, elbowL: 0.6, elbowR: 0.6, bend: -0.12 }],
+          [1, { armLx: 0.1, armRx: 0.1, turnL: 0.9, turnR: 0.8, armL: 0.3, armR: 0.2, elbowL: 1.9, elbowR: 1.85, bend: -0.25 }],
+        ]);
+      }
+      case 'reach': {
+        // Load the knees, go up for it fully stretched, land soft with nothing.
+        const up = Math.max(2.3, reachAngle(a.ballZ ?? 2));
+        const jump = Math.max(0, Math.sin(Math.PI * smooth(0.25, 1, u)));
+        return {
+          ...keyed(u, [
+            [0, { armL: 0.2, armR: 0.2, elbowL: 1.3, elbowR: 1.3, legL: 0.6, legR: 0.35, kneeL: 1.0, kneeR: 1.0, bend: -0.3 }],
+            [0.45, { armL: up, armR: up, elbowL: 0.12, elbowR: 0.12, legL: 0.1, legR: -0.25, kneeL: 0.15, kneeR: 0.2, bend: 0.08 }],
+            [0.75, { armL: up, armR: up, elbowL: 0.08, elbowR: 0.08, legL: 0.15, legR: -0.3, kneeL: 0.6, kneeR: 0.7, bend: 0.05 }],
+            [1, { armL: 1.4, armR: 1.4, elbowL: 0.9, elbowR: 0.9, legL: 0.55, legR: 0.2, kneeL: 0.8, kneeR: 0.8, bend: -0.25 }],
+          ]),
+          armLx: -0.08,
+          armRx: -0.08,
+          lift: 0.4 * jump,
+        };
+      }
       case 'swat': {
-        // Get the hand up into the passing lane, then chop down through the ball.
-        const chop = smooth(0.5, 0.7, u);
-        return { armR: lerp(3.1, 0.5, chop), armRx: 0.3 * (1 - chop), armL: 1.0, lean: -0.35 * chop, lift: 0.35 * arc };
+        // Coil, spring up with the arm straight into the passing lane, whip it down so the hand
+        // meets the ball (u = 0.55), and land on bent knees. Higher balls take a bigger jump.
+        const z = a.ballZ ?? 2;
+        const jump = Math.max(0.15, Math.min(0.45, (z - 1) * 0.4));
+        const hit = reachAngle(z - jump);
+        const up = Math.max(2.7, hit);
+        return {
+          ...keyed(u, [
+            [0, { armR: 1.3, armRx: 0.3, turnR: 0, elbowR: 1.9, armL: 0.5, elbowL: 1.3, legL: 0.65, kneeL: 1.1, legR: 0.4, kneeR: 1.1, bend: -0.3, twist: -0.25 }],
+            [0.36, { armR: up, armRx: -0.25, turnR: 0, elbowR: 0.1, armL: 0.9, elbowL: 0.8, legL: 0.2, kneeL: 0.2, legR: -0.25, kneeR: 0.3, bend: 0.1, twist: -0.1 }],
+            [0.55, { armR: hit, armRx: -0.1, turnR: 0.1, elbowR: 0.1, armL: 0.5, elbowL: 1.0, legL: 0.35, kneeL: 0.6, legR: -0.3, kneeR: 0.8, bend: -0.12, twist: 0.2 }],
+            [0.74, { armR: 0.5, armRx: -0.1, turnR: 0.4, elbowR: 0.4, armL: 0.1, elbowL: 1.2, legL: 0.5, kneeL: 0.6, legR: 0, kneeR: 0.7, bend: -0.45, twist: 0.35 }],
+            [1, { armR: 0.4, armRx: 0.1, turnR: 0.3, elbowR: 0.9, armL: 0.2, elbowL: 1.0, legL: 0.65, kneeL: 0.95, legR: 0.3, kneeR: 0.95, bend: -0.3, twist: 0.1 }],
+          ]),
+          lift: jump * Math.sin(Math.PI * smooth(0.12, 0.92, u)),
+        };
+      }
+      case 'cut': {
+        // Route break: gather, plant the outside foot with the hips sunk and the body leaning
+        // into the turn, then drive out of it with the inside knee up and the arms pumping.
+        // (Facing snaps to the new direction at the plant; see updatePlay.)
+        return sided(u, a.dir, [
+          [0, { bend: -0.12, roll: 0, twist: 0, bendSide: 0, legL: 0.3, kneeL: 0.6, legR: -0.2, kneeR: 0.9, armL: -0.3, armLx: 0.12, elbowL: 1.4, armR: 0.4, armRx: 0.12, elbowR: 1.4 }],
+          [0.42, { bend: -0.5, roll: 0.32, twist: -0.3, bendSide: 0.22, legL: 0.5, kneeL: 1.45, legR: -0.2, kneeR: 1.05, armL: 0.95, armLx: 0.3, elbowL: 1.55, armR: -0.65, armRx: 0.25, elbowR: 1.2 }],
+          [0.68, { bend: -0.32, roll: 0.18, twist: -0.08, bendSide: 0.1, legL: -0.5, kneeL: 0.35, legR: 1.15, kneeR: 1.75, armL: 1.0, armLx: 0.15, elbowL: 1.45, armR: -0.75, armRx: 0.15, elbowR: 1.1 }],
+          [1, { bend: -0.12, roll: 0, twist: 0, bendSide: 0, legL: 0.2, kneeL: 0.7, legR: 0.2, kneeR: 0.7, armL: 0.1, armLx: 0.12, elbowL: 1.3, armR: 0.1, armRx: 0.12, elbowR: 1.3 }],
+        ]);
       }
       case 'juke':
-        return { roll: a.dir * 0.55 * arc, twist: a.dir * 0.7 * Math.sin(2 * Math.PI * u), armLx: 0.7 * arc, armRx: 0.4 * arc, legL: 0.5 * a.dir * arc, legR: -0.5 * a.dir * arc, lift: 0.12 * arc };
-      case 'whiff': {
-        const dive = Math.sin(Math.PI * Math.min(1, u * 1.5));
-        return { lean: -1.05 * dive, armL: 1.7, armR: 1.7, roll: -a.dir * 0.35 * arc, legL: -0.6 * dive, legR: 0.2 * dive };
-      }
+        // Jab step: stab the far foot out and sell it with the head and shoulders (u = 0.22),
+        // push off that foot hard the other way with the free knee driving across (u = 0.42),
+        // and gather. The ball stays tucked; the free arm flings out for balance.
+        return sided(
+          u,
+          a.dir,
+          [
+            [0, { bend: -0.15, roll: 0, twist: 0, bendSide: 0, legL: 0.3, kneeL: 0.6, legR: 0.1, kneeR: 0.6, armL: 0.2, armLx: 0.15, turnL: 0.3, elbowL: 1.3 }],
+            [0.22, { bend: -0.42, roll: -0.42, twist: 0.5, bendSide: -0.32, legL: 0.65, kneeL: 1.4, legR: -0.15, kneeR: 0.8, armL: 0.5, armLx: 1.05, turnL: 0, elbowL: 0.6 }],
+            [0.42, { bend: -0.35, roll: 0.52, twist: -0.6, bendSide: 0.38, legL: -0.5, kneeL: 0.3, legR: 1.05, kneeR: 1.65, armL: 1.3, armLx: 0.3, turnL: 0.6, elbowL: 1.3 }],
+            [0.7, { bend: -0.25, roll: 0.25, twist: -0.2, bendSide: 0.15, legL: 0.8, kneeL: 1.3, legR: -0.3, kneeR: 0.6, armL: 0.5, armLx: 0.6, turnL: 0.3, elbowL: 1.1 }],
+            [1, { bend: -0.12, roll: 0, twist: 0, bendSide: 0, legL: 0.2, kneeL: 0.6, legR: 0.2, kneeR: 0.6, armL: 0.2, armLx: 0.15, turnL: 0.3, elbowL: 1.3 }],
+          ],
+          false,
+        );
+      case 'whiff':
+        // Bites on the jab: lunges that way with both arms out, they close on air, then he
+        // twists to look back at the runner going past and stumbles on crossed feet.
+        return sided(u, a.dir, [
+          [0, { lean: 0, bend: -0.3, roll: 0, twist: 0, armL: 0.8, armR: 0.8, armLx: 0.4, armRx: 0.4, turnL: 0.3, turnR: 0.3, elbowL: 1.0, elbowR: 1.0, legL: 0.6, kneeL: 0.9, legR: 0.2, kneeR: 0.9 }],
+          [0.3, { lean: -0.5, bend: -0.5, roll: 0.38, twist: -0.2, armL: 1.6, armR: 1.7, armLx: 0.65, armRx: 0.65, turnL: 0.3, turnR: 0.3, elbowL: 0.25, elbowR: 0.2, legL: 0.95, kneeL: 1.25, legR: -0.5, kneeR: 0.3 }],
+          [0.45, { lean: -0.55, bend: -0.55, roll: 0.42, twist: -0.1, armL: 1.5, armR: 1.5, armLx: -0.1, armRx: -0.1, turnL: 1.2, turnR: 1.2, elbowL: 1.55, elbowR: 1.55, legL: 0.9, kneeL: 1.3, legR: -0.5, kneeR: 0.4 }],
+          [0.7, { lean: -0.2, bend: -0.4, roll: 0.1, twist: 0.95, armL: 1.2, armR: 0.3, armLx: 0.9, armRx: 0.7, turnL: 0, turnR: 0, elbowL: 0.4, elbowR: 0.8, legL: 0.2, kneeL: 1.45, legR: 0.75, kneeR: 1.0 }],
+          [1, { lean: 0, bend: -0.25, roll: 0, twist: 0.3, armL: 0.5, armR: 0.4, armLx: 0.3, armRx: 0.3, turnL: 0.3, turnR: 0.3, elbowL: 1.0, elbowR: 1.0, legL: 0.5, kneeL: 0.9, legR: 0.2, kneeR: 0.8 }],
+        ]);
       case 'truck':
-        return { lean: -0.65, armL: 1.6, armLx: 0.1, roll: 0.25 * arc, lift: 0.05 };
+        if (a.dir > 0)
+          // Tackler on the ball side: tuck it tight, drop the hips and drive that shoulder
+          // into him at contact (u = 0.44), free arm pumping, knees high.
+          return keyed(u, [
+            [0, { bend: -0.15, lean: -0.1, twist: 0, roll: 0, armL: 0.3, armLx: 0.15, turnL: 0.6, elbowL: 1.4, legL: 0.3, kneeL: 0.6, legR: 0.1, kneeR: 0.6 }],
+            [0.3, { bend: -0.8, lean: -0.25, twist: 0.3, roll: -0.1, armL: -0.5, armLx: 0.2, turnL: 0.4, elbowL: 1.5, legL: 0.95, kneeL: 1.5, legR: -0.35, kneeR: 0.6 }],
+            [0.44, { bend: -0.7, lean: -0.3, twist: 0.6, roll: 0.25, armL: 1.2, armLx: 0.35, turnL: 0.6, elbowL: 1.6, legL: -0.4, kneeL: 0.4, legR: 1.05, kneeR: 1.6 }],
+            [0.65, { bend: -0.5, lean: -0.25, twist: 0.3, roll: 0.1, armL: -0.4, armLx: 0.2, turnL: 0.4, elbowL: 1.4, legL: 1.0, kneeL: 1.6, legR: -0.45, kneeR: 0.5 }],
+            [1, { bend: -0.15, lean: -0.1, twist: 0, roll: 0, armL: 0.3, armLx: 0.15, turnL: 0.6, elbowL: 1.4, legL: 0.3, kneeL: 0.6, legR: 0.1, kneeR: 0.6 }],
+          ]);
+        // Tackler on the free side: gather, drop the hips and load the free arm (u = 0.3),
+        // stiff-arm punch straight out into him at contact (u = 0.44) with the knee driving.
+        return keyed(u, [
+          [0, { bend: -0.15, lean: -0.1, twist: 0, armL: 0.3, armLx: 0.15, turnL: 0.6, elbowL: 1.4, legL: 0.3, kneeL: 0.6, legR: 0.1, kneeR: 0.6 }],
+          [0.3, { bend: -0.75, lean: -0.25, twist: -0.35, armL: 0.8, armLx: 0.25, turnL: 0.9, elbowL: 2.0, legL: 0.95, kneeL: 1.5, legR: -0.35, kneeR: 0.6 }],
+          [0.44, { bend: -0.55, lean: -0.3, twist: -0.6, armL: 1.6, armLx: 0.05, turnL: 0.1, elbowL: 0.05, legL: -0.4, kneeL: 0.4, legR: 1.0, kneeR: 1.6 }],
+          [0.65, { bend: -0.45, lean: -0.25, twist: -0.35, armL: 1.4, armLx: 0.1, turnL: 0.2, elbowL: 0.25, legL: 1.0, kneeL: 1.6, legR: -0.45, kneeR: 0.5 }],
+          [1, { bend: -0.15, lean: -0.1, twist: 0, armL: 0.3, armLx: 0.15, turnL: 0.6, elbowL: 1.4, legL: 0.3, kneeL: 0.6, legR: 0.1, kneeR: 0.6 }],
+        ]);
       case 'trucked':
-        return { lean: 0.8 * arc, armL: -0.6, armR: -0.6, armLx: 1.3 * arc, armRx: 1.3 * arc, legL: 0.5 * arc, legR: -0.35 * arc };
+        return { lean: 0.8 * arc, armL: -0.6, armR: -0.6, armLx: 1.3 * arc, armRx: 1.3 * arc, turnL: 0, turnR: 0, elbowL: 0.6, elbowR: 0.5, legL: 0.75 * arc, legR: -0.1 * arc, kneeL: 0.9 * arc, kneeR: 0.8 * arc };
       case 'swim': {
-        // Won: rip the arm up and over the blocker's shoulder and turn the hips through.
-        const up = a.dir > 0 ? 'R' : 'L';
-        const over = { [`arm${up}`]: 1.0 + 2.2 * arc, [`arm${up}x`]: 0.9 * arc } as Partial<Pose>;
-        return { lean: -0.65, armL: 1.3, armR: 1.3, roll: a.dir * 0.55 * arc, twist: -a.dir * 0.75 * arc, lift: 0.1 * arc, ...over };
+        // Won: rip the arm up and over the blocker's shoulder and turn the hips through, stepping
+        // past him with the same-side knee. The other arm pins his hands.
+        const [up, off] = a.dir > 0 ? (['R', 'L'] as const) : (['L', 'R'] as const);
+        return {
+          lean: -0.5,
+          roll: a.dir * 0.45 * arc,
+          twist: -a.dir * 0.75 * arc,
+          [`arm${up}`]: 0.9 + 2.2 * arc,
+          [`arm${up}x`]: 0.4 - 0.8 * arc,
+          [`turn${up}`]: 0.2,
+          [`elbow${up}`]: u < 0.5 ? lerp(1.9, 0.35, smooth(0.1, 0.5, u)) : lerp(0.35, 1.3, smooth(0.5, 1, u)),
+          [`arm${off}`]: 0.9,
+          [`arm${off}x`]: 0.1,
+          [`turn${off}`]: 0.6,
+          [`elbow${off}`]: 1.1,
+          [`leg${up}`]: 0.2 + 0.9 * arc,
+          [`knee${up}`]: 0.5 + 1.0 * arc,
+          [`leg${off}`]: 0.1 - 0.4 * arc,
+          [`knee${off}`]: 0.5,
+        } as Partial<Pose>;
       }
-      case 'bull':
-        return { lean: -0.85 * (0.4 + 0.6 * arc), armL: 1.8, armR: 1.8, legL: 0.7, legR: -0.55 };
+      case 'bull': {
+        // Both hands shoot from the chest to full extension, legs driving underneath.
+        const punch = smooth(0.08, 0.32, u);
+        const drive = Math.sin(time * 15);
+        return {
+          lean: -0.7 * (0.4 + 0.6 * arc),
+          armL: lerp(0.4, 1.75, punch),
+          armR: lerp(0.4, 1.75, punch),
+          armLx: 0.15,
+          armRx: 0.15,
+          turnL: 0.4,
+          turnR: 0.4,
+          elbowL: lerp(1.9, 0.15, punch),
+          elbowR: lerp(1.9, 0.15, punch),
+          legL: 0.3 + 0.6 * drive,
+          legR: 0.3 - 0.6 * drive,
+          kneeL: 0.6 + 0.5 * Math.max(0, drive),
+          kneeR: 0.6 + 0.5 * Math.max(0, -drive),
+        };
+      }
       case 'swimStuffed': {
         // Cock the arm, swing it up to get over the blocker, get caught and yanked back down.
         const up = a.dir > 0 ? 'R' : 'L';
         const k = u < 0.2 ? u / 0.2 : u < 0.5 ? 1 + (u - 0.2) / 0.3 : 2 + (u - 0.5) / 0.5;
-        const armZ = k < 1 ? lerp(1.3, 0.6, k) : k < 2 ? lerp(0.6, 3.0, ease(k - 1)) : lerp(3.0, 1.3, ease(k - 2));
-        const armX = k < 1 ? lerp(0.2, 1.0, k) : k < 2 ? lerp(1.0, 0.4, k - 1) : lerp(0.4, 0.15, k - 2);
+        const armZ = k < 1 ? lerp(0.9, 0.4, k) : k < 2 ? lerp(0.4, 2.8, ease(k - 1)) : lerp(2.8, 0.9, ease(k - 2));
+        const armX = k < 1 ? lerp(0.2, 1.0, k) : k < 2 ? lerp(1.0, -0.3, k - 1) : lerp(-0.3, 0.15, k - 2);
+        const elbow = k < 1 ? lerp(1.4, 2.0, k) : k < 2 ? lerp(2.0, 0.5, ease(k - 1)) : lerp(0.5, 1.4, ease(k - 2));
         const shake = k > 2 ? Math.sin((k - 2) * 25) * 0.12 * (3 - k) : 0;
-        const over = { [`arm${up}`]: armZ, [`arm${up}x`]: armX } as Partial<Pose>;
-        return { lean: -0.55 + shake, armL: 1.6, armR: 1.6, roll: a.dir * 0.45 * arc, twist: -a.dir * 0.6 * arc + shake, ...over };
+        const over = { [`arm${up}`]: armZ, [`arm${up}x`]: armX, [`elbow${up}`]: elbow } as Partial<Pose>;
+        return { lean: -0.45 + shake, armL: 0.9, armR: 0.9, elbowL: 1.1, elbowR: 1.1, roll: a.dir * 0.35 * arc, twist: -a.dir * 0.6 * arc + shake, ...over };
       }
       case 'bullStuffed': {
         // Load up, punch both hands into the chest, get stood up and rocked back.
         const k = u < 0.3 ? u / 0.3 : u < 0.5 ? 1 + (u - 0.3) / 0.2 : 2 + (u - 0.5) / 0.5;
         const lean = k < 1 ? lerp(-0.4, -0.15, k) : k < 2 ? lerp(-0.15, -1.0, ease(k - 1)) : lerp(-1.0, 0.2, ease(k - 2));
-        const arms = k < 1 ? lerp(1.3, 0.4, k) : k < 2 ? lerp(0.4, 1.8, ease(k - 1)) : lerp(1.8, 1.2, k - 2);
-        return { lean, armL: arms, armR: arms, legL: 0.7, legR: -0.5 };
+        const arms = k < 1 ? lerp(0.8, 0.1, k) : k < 2 ? lerp(0.1, 1.6, ease(k - 1)) : lerp(1.6, 0.8, k - 2);
+        const elbow = k < 1 ? lerp(1.4, 2.0, k) : k < 2 ? lerp(2.0, 0.3, ease(k - 1)) : lerp(0.3, 1.5, k - 2);
+        const knee = k < 1 ? lerp(0.8, 1.2, k) : k < 2 ? lerp(1.2, 0.45, ease(k - 1)) : lerp(0.45, 0.8, k - 2);
+        return { lean, armL: arms, armR: arms, elbowL: elbow, elbowR: elbow, turnL: 0.4, turnR: 0.4, legL: 0.3 + knee * 0.6, legR: knee * 0.6 - 0.5, kneeL: knee, kneeR: knee };
       }
       case 'anchor': {
-        // Absorb the move: sit down, shove back hard, then re-set the hands.
+        // Absorb the move: sit down on bent knees, shove back hard, then re-set the hands.
         const shove = Math.sin(Math.PI * Math.min(1, u * 1.4));
-        return { lean: -0.3 - 0.35 * shove, armL: 1.4 + 0.4 * shove, armR: 1.4 + 0.4 * shove, legL: 0.55, legR: -0.55, roll: a.dir * 0.2 * arc };
+        return { lean: -0.25 - 0.3 * shove, armL: 0.6 + 0.7 * shove, armR: 0.6 + 0.7 * shove, elbowL: 1.6 - 1.2 * shove, elbowR: 1.6 - 1.2 * shove, legL: 1.0, legR: 0.1, kneeL: 1.15, kneeR: 1.0, roll: a.dir * 0.15 * arc };
       }
       case 'beaten':
-        return { twist: a.dir * 1.3 * arc, lean: 0.5 * arc, armL: 1.0, armR: 0.5, armLx: 0.8 * arc, armRx: 0.8 * arc, roll: a.dir * 0.35 * arc };
+        // Spun off balance: arms grab at nothing and the feet cross over.
+        return { twist: a.dir * 1.3 * arc, lean: 0.4 * arc, armL: 1.0, armR: 0.5, armLx: 0.8 * arc, armRx: 0.8 * arc, elbowL: 0.6, elbowR: 0.8, roll: a.dir * 0.35 * arc, legL: 0.55 * arc, legR: -0.2 * arc, kneeL: 0.8 * arc + 0.2, kneeR: 0.7 * arc + 0.2 };
+      case 'tackle': {
+        const k = smooth(0, 1, u);
+        switch (a.style) {
+          case 'dive':
+            // Load deep on the front knee, arms reaching out ahead for the legs.
+            return { bend: -0.8 * k, lean: -0.35 * k, armL: 1.2 + 1.0 * k, armR: 1.2 + 1.0 * k, armLx: 0.3, armRx: 0.3, turnL: 0.2, turnR: 0.2, elbowL: 1.0 - 0.85 * k, elbowR: 1.0 - 0.85 * k, legL: 1.0, legR: -0.5 * k, kneeL: 1.45, kneeR: 0.5 };
+          case 'hit': {
+            // Shoulder dropped and turned in, near forearm cocked tight, far arm opening to wrap.
+            const hit = { bend: -0.7 * k, lean: -0.2 * k, twist: -0.4 * k, armL: 0.6, armLx: 0.3, turnL: 1.0, elbowL: 1.9, armR: 1.3 * k, armRx: 0.6, turnR: 0.3, elbowR: 1.8 - 1.2 * k, legL: 0.85, legR: -0.2, kneeL: 1.2, kneeR: 0.8 };
+            return a.dir > 0 ? hit : mirror(hit);
+          }
+          case 'drag':
+            // Running him down from behind: both hands reach up for his shoulders.
+            return { bend: -0.2 * k, armL: 1.5 + 0.6 * k, armR: 1.5 + 0.6 * k, armLx: 0.2, armRx: 0.2, turnL: 0.6, turnR: 0.6, elbowL: 1.0 - 0.5 * k, elbowR: 1.0 - 0.5 * k };
+          default:
+            // Break down: hips sink over bent knees, arms open wide, eyes up. The fall takes it from here.
+            return { bend: -0.6 * k, lean: -0.15 * k, armL: 1.4 * k, armR: 1.4 * k, armLx: 0.3 + 0.45 * k, armRx: 0.3 + 0.45 * k, turnL: 0.3, turnR: 0.3, elbowL: 1.2 - 0.85 * k, elbowR: 1.2 - 0.85 * k, legL: 0.75, legR: 0.15, kneeL: 1.0, kneeR: 0.9 };
+        }
+      }
       case 'celebrate': {
+        // Jumping with the ball overhead: push off bent knees, pump the arms.
         const s = time - a.t0;
-        return { armL: 3.0, armR: 3.0, armLx: 0.45, armRx: 0.45, lift: Math.abs(Math.sin(s * 7)) * 0.5, twist: Math.sin(s * 3) * 0.4, lean: 0.1 };
+        const hop = Math.abs(Math.sin(s * 7));
+        const crouch = (1 - hop) ** 2;
+        const pump = 0.15 + 0.75 * crouch;
+        return { armL: 2.65, armR: 2.65, armLx: -0.55, armRx: -0.55, turnL: 0, turnR: 0, elbowL: pump, elbowR: pump, legL: 0.5 * crouch + 0.1, legR: 0.4 * crouch - 0.1, kneeL: 0.9 * crouch + 0.25, kneeR: 0.9 * crouch + 0.25, lift: hop * 0.5, twist: Math.sin(s * 3) * 0.4, lean: 0.05, bend: 0 };
       }
     }
   }
@@ -1089,6 +1357,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
 
   function envelope(a: Action, u: number) {
     if (a.kind === 'celebrate') return smooth(0, 0.08, u);
+    if (a.kind === 'tackle') return smooth(0, 0.5, u); // runs straight into the dive
     if (SHED_KINDS.has(a.kind)) return smooth(0, 0.1, u) * (1 - smooth(0.85, 1, u));
     return smooth(0, 0.18, u) * (1 - smooth(0.78, 1, u));
   }
@@ -1104,15 +1373,97 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     return Math.asin(Math.max(0, Math.min(0.95, (d / 2 - PAD_HALF) / SHOULDER)));
   }
 
-  function applyPose(c: Character, p: Pose) {
+  const sole = new THREE.Vector3();
+  /**
+   * How far the body has to move up (or down) to put its lower foot exactly on the turf, for the
+   * leg angles in `p` and however the body is tipped right now. 0 when standing straight.
+   */
+  function plantOffset(c: Character, p: Pose) {
+    let low = Infinity;
+    for (const [leg, shin, swing, knee] of [[c.legL, c.shinL, p.legL, p.kneeL], [c.legR, c.shinR, p.legR, p.kneeR]] as const) {
+      const hip = leg.position.y;
+      const thigh = shin ? -shin.position.y : hip;
+      const hang = (shin ? swing : swing - knee / 2) * c.stride;
+      const a = shin ? (swing - knee) * c.stride : hang;
+      const S = hip - thigh; // knee to sole
+      for (const fx of [-0.09, 0.2]) {
+        // Heel and toe of the shoe.
+        sole.set(thigh * Math.sin(hang) + S * Math.sin(a) + fx * Math.cos(a), hip - thigh * Math.cos(hang) - S * Math.cos(a) + fx * Math.sin(a), leg.position.z).applyEuler(c.body.rotation);
+        low = Math.min(low, sole.y);
+      }
+    }
+    return -low * c.body.scale.y;
+  }
+
+  /** Sets every joint. `planted` drops the hips so the lower foot is `lift` above the turf; without it `lift` moves the body as is. */
+  function applyPose(c: Character, p: Pose, planted = true) {
     c.body.rotation.set(p.roll, p.twist, p.lean);
     c.upper.rotation.set(p.bendSide ?? 0, 0, p.bend);
-    c.body.position.y = p.lift;
-    c.armL.rotation.set(p.armLx, 0, p.armL);
-    c.armR.rotation.set(-p.armRx, 0, p.armR);
-    c.legL.rotation.set(0, 0, p.legL);
-    c.legR.rotation.set(0, 0, p.legR);
+    // Model files with one-piece arms or legs swing them to where the bent limb's hand or foot
+    // would be, which is halfway through the bend.
+    const elbow = (fore: THREE.Object3D | undefined, bent: number) => {
+      if (fore) fore.rotation.z = bent;
+      return fore ? 0 : bent / 2;
+    };
+    const knee = (shin: THREE.Object3D | undefined, bent: number) => {
+      if (shin) shin.rotation.z = -bent * c.stride;
+      return shin ? 0 : -bent / 2;
+    };
+    // XZY: the turn happens about the arm's own length, before it is raised.
+    c.armL.rotation.set(p.armLx, -p.turnL, p.armL + elbow(c.foreL, p.elbowL), 'XZY');
+    c.armR.rotation.set(-p.armRx, p.turnR, p.armR + elbow(c.foreR, p.elbowR), 'XZY');
+    c.legL.rotation.set(0, 0, (p.legL + knee(c.shinL, p.kneeL)) * c.stride);
+    c.legR.rotation.set(0, 0, (p.legR + knee(c.shinR, p.kneeR)) * c.stride);
+    c.body.position.y = p.lift + (planted ? plantOffset(c, p) : 0);
   }
+
+  /**
+   * Running (or jogging) at `speed`, at the character's point in the stride. `backwards` (0-1)
+   * shortens the stride and sinks the hips for backpedalling.
+   * The leg coming forward folds at the knee and unfolds before it lands; the arms swing
+   * opposite with the elbows bent. Slowing down settles into the ready stance.
+   */
+  function runPose(c: Character, speed: number, backwards = 0): Pose {
+    const pace = Math.min(1, speed / 7) * (1 - 0.35 * backwards);
+    const s = Math.sin(c.phase);
+    const swing = pace * 0.9;
+    // 1 in the middle of a leg's forward swing, 0 while it's on the ground.
+    const fold = (ph: number) => Math.max(0, Math.cos(ph + 0.35)) ** 1.3;
+    const foldL = fold(c.phase);
+    const foldR = fold(c.phase + Math.PI);
+    const crouch = 0.35 * backwards;
+    const elbow = 0.3 + 1.25 * Math.min(1, speed / 5);
+    const run: Pose = {
+      bend: lerp(-0.1 * pace, -0.3, backwards),
+      lean: -Math.min(0.25, speed * 0.025) * (1 - backwards),
+      roll: 0,
+      twist: 0,
+      lift: 0,
+      armL: -s * swing * 0.85 - 0.1 * pace,
+      armR: s * swing * 0.85 - 0.1 * pace,
+      armLx: 0.12,
+      armRx: 0.12,
+      turnL: 0.3,
+      turnR: 0.3,
+      elbowL: elbow - s * 0.3 * pace,
+      elbowR: elbow + s * 0.3 * pace,
+      legL: s * swing + 0.12 + 0.3 * pace * foldL + crouch,
+      legR: -s * swing + 0.12 + 0.3 * pace * foldR + crouch,
+      kneeL: 0.25 + 1.7 * pace * foldL + crouch * 1.4,
+      kneeR: 0.25 + 1.7 * pace * foldR + crouch * 1.4,
+    };
+    // Between steps a runner is off the ground: the hips dip a little, not all the way down to
+    // where a stretched-out leg would reach the turf.
+    c.body.rotation.set(run.roll, run.twist, run.lean);
+    run.lift = Math.max(0, -plantOffset(c, run) - 0.06 - crouch * 0.4) + Math.abs(s) * 0.05 * Math.min(1, speed / 4);
+    return blend({ ...READY, bend: READY.bend + Math.sin(c.phase * 3 + freeT * 2) * 0.01 }, run, smooth(0.2, 2.2, speed));
+  }
+
+  /** Moves a stance weight toward where it should be; jumps straight there when scrubbing. */
+  const settle = (now: number, on: boolean, realDt: number) => {
+    const goal = on ? 1 : 0;
+    return realDt === 0 ? goal : now + Math.max(-realDt * 7, Math.min(realDt * 7, goal - now));
+  };
 
   const fallAxis = new THREE.Vector3();
   const COAST = 2.2; // how fast players pull up after the whistle (1/s)
@@ -1138,21 +1489,30 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
         c.root.position.set(r.x, 0, r.y);
         c.root.rotation.y = rag.heading + (r.yaw ?? 0);
         c.heading = rag.heading;
-        applyPose(c, {
-          bend: 0,
-          lean: 0,
-          roll: 0,
-          twist: 0,
-          lift: Math.sin(r.tilt) * 0.3 + (r.hop ?? 0),
+        const fallen: Pose = {
+          ...STAND,
           armL: r.armL,
           armR: r.armR,
-          armLx: r.spread,
-          armRx: r.spread,
+          armLx: r.armLx,
+          armRx: r.armRx,
+          turnL: r.turnL,
+          turnR: r.turnR,
+          elbowL: r.elbowL,
+          elbowR: r.elbowR,
           legL: r.legL,
           legR: r.legR,
-        });
+          kneeL: r.kneeL,
+          kneeR: r.kneeR,
+          bend: r.bend ?? 0,
+        };
+        // Playing (not scrubbing): the limbs and the tip of the body flow out of the last stride.
+        const hit = realDt > 0 && c.upright ? Math.min(1, (time - rag.t0) / 0.12) : 1;
+        applyPose(c, hit < 1 ? blend(c.upright!.pose, fallen, hit) : fallen);
+        // Buckled knees lower him at first; once he's over, his body lies on the turf.
+        c.body.position.y = c.body.position.y * Math.max(0, Math.cos(r.tilt)) + Math.sin(r.tilt) * 0.3 + (r.hop ?? 0);
         // Tip over toward the fall direction in his own frame, whatever way he's facing.
         c.body.quaternion.setFromAxisAngle(fallAxis.set(rag.fallZ, 0, -rag.fallX).normalize(), r.tilt);
+        if (hit < 1) c.body.quaternion.slerp(c.upright!.tilt, 1 - hit);
         (c.ring.material as THREE.MeshBasicMaterial).opacity = 0;
         continue;
       }
@@ -1187,36 +1547,55 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
       const backwards = (pa.side === 'off' ? vx : -vx) < -0.3 * speed;
       if (speed > 0.8) c.heading = backwards && speed < 6.5 ? natural + Math.atan2(-vy, Math.abs(vx)) * (pa.side === 'off' ? 0.3 : -0.3) : Math.atan2(-vy, vx);
       else if (engaged) c.heading = natural;
-      const aiming = (actionsFor.get(id) ?? []).find((act) => act.aim !== undefined && time >= act.t0 && time <= act.t1);
+      const mine = actionsFor.get(id) ?? [];
+      const aiming = mine.find((act) => act.aim !== undefined && act.kind !== 'cut' && time >= act.t0 && time <= act.t1);
       if (aiming) c.heading = aiming.aim!;
-      c.root.rotation.y = realDt === 0 ? c.heading : angleLerp(c.root.rotation.y, c.heading, Math.min(1, realDt * 12));
+      // A route cut holds the old line until the outside foot plants, then snaps round.
+      const cut = mine.find((act) => act.kind === 'cut' && time >= act.t0 && time <= act.t1);
+      if (cut) c.heading = (time - cut.t0) / (cut.t1 - cut.t0) < 0.42 ? cut.aim! : cut.turnTo!;
+      c.root.rotation.y = realDt === 0 ? c.heading : angleLerp(c.root.rotation.y, c.heading, Math.min(1, realDt * (cut ? 20 : 12)));
 
       // ---- base pose: run cycle, blocking stance, carrying the ball
-      c.phase += realDt * (4 + speed * 1.1) * (speed > 0.4 ? 1 : 0);
-      const swing = Math.min(1, speed / 7) * 0.9;
-      const s = Math.sin(c.phase);
-      const pose: Pose = {
-        bend: 0,
-        lean: -Math.min(0.25, speed * 0.025),
-        roll: 0,
-        twist: 0,
-        lift: Math.abs(s) * 0.08 * Math.min(1, speed / 4),
-        armL: -s * swing * 0.9,
-        armR: s * swing * 0.9,
-        armLx: 0.08,
-        armRx: 0.08,
-        legL: s * swing,
-        legR: -s * swing,
-      };
-      // Blocking (or being blocked): feet stay planted on their spot, and the player bends at
-      // the waist just far enough that his shoulders meet his opponent's, hands on the shoulders.
+      const backing = speed > 0.8 && Math.cos(Math.atan2(-vy, vx) - c.heading) < -0.3;
+      c.phase += realDt * (4 + speed * 1.1) * (speed > 0.4 ? 1 : 0) * (backing ? -1 : 1);
+      c.stance.back = settle(c.stance.back, backing, realDt);
+      c.pace = realDt === 0 ? speed : c.pace + Math.max(-realDt * 30, Math.min(realDt * 30, speed - c.pace));
+      let pose = runPose(c, c.pace, c.stance.back);
+      // Carrying it: tucked high under the right arm. In the pocket: both hands on it at the chest.
+      const passer = pa.slot === 'QB' && (speed < 5 || backing);
+      c.stance.carry = settle(c.stance.carry, carrierId === id && !passer, realDt);
+      c.stance.pocket = settle(c.stance.pocket, carrierId === id && passer, realDt);
+      if (c.stance.carry > 0) pose = blend(pose, { ...pose, ...TUCK, armR: TUCK.armR + pose.armR * 0.15 }, c.stance.carry);
+      if (c.stance.pocket > 0) pose = blend(pose, { ...pose, ...POCKET }, c.stance.pocket);
+      // Blocking (or being blocked): knees bent and feet planted wide on their spot, and the player
+      // bends at the waist just far enough that his shoulders meet his opponent's, hands on his
+      // chest with the elbows bent. Small chop steps keep the feet alive.
       const contact = engaged ? contactBend(id, pa, ma) : 0;
-      if (engaged) {
+      if (engaged) c.contact = contact;
+      c.stance.block = settle(c.stance.block, engaged, realDt);
+      if (c.stance.block > 0) {
         const jostle = Math.sin(time * 9 + c.phase) * 0.12;
+        const chop = Math.sin(time * 13 + c.phase);
         // Heads go to each player's own left so the big helmets slide past each other.
-        Object.assign(pose, { lean: 0, bend: -contact + jostle * 0.08, bendSide: -HEAD_SLIDE, armL: 1.25 + jostle, armR: 1.25 - jostle, armLx: 0.5, armRx: 0.5, legL: 0.38, legR: -0.32, lift: 0 });
+        const block: Pose = {
+          ...STAND,
+          bend: -c.contact + jostle * 0.08,
+          bendSide: -HEAD_SLIDE,
+          armL: 0.55 + c.contact * 0.7 + jostle * 1.5,
+          armR: 0.55 + c.contact * 0.7 - jostle * 1.5,
+          armLx: 0.4,
+          armRx: 0.4,
+          turnL: 0.5,
+          turnR: 0.5,
+          elbowL: 1.35 - jostle * 2.5,
+          elbowR: 1.35 + jostle * 2.5,
+          legL: 0.75 + 0.15 * chop,
+          legR: 0.05 - 0.15 * chop,
+          kneeL: 0.75 + 0.4 * Math.max(0, chop),
+          kneeR: 0.7 + 0.4 * Math.max(0, -chop),
+        };
+        pose = blend({ ...pose, bendSide: 0 }, block, c.stance.block);
       }
-      if (carrierId === id) Object.assign(pose, { armR: 0.55, armRx: -0.15 });
 
       // ---- actions layered on top, each faded in and out
       for (const act of actionsFor.get(id) ?? []) {
@@ -1224,6 +1603,8 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
         const u = (time - act.t0) / (act.t1 - act.t0);
         const w = envelope(act, u);
         const target = actionPose(act, u, time);
+        // Running moves leave the ball arm alone while he's carrying it.
+        if (c.stance.carry > 0.5 && (act.kind === 'cut' || act.kind === 'juke')) for (const k of ['armR', 'armRx', 'turnR', 'elbowR'] as const) delete target[k];
         if (SHED_KINDS.has(act.kind) && target.lean !== undefined) {
           // Hand fighting happens at the waist too. While still locked up, don't bend
           // further than shoulder contact (plus a little push), so bodies don't pass through.
@@ -1234,6 +1615,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
         for (const k of Object.keys(target) as (keyof Pose)[]) pose[k] = lerp(pose[k] ?? 0, target[k]!, w);
       }
       applyPose(c, pose);
+      c.upright = { pose, tilt: c.body.quaternion.clone() };
       const ringMat = c.ring.material as THREE.MeshBasicMaterial;
       const move = (actionsFor.get(id) ?? []).find((act) => time >= act.t0 && time <= act.t1 && (act.kind === 'swimStuffed' || act.kind === 'bullStuffed' || act.kind === 'swim' || act.kind === 'bull'));
       ringMat.color.copy(!move ? RING_PLAIN : move.kind.endsWith('Stuffed') ? RING_STUFFED : RING_WON);
@@ -1243,6 +1625,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     separateBodies(time);
     drawClashes(time);
     drawDizzy(time);
+    drawPuffs(time);
 
     // Ball: bouncing loose after an incompletion, in the carrier's hand, or the recorded flight.
     const loose = plan.looseBall && time >= plan.looseBall.t0 ? looseBallAt(plan.looseBall, time) : null;
@@ -1280,26 +1663,29 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
 
   /** Read back the joint angles a character is drawn with right now. */
   function currentPose(c: Character): Pose {
-    return {
+    const pose: Pose = {
       bend: c.upper.rotation.z,
+      bendSide: c.upper.rotation.x,
       roll: c.body.rotation.x,
       twist: c.body.rotation.y,
       lean: c.body.rotation.z,
-      lift: c.body.position.y,
+      lift: 0,
       armLx: c.armL.rotation.x,
       armL: c.armL.rotation.z,
       armRx: -c.armR.rotation.x,
       armR: c.armR.rotation.z,
-      legL: c.legL.rotation.z,
-      legR: c.legR.rotation.z,
+      turnL: -c.armL.rotation.y,
+      turnR: c.armR.rotation.y,
+      elbowL: c.foreL?.rotation.z ?? 0,
+      elbowR: c.foreR?.rotation.z ?? 0,
+      legL: c.legL.rotation.z / c.stride,
+      legR: c.legR.rotation.z / c.stride,
+      kneeL: -(c.shinL?.rotation.z ?? 0) / c.stride,
+      kneeR: -(c.shinR?.rotation.z ?? 0) / c.stride,
     };
+    pose.lift = c.body.position.y - plantOffset(c, pose);
+    return pose;
   }
-
-  const blend = (a: Pose, b: Pose, k: number): Pose => {
-    const out = { ...a };
-    for (const key of Object.keys(a) as (keyof Pose)[]) out[key] = lerp(a[key] ?? 0, b[key] ?? 0, k);
-    return out;
-  };
 
   /** Players getting up, jogging and turning on their own, between plays. */
   function updateFree(realDt: number) {
@@ -1311,7 +1697,16 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
       if (el < m.getUp) {
         // Pick yourself up off the turf.
         allThere = false;
-        applyPose(c, blend(m.from, STAND, ease(Math.max(0, el) / m.getUp)));
+        const k = ease(Math.max(0, el) / m.getUp);
+        const rise = blend(m.from, STAND, k);
+        // Gather the feet underneath and push up through the knees and hands.
+        const push = Math.sin(Math.PI * k);
+        rise.legL += 1.1 * push;
+        rise.legR += 0.6 * push;
+        rise.kneeL += 1.5 * push;
+        rise.kneeR += 1.4 * push;
+        rise.bend -= 0.5 * push;
+        applyPose(c, rise);
         c.root.position.set(m.sx, 0, m.sz);
         continue;
       }
@@ -1328,30 +1723,17 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
       else if (u >= 1) c.heading = m.face;
       c.root.rotation.y = angleLerp(c.root.rotation.y, c.heading, Math.min(1, realDt * 8));
       c.phase += realDt * (4 + speed * 1.1) * (speed > 0.4 ? 1 : 0);
-      const swing = Math.min(1, speed / 7) * 0.9;
-      const s = Math.sin(c.phase);
-      let pose: Pose = {
-        bend: 0,
-        lean: -Math.min(0.25, speed * 0.025),
-        roll: 0,
-        twist: 0,
-        lift: Math.abs(s) * 0.08 * Math.min(1, speed / 4),
-        armL: -s * swing * 0.9,
-        armR: s * swing * 0.9,
-        armLx: 0.08,
-        armRx: 0.08,
-        legL: s * swing,
-        legR: -s * swing,
-      };
+      let pose = runPose(c, speed);
       if (el < m.getUp + 0.25 && m.getUp > 0) pose = blend(STAND, pose, (el - m.getUp) / 0.25);
       if (u >= 1) {
-        const settle = Math.min(1, (el - m.getUp - travel) / 0.4);
+        const arrived = Math.min(1, (el - m.getUp - travel) / 0.4);
         // In the huddle: bent over, hands on knees, a little bob. Breaking it: set in a stance.
+        const bob = Math.sin(freeT * 2 + c.phase) * 0.03;
         const target: Pose =
           freeKind === 'huddle'
-            ? { ...STAND, lean: -0.45 + Math.sin(freeT * 2 + c.phase) * 0.03, armL: 0.55, armR: 0.55, armLx: 0.2, armRx: 0.2, legL: 0.12, legR: -0.12 }
-            : { ...STAND, lean: -0.25, armL: 0.35, armR: 0.35, legL: 0.25, legR: -0.25 };
-        pose = blend(pose, target, settle);
+            ? { ...STAND, bend: -0.85 + bob, armL: 0.95, armR: 0.95, armLx: 0.05, armRx: 0.05, elbowL: 0.35, elbowR: 0.35, legL: 0.75, legR: 0.6, kneeL: 1.05 - bob, kneeR: 1.05 - bob }
+            : READY;
+        pose = blend(pose, target, arrived);
       }
       applyPose(c, pose);
       (c.ring.material as THREE.MeshBasicMaterial).opacity = 0;
@@ -1423,11 +1805,23 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
       if (!sp.visible) return;
       const d = chars.get(cl.defender)!.root;
       const b = cl.blocker ? chars.get(cl.blocker)!.root : null;
-      const x = b ? (d.position.x + b.position.x) / 2 : d.position.x + Math.cos(d.rotation.y) * 0.6;
-      const z = b ? (d.position.z + b.position.z) / 2 : d.position.z - Math.sin(d.rotation.y) * 0.6;
+      let x = b ? (d.position.x + b.position.x) / 2 : d.position.x + Math.cos(d.rotation.y) * 0.6;
+      let z = b ? (d.position.z + b.position.z) / 2 : d.position.z - Math.sin(d.rotation.y) * 0.6;
+      if (cl.big && b) {
+        // A hit stays where it happened, at arm's length from the runner, while the bodies fly.
+        const fd = frameMaps[Math.max(0, Math.min(lastIdx, Math.round(cl.t / dt)))];
+        const rp = fd.get(cl.blocker!);
+        const dp = fd.get(cl.defender);
+        if (rp && dp) {
+          const gap = Math.hypot(dp.x - rp.x, dp.y - rp.y) || 1;
+          const reach = Math.min(gap / 2, 0.75);
+          x = rp.x + ((dp.x - rp.x) / gap) * reach;
+          z = rp.y + ((dp.y - rp.y) / gap) * reach;
+        }
+      }
       const f = Math.max(0, age) / CLASH_LEN;
-      const size = (cl.won ? 1.6 : 1.1) * (0.35 + 0.65 * ease(f * 1.8));
-      sp.position.set(x, 1.45 + f * 0.3, z);
+      const size = (cl.big ? 2.3 : cl.won ? 1.6 : 1.1) * (0.35 + 0.65 * ease(f * 1.8));
+      sp.position.set(x, (cl.big ? 1.1 : 1.45) + f * 0.3, z);
       sp.scale.set(size, size, 1);
       sp.material.rotation = (cl.won ? 1 : -1) * f * 1.2;
       sp.material.opacity = 1 - f * f;
@@ -1474,6 +1868,65 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
         const ang = time * 5 + (k * Math.PI * 2) / 3;
         sp.position.set(headPos.x + Math.cos(ang) * 0.45, headPos.y + 0.45 + Math.sin(time * 7 + k) * 0.06, headPos.z + Math.sin(ang) * 0.45);
         sp.material.opacity = Math.min(1, age * 3);
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------- turf puffs
+  // A little spray of turf where a player plants hard (cuts, jukes, trucks), so the change of
+  // direction reads even from the broadcast camera.
+  function dustTexture() {
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = 64;
+    const g = cv.getContext('2d')!;
+    const grad = g.createRadialGradient(32, 32, 2, 32, 32, 30);
+    grad.addColorStop(0, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.55, 'rgba(255,255,255,0.7)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 64, 64);
+    return new THREE.CanvasTexture(cv);
+  }
+  const dustTex = dustTexture();
+  const PUFF_LEN = 0.45;
+  const PUFF_BITS = 4;
+  type PuffDraw = { t: number; x: number; z: number; dx: number; dz: number; bits: THREE.Sprite[] };
+  let puffDraws: PuffDraw[] = [];
+  function buildPuffs() {
+    for (const pd of puffDraws)
+      for (const sp of pd.bits) {
+        scene.remove(sp);
+        sp.material.dispose();
+      }
+    puffDraws = plan.puffs.flatMap((pf) => {
+      const at = frameMaps[Math.max(0, Math.min(lastIdx, Math.round(pf.t / dt)))]?.get(pf.id);
+      if (!at) return [];
+      const bits = Array.from({ length: PUFF_BITS }, () => {
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: dustTex, color: 0xf4eedc, transparent: true, depthWrite: false }));
+        sp.visible = false;
+        scene.add(sp);
+        return sp;
+      });
+      return [{ t: pf.t, x: at.x, z: at.y, dx: pf.dx, dz: pf.dy, bits }];
+    });
+  }
+  function drawPuffs(time: number) {
+    for (const pd of puffDraws) {
+      const age = time - pd.t;
+      const on = age >= 0 && age <= PUFF_LEN;
+      pd.bits.forEach((sp, k) => {
+        sp.visible = on;
+        if (!on) return;
+        const f = age / PUFF_LEN;
+        // Kicked on along the old line and fanned out a little to each side.
+        const spread = (k - (PUFF_BITS - 1) / 2) * 0.45;
+        const out = 0.2 + 0.8 * ease(f) * (0.7 + 0.15 * k);
+        const sx = pd.dx * Math.cos(spread) - pd.dz * Math.sin(spread);
+        const sz = pd.dx * Math.sin(spread) + pd.dz * Math.cos(spread);
+        sp.position.set(pd.x + sx * out, 0.12 + 0.35 * Math.sin(Math.PI * Math.min(1, f * 1.3)) * (0.6 + 0.2 * k), pd.z + sz * out);
+        const size = 0.45 + 0.8 * ease(f);
+        sp.scale.set(size, size, 1);
+        sp.material.opacity = (1 - f) ** 1.3;
       });
     }
   }
@@ -1571,7 +2024,10 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   }
 
   function updateCamera(realDt: number, snap: boolean) {
-    const focus = ball.position;
+    // Test hook: `overlay.focus = 'X'` points the camera at that player (id or slot) instead of the ball.
+    const want = (overlay as unknown as { focus?: string }).focus;
+    const fid = want ? ids.find((i) => i === want || i.endsWith('-' + want)) : undefined;
+    const focus = fid && chars.get(fid) ? chars.get(fid)!.root.position : ball.position;
     const camMode = camSel.value as CameraMode;
     const pos = new THREE.Vector3();
     const look = new THREE.Vector3();
@@ -1593,10 +2049,13 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
           look.set(focus.x + 2, 1, focus.z);
           pos.set(focus.x - 9, 5, focus.z + 6);
           break;
-        case 'closeup':
+        case 'closeup': {
+          // Test hook: `overlay.camOffset = [x, y, z]` moves the close-up camera around the focus.
+          const [ox, oy, oz] = (overlay as unknown as { camOffset?: number[] }).camOffset ?? [-3, 5.5, 10];
           look.set(focus.x, 0.9, focus.z);
-          pos.set(focus.x - 3, 5.5, focus.z + 10);
+          pos.set(focus.x + ox, oy, focus.z + oz);
           break;
+        }
         case 'overhead':
           look.set(focus.x + 4, 0, F.width / 2);
           pos.set(focus.x + 4, 52, F.width / 2 + 0.01);
@@ -1635,7 +2094,8 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
 
   let gamePaused = false;
   function loop(now: number) {
-    const realDt = Math.min(0.1, (now - last) / 1000);
+    // The first frame's timestamp can be a hair older than `last`; time never runs backwards.
+    const realDt = Math.max(0, Math.min(0.1, (now - last) / 1000));
     last = now;
     if (mode === 'play' && playing && !gamePaused) {
       const prevT = t;
@@ -1776,6 +2236,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     scrub.max = String(total);
     buildClashes();
     buildDizzy();
+    buildPuffs();
     setHud(o.hud ?? opts.hud);
 
     // Fresh players for anyone new (or whose side changed); drop anyone not in this play.
