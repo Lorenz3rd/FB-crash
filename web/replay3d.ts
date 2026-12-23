@@ -910,6 +910,23 @@ function keyed(u: number, keys: [number, Partial<Pose>][]): Partial<Pose> {
   return out;
 }
 
+/** The same move done to the other side: left and right swapped, sideways angles flipped. */
+function mirror(p: Partial<Pose>, arms = true): Partial<Pose> {
+  const out: Partial<Pose> = {};
+  for (const [k, v] of Object.entries(p) as [keyof Pose, number][]) {
+    const side = /^(arm|turn|elbow|leg|knee)(L|R)(x?)$/.exec(k);
+    if (side && (arms || /^(leg|knee)/.test(k))) out[`${side[1]}${side[2] === 'L' ? 'R' : 'L'}${side[3]}` as keyof Pose] = v;
+    else out[k] = k === 'roll' || k === 'twist' || k === 'bendSide' ? -v : v;
+  }
+  return out;
+}
+
+/** Keyframes written for a move to the player's right (dir > 0), mirrored for the left. */
+function sided(u: number, dir: number, keys: [number, Partial<Pose>][], arms = true): Partial<Pose> {
+  const pose = keyed(u, keys);
+  return dir > 0 ? pose : mirror(pose, arms);
+}
+
 /** A player moving on their own between plays (to the huddle, or from it to the line). */
 interface Mover {
   sx: number;
@@ -936,7 +953,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   let frames: Frame[] = [];
   let dt = 0.05;
   let duration = 0;
-  let plan: Choreography = { total: 0, actions: [], ragdolls: new Map(), endVel: new Map(), carriers: [], clashes: [] };
+  let plan: Choreography = { total: 0, actions: [], ragdolls: new Map(), endVel: new Map(), carriers: [], clashes: [], puffs: [] };
   let total = 0;
   let actionsFor = new Map<string, Action[]>();
   let frameMaps: Map<string, FramePlayer>[] = [];
@@ -1173,32 +1190,63 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
           lift: jump * Math.sin(Math.PI * smooth(0.12, 0.92, u)),
         };
       }
-      case 'juke': {
-        // Sink on the outside foot, then drive off it: that knee loads while the other one lifts.
-        const [plant, free] = a.dir > 0 ? (['L', 'R'] as const) : (['R', 'L'] as const);
-        const load = Math.sin(Math.PI * Math.min(1, u * 1.5));
-        const step = Math.sin(Math.PI * Math.max(0, u - 0.25) / 0.75);
-        return {
-          roll: a.dir * 0.4 * arc,
-          twist: a.dir * 0.7 * Math.sin(2 * Math.PI * u),
-          bend: -0.35 * arc,
-          armLx: 0.95 * arc,
-          elbowL: 0.7,
-          [`leg${plant}`]: 0.55 * load,
-          [`knee${plant}`]: 0.2 + 1.0 * load,
-          [`leg${free}`]: 0.85 * step,
-          [`knee${free}`]: 0.3 + 1.1 * step,
-        } as Partial<Pose>;
+      case 'cut': {
+        // Route break: gather, plant the outside foot with the hips sunk and the body leaning
+        // into the turn, then drive out of it with the inside knee up and the arms pumping.
+        // (Facing snaps to the new direction at the plant; see updatePlay.)
+        return sided(u, a.dir, [
+          [0, { bend: -0.12, roll: 0, twist: 0, bendSide: 0, legL: 0.3, kneeL: 0.6, legR: -0.2, kneeR: 0.9, armL: -0.3, armLx: 0.12, elbowL: 1.4, armR: 0.4, armRx: 0.12, elbowR: 1.4 }],
+          [0.42, { bend: -0.5, roll: 0.32, twist: -0.3, bendSide: 0.22, legL: 0.5, kneeL: 1.45, legR: -0.2, kneeR: 1.05, armL: 0.95, armLx: 0.3, elbowL: 1.55, armR: -0.65, armRx: 0.25, elbowR: 1.2 }],
+          [0.68, { bend: -0.32, roll: 0.18, twist: -0.08, bendSide: 0.1, legL: -0.5, kneeL: 0.35, legR: 1.15, kneeR: 1.75, armL: 1.0, armLx: 0.15, elbowL: 1.45, armR: -0.75, armRx: 0.15, elbowR: 1.1 }],
+          [1, { bend: -0.12, roll: 0, twist: 0, bendSide: 0, legL: 0.2, kneeL: 0.7, legR: 0.2, kneeR: 0.7, armL: 0.1, armLx: 0.12, elbowL: 1.3, armR: 0.1, armRx: 0.12, elbowR: 1.3 }],
+        ]);
       }
-      case 'whiff': {
-        // Dives with both arms out, and they close on air.
-        const dive = Math.sin(Math.PI * Math.min(1, u * 1.5));
-        const grab = smooth(0.25, 0.5, u);
-        return { lean: -1.05 * dive, armL: 1.7, armR: 1.7, armLx: 0.5 * (1 - grab), armRx: 0.5 * (1 - grab), turnL: 0.9 * grab, turnR: 0.9 * grab, elbowL: 0.2 + 1.2 * grab, elbowR: 0.2 + 1.2 * grab, roll: -a.dir * 0.35 * arc, legL: -0.5 * dive, legR: 0.35 * dive, kneeL: 0.3 + 0.3 * dive, kneeR: 0.4 + 0.6 * dive };
-      }
+      case 'juke':
+        // Jab step: stab the far foot out and sell it with the head and shoulders (u = 0.22),
+        // push off that foot hard the other way with the free knee driving across (u = 0.42),
+        // and gather. The ball stays tucked; the free arm flings out for balance.
+        return sided(
+          u,
+          a.dir,
+          [
+            [0, { bend: -0.15, roll: 0, twist: 0, bendSide: 0, legL: 0.3, kneeL: 0.6, legR: 0.1, kneeR: 0.6, armL: 0.2, armLx: 0.15, turnL: 0.3, elbowL: 1.3 }],
+            [0.22, { bend: -0.42, roll: -0.42, twist: 0.5, bendSide: -0.32, legL: 0.65, kneeL: 1.4, legR: -0.15, kneeR: 0.8, armL: 0.5, armLx: 1.05, turnL: 0, elbowL: 0.6 }],
+            [0.42, { bend: -0.35, roll: 0.52, twist: -0.6, bendSide: 0.38, legL: -0.5, kneeL: 0.3, legR: 1.05, kneeR: 1.65, armL: 1.3, armLx: 0.3, turnL: 0.6, elbowL: 1.3 }],
+            [0.7, { bend: -0.25, roll: 0.25, twist: -0.2, bendSide: 0.15, legL: 0.8, kneeL: 1.3, legR: -0.3, kneeR: 0.6, armL: 0.5, armLx: 0.6, turnL: 0.3, elbowL: 1.1 }],
+            [1, { bend: -0.12, roll: 0, twist: 0, bendSide: 0, legL: 0.2, kneeL: 0.6, legR: 0.2, kneeR: 0.6, armL: 0.2, armLx: 0.15, turnL: 0.3, elbowL: 1.3 }],
+          ],
+          false,
+        );
+      case 'whiff':
+        // Bites on the jab: lunges that way with both arms out, they close on air, then he
+        // twists to look back at the runner going past and stumbles on crossed feet.
+        return sided(u, a.dir, [
+          [0, { lean: 0, bend: -0.3, roll: 0, twist: 0, armL: 0.8, armR: 0.8, armLx: 0.4, armRx: 0.4, turnL: 0.3, turnR: 0.3, elbowL: 1.0, elbowR: 1.0, legL: 0.6, kneeL: 0.9, legR: 0.2, kneeR: 0.9 }],
+          [0.3, { lean: -0.5, bend: -0.5, roll: 0.38, twist: -0.2, armL: 1.6, armR: 1.7, armLx: 0.65, armRx: 0.65, turnL: 0.3, turnR: 0.3, elbowL: 0.25, elbowR: 0.2, legL: 0.95, kneeL: 1.25, legR: -0.5, kneeR: 0.3 }],
+          [0.45, { lean: -0.55, bend: -0.55, roll: 0.42, twist: -0.1, armL: 1.5, armR: 1.5, armLx: -0.1, armRx: -0.1, turnL: 1.2, turnR: 1.2, elbowL: 1.55, elbowR: 1.55, legL: 0.9, kneeL: 1.3, legR: -0.5, kneeR: 0.4 }],
+          [0.7, { lean: -0.2, bend: -0.4, roll: 0.1, twist: 0.95, armL: 1.2, armR: 0.3, armLx: 0.9, armRx: 0.7, turnL: 0, turnR: 0, elbowL: 0.4, elbowR: 0.8, legL: 0.2, kneeL: 1.45, legR: 0.75, kneeR: 1.0 }],
+          [1, { lean: 0, bend: -0.25, roll: 0, twist: 0.3, armL: 0.5, armR: 0.4, armLx: 0.3, armRx: 0.3, turnL: 0.3, turnR: 0.3, elbowL: 1.0, elbowR: 1.0, legL: 0.5, kneeL: 0.9, legR: 0.2, kneeR: 0.8 }],
+        ]);
       case 'truck':
-        // Shoulder down behind a raised forearm; the legs keep pumping.
-        return { lean: -0.3, bend: -0.6, armL: 1.15, armLx: 0.45, turnL: 0.9, elbowL: 1.7, roll: 0.2 * arc };
+        if (a.dir > 0)
+          // Tackler on the ball side: tuck it tight, drop the hips and drive that shoulder
+          // into him at contact (u = 0.44), free arm pumping, knees high.
+          return keyed(u, [
+            [0, { bend: -0.15, lean: -0.1, twist: 0, roll: 0, armL: 0.3, armLx: 0.15, turnL: 0.6, elbowL: 1.4, legL: 0.3, kneeL: 0.6, legR: 0.1, kneeR: 0.6 }],
+            [0.3, { bend: -0.8, lean: -0.25, twist: 0.3, roll: -0.1, armL: -0.5, armLx: 0.2, turnL: 0.4, elbowL: 1.5, legL: 0.95, kneeL: 1.5, legR: -0.35, kneeR: 0.6 }],
+            [0.44, { bend: -0.7, lean: -0.3, twist: 0.6, roll: 0.25, armL: 1.2, armLx: 0.35, turnL: 0.6, elbowL: 1.6, legL: -0.4, kneeL: 0.4, legR: 1.05, kneeR: 1.6 }],
+            [0.65, { bend: -0.5, lean: -0.25, twist: 0.3, roll: 0.1, armL: -0.4, armLx: 0.2, turnL: 0.4, elbowL: 1.4, legL: 1.0, kneeL: 1.6, legR: -0.45, kneeR: 0.5 }],
+            [1, { bend: -0.15, lean: -0.1, twist: 0, roll: 0, armL: 0.3, armLx: 0.15, turnL: 0.6, elbowL: 1.4, legL: 0.3, kneeL: 0.6, legR: 0.1, kneeR: 0.6 }],
+          ]);
+        // Tackler on the free side: gather, drop the hips and load the free arm (u = 0.3),
+        // stiff-arm punch straight out into him at contact (u = 0.44) with the knee driving.
+        return keyed(u, [
+          [0, { bend: -0.15, lean: -0.1, twist: 0, armL: 0.3, armLx: 0.15, turnL: 0.6, elbowL: 1.4, legL: 0.3, kneeL: 0.6, legR: 0.1, kneeR: 0.6 }],
+          [0.3, { bend: -0.75, lean: -0.25, twist: -0.35, armL: 0.8, armLx: 0.25, turnL: 0.9, elbowL: 2.0, legL: 0.95, kneeL: 1.5, legR: -0.35, kneeR: 0.6 }],
+          [0.44, { bend: -0.55, lean: -0.3, twist: -0.6, armL: 1.6, armLx: 0.05, turnL: 0.1, elbowL: 0.05, legL: -0.4, kneeL: 0.4, legR: 1.0, kneeR: 1.6 }],
+          [0.65, { bend: -0.45, lean: -0.25, twist: -0.35, armL: 1.4, armLx: 0.1, turnL: 0.2, elbowL: 0.25, legL: 1.0, kneeL: 1.6, legR: -0.45, kneeR: 0.5 }],
+          [1, { bend: -0.15, lean: -0.1, twist: 0, armL: 0.3, armLx: 0.15, turnL: 0.6, elbowL: 1.4, legL: 0.3, kneeL: 0.6, legR: 0.1, kneeR: 0.6 }],
+        ]);
       case 'trucked':
         return { lean: 0.8 * arc, armL: -0.6, armR: -0.6, armLx: 1.3 * arc, armRx: 1.3 * arc, turnL: 0, turnR: 0, elbowL: 0.6, elbowR: 0.5, legL: 0.75 * arc, legR: -0.1 * arc, kneeL: 0.9 * arc, kneeR: 0.8 * arc };
       case 'swim': {
@@ -1272,9 +1320,23 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
         // Spun off balance: arms grab at nothing and the feet cross over.
         return { twist: a.dir * 1.3 * arc, lean: 0.4 * arc, armL: 1.0, armR: 0.5, armLx: 0.8 * arc, armRx: 0.8 * arc, elbowL: 0.6, elbowR: 0.8, roll: a.dir * 0.35 * arc, legL: 0.55 * arc, legR: -0.2 * arc, kneeL: 0.8 * arc + 0.2, kneeR: 0.7 * arc + 0.2 };
       case 'tackle': {
-        // Break down: hips sink over bent knees, arms open wide, eyes up. The dive takes it from here.
         const k = smooth(0, 1, u);
-        return { bend: -0.6 * k, lean: -0.15 * k, armL: 1.4 * k, armR: 1.4 * k, armLx: 0.3 + 0.45 * k, armRx: 0.3 + 0.45 * k, turnL: 0.3, turnR: 0.3, elbowL: 1.2 - 0.85 * k, elbowR: 1.2 - 0.85 * k, legL: 0.75, legR: 0.15, kneeL: 1.0, kneeR: 0.9 };
+        switch (a.style) {
+          case 'dive':
+            // Load deep on the front knee, arms reaching out ahead for the legs.
+            return { bend: -0.8 * k, lean: -0.35 * k, armL: 1.2 + 1.0 * k, armR: 1.2 + 1.0 * k, armLx: 0.3, armRx: 0.3, turnL: 0.2, turnR: 0.2, elbowL: 1.0 - 0.85 * k, elbowR: 1.0 - 0.85 * k, legL: 1.0, legR: -0.5 * k, kneeL: 1.45, kneeR: 0.5 };
+          case 'hit': {
+            // Shoulder dropped and turned in, near forearm cocked tight, far arm opening to wrap.
+            const hit = { bend: -0.7 * k, lean: -0.2 * k, twist: -0.4 * k, armL: 0.6, armLx: 0.3, turnL: 1.0, elbowL: 1.9, armR: 1.3 * k, armRx: 0.6, turnR: 0.3, elbowR: 1.8 - 1.2 * k, legL: 0.85, legR: -0.2, kneeL: 1.2, kneeR: 0.8 };
+            return a.dir > 0 ? hit : mirror(hit);
+          }
+          case 'drag':
+            // Running him down from behind: both hands reach up for his shoulders.
+            return { bend: -0.2 * k, armL: 1.5 + 0.6 * k, armR: 1.5 + 0.6 * k, armLx: 0.2, armRx: 0.2, turnL: 0.6, turnR: 0.6, elbowL: 1.0 - 0.5 * k, elbowR: 1.0 - 0.5 * k };
+          default:
+            // Break down: hips sink over bent knees, arms open wide, eyes up. The fall takes it from here.
+            return { bend: -0.6 * k, lean: -0.15 * k, armL: 1.4 * k, armR: 1.4 * k, armLx: 0.3 + 0.45 * k, armRx: 0.3 + 0.45 * k, turnL: 0.3, turnR: 0.3, elbowL: 1.2 - 0.85 * k, elbowR: 1.2 - 0.85 * k, legL: 0.75, legR: 0.15, kneeL: 1.0, kneeR: 0.9 };
+        }
       }
       case 'kick': {
         // Plant, cock the right leg back with the knee bent, snap it through the ball and follow through high.
@@ -1468,6 +1530,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
           legR: r.legR,
           kneeL: r.kneeL,
           kneeR: r.kneeR,
+          bend: r.bend ?? 0,
         };
         // Playing (not scrubbing): the limbs and the tip of the body flow out of the last stride.
         const hit = realDt > 0 && c.upright ? Math.min(1, (time - rag.t0) / 0.12) : 1;
@@ -1511,9 +1574,13 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
       const backwards = (pa.side === 'off' ? vx : -vx) < -0.3 * speed;
       if (speed > 0.8) c.heading = backwards && speed < 6.5 ? natural + Math.atan2(-vy, Math.abs(vx)) * (pa.side === 'off' ? 0.3 : -0.3) : Math.atan2(-vy, vx);
       else if (engaged) c.heading = natural;
-      const aiming = (actionsFor.get(id) ?? []).find((act) => act.aim !== undefined && time >= act.t0 && time <= act.t1);
+      const mine = actionsFor.get(id) ?? [];
+      const aiming = mine.find((act) => act.aim !== undefined && act.kind !== 'cut' && time >= act.t0 && time <= act.t1);
       if (aiming) c.heading = aiming.aim!;
-      c.root.rotation.y = realDt === 0 ? c.heading : angleLerp(c.root.rotation.y, c.heading, Math.min(1, realDt * 12));
+      // A route cut holds the old line until the outside foot plants, then snaps round.
+      const cut = mine.find((act) => act.kind === 'cut' && time >= act.t0 && time <= act.t1);
+      if (cut) c.heading = (time - cut.t0) / (cut.t1 - cut.t0) < 0.42 ? cut.aim! : cut.turnTo!;
+      c.root.rotation.y = realDt === 0 ? c.heading : angleLerp(c.root.rotation.y, c.heading, Math.min(1, realDt * (cut ? 20 : 12)));
 
       // ---- base pose: run cycle, blocking stance, carrying the ball
       const backing = speed > 0.8 && Math.cos(Math.atan2(-vy, vx) - c.heading) < -0.3;
@@ -1563,6 +1630,8 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
         const u = (time - act.t0) / (act.t1 - act.t0);
         const w = envelope(act, u);
         const target = actionPose(act, u, time);
+        // Running moves leave the ball arm alone while he's carrying it.
+        if (c.stance.carry > 0.5 && (act.kind === 'cut' || act.kind === 'juke')) for (const k of ['armR', 'armRx', 'turnR', 'elbowR'] as const) delete target[k];
         if (SHED_KINDS.has(act.kind) && target.lean !== undefined) {
           // Hand fighting happens at the waist too. While still locked up, don't bend
           // further than shoulder contact (plus a little push), so bodies don't pass through.
@@ -1583,6 +1652,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     separateBodies(time);
     drawClashes(time);
     drawDizzy(time);
+    drawPuffs(time);
 
     // Ball: bouncing loose after an incompletion, in the carrier's hand, or the recorded flight.
     const loose = plan.looseBall && time >= plan.looseBall.t0 ? looseBallAt(plan.looseBall, time) : null;
@@ -1765,11 +1835,23 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
       if (!sp.visible) return;
       const d = chars.get(cl.defender)!.root;
       const b = cl.blocker ? chars.get(cl.blocker)!.root : null;
-      const x = b ? (d.position.x + b.position.x) / 2 : d.position.x + Math.cos(d.rotation.y) * 0.6;
-      const z = b ? (d.position.z + b.position.z) / 2 : d.position.z - Math.sin(d.rotation.y) * 0.6;
+      let x = b ? (d.position.x + b.position.x) / 2 : d.position.x + Math.cos(d.rotation.y) * 0.6;
+      let z = b ? (d.position.z + b.position.z) / 2 : d.position.z - Math.sin(d.rotation.y) * 0.6;
+      if (cl.big && b) {
+        // A hit stays where it happened, at arm's length from the runner, while the bodies fly.
+        const fd = frameMaps[Math.max(0, Math.min(lastIdx, Math.round(cl.t / dt)))];
+        const rp = fd.get(cl.blocker!);
+        const dp = fd.get(cl.defender);
+        if (rp && dp) {
+          const gap = Math.hypot(dp.x - rp.x, dp.y - rp.y) || 1;
+          const reach = Math.min(gap / 2, 0.75);
+          x = rp.x + ((dp.x - rp.x) / gap) * reach;
+          z = rp.y + ((dp.y - rp.y) / gap) * reach;
+        }
+      }
       const f = Math.max(0, age) / CLASH_LEN;
-      const size = (cl.won ? 1.6 : 1.1) * (0.35 + 0.65 * ease(f * 1.8));
-      sp.position.set(x, 1.45 + f * 0.3, z);
+      const size = (cl.big ? 2.3 : cl.won ? 1.6 : 1.1) * (0.35 + 0.65 * ease(f * 1.8));
+      sp.position.set(x, (cl.big ? 1.1 : 1.45) + f * 0.3, z);
       sp.scale.set(size, size, 1);
       sp.material.rotation = (cl.won ? 1 : -1) * f * 1.2;
       sp.material.opacity = 1 - f * f;
@@ -1816,6 +1898,65 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
         const ang = time * 5 + (k * Math.PI * 2) / 3;
         sp.position.set(headPos.x + Math.cos(ang) * 0.45, headPos.y + 0.45 + Math.sin(time * 7 + k) * 0.06, headPos.z + Math.sin(ang) * 0.45);
         sp.material.opacity = Math.min(1, age * 3);
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------- turf puffs
+  // A little spray of turf where a player plants hard (cuts, jukes, trucks), so the change of
+  // direction reads even from the broadcast camera.
+  function dustTexture() {
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = 64;
+    const g = cv.getContext('2d')!;
+    const grad = g.createRadialGradient(32, 32, 2, 32, 32, 30);
+    grad.addColorStop(0, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.55, 'rgba(255,255,255,0.7)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 64, 64);
+    return new THREE.CanvasTexture(cv);
+  }
+  const dustTex = dustTexture();
+  const PUFF_LEN = 0.45;
+  const PUFF_BITS = 4;
+  type PuffDraw = { t: number; x: number; z: number; dx: number; dz: number; bits: THREE.Sprite[] };
+  let puffDraws: PuffDraw[] = [];
+  function buildPuffs() {
+    for (const pd of puffDraws)
+      for (const sp of pd.bits) {
+        scene.remove(sp);
+        sp.material.dispose();
+      }
+    puffDraws = plan.puffs.flatMap((pf) => {
+      const at = frameMaps[Math.max(0, Math.min(lastIdx, Math.round(pf.t / dt)))]?.get(pf.id);
+      if (!at) return [];
+      const bits = Array.from({ length: PUFF_BITS }, () => {
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: dustTex, color: 0xf4eedc, transparent: true, depthWrite: false }));
+        sp.visible = false;
+        scene.add(sp);
+        return sp;
+      });
+      return [{ t: pf.t, x: at.x, z: at.y, dx: pf.dx, dz: pf.dy, bits }];
+    });
+  }
+  function drawPuffs(time: number) {
+    for (const pd of puffDraws) {
+      const age = time - pd.t;
+      const on = age >= 0 && age <= PUFF_LEN;
+      pd.bits.forEach((sp, k) => {
+        sp.visible = on;
+        if (!on) return;
+        const f = age / PUFF_LEN;
+        // Kicked on along the old line and fanned out a little to each side.
+        const spread = (k - (PUFF_BITS - 1) / 2) * 0.45;
+        const out = 0.2 + 0.8 * ease(f) * (0.7 + 0.15 * k);
+        const sx = pd.dx * Math.cos(spread) - pd.dz * Math.sin(spread);
+        const sz = pd.dx * Math.sin(spread) + pd.dz * Math.cos(spread);
+        sp.position.set(pd.x + sx * out, 0.12 + 0.35 * Math.sin(Math.PI * Math.min(1, f * 1.3)) * (0.6 + 0.2 * k), pd.z + sz * out);
+        const size = 0.45 + 0.8 * ease(f);
+        sp.scale.set(size, size, 1);
+        sp.material.opacity = (1 - f) ** 1.3;
       });
     }
   }
@@ -1913,7 +2054,10 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   }
 
   function updateCamera(realDt: number, snap: boolean) {
-    const focus = ball.position;
+    // Test hook: `overlay.focus = 'X'` points the camera at that player (id or slot) instead of the ball.
+    const want = (overlay as unknown as { focus?: string }).focus;
+    const fid = want ? ids.find((i) => i === want || i.endsWith('-' + want)) : undefined;
+    const focus = fid && chars.get(fid) ? chars.get(fid)!.root.position : ball.position;
     const camMode = camSel.value as CameraMode;
     const pos = new THREE.Vector3();
     const look = new THREE.Vector3();
@@ -1945,10 +2089,13 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
           look.set(focus.x + 2, 1, focus.z);
           pos.set(focus.x - 9, 5, focus.z + 6);
           break;
-        case 'closeup':
+        case 'closeup': {
+          // Test hook: `overlay.camOffset = [x, y, z]` moves the close-up camera around the focus.
+          const [ox, oy, oz] = (overlay as unknown as { camOffset?: number[] }).camOffset ?? [-3, 5.5, 10];
           look.set(focus.x, 0.9, focus.z);
-          pos.set(focus.x - 3, 5.5, focus.z + 10);
+          pos.set(focus.x + ox, oy, focus.z + oz);
           break;
+        }
         case 'overhead':
           look.set(focus.x + 4, 0, F.width / 2);
           pos.set(focus.x + 4, 52, F.width / 2 + 0.01);
@@ -2130,6 +2277,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     scrub.max = String(total);
     buildClashes();
     buildDizzy();
+    buildPuffs();
     setHud(o.hud ?? opts.hud);
 
     // Fresh players for anyone new (or whose side changed); drop anyone not in this play.
