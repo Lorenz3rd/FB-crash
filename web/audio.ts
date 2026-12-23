@@ -58,7 +58,8 @@ export function buildCues(plan: Choreography, duration: number): Cue[] {
         break;
     }
   }
-  for (const c of plan.clashes) cues.push({ t: c.t, kind: 'clash', gain: c.won ? 0.45 : 0.3 });
+  // Big hits (trucks, shoulder tackles) already have their own sound.
+  for (const c of plan.clashes) if (!c.big) cues.push({ t: c.t, kind: 'clash', gain: c.won ? 0.45 : 0.3 });
   const downs = [...plan.ragdolls.values()].filter((r) => r.role === 'down');
   for (const r of downs) cues.push({ t: r.t0 + 0.05, kind: 'tackle', gain: 1 });
   if (plan.looseBall) cues.push({ t: plan.looseBall.t0 + 0.25, kind: 'bounce', gain: 0.6 });
