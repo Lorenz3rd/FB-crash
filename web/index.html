@@ -103,6 +103,25 @@
   </div>
   <div id="cs-over" hidden>
     <button class="big primary" id="cs-final">🏆 See the final score</button>
+    <button class="big" id="cs-box">📊 Box score</button>
+  </div>
+</div>
+
+<!-- Box score: the pause menu in the game, and viewable from the end-of-game screens -->
+<div class="bx" id="boxscore" hidden>
+  <div class="bx-card">
+    <div class="bx-head">
+      <h2 id="bx-title">Paused</h2>
+      <span class="bx-score" id="bx-score"></span>
+      <span class="bx-spacer"></span>
+      <span class="bx-tabs"><button id="bx-home" class="small active">You</button> <button id="bx-away" class="small">CPU</button></span>
+      <button class="small" id="bx-pos">🔀 Positions</button>
+      <button class="small" id="bx-crowd" title="Turn the crowd noise on or off">🔊 Crowd: On</button>
+      <button class="small primary" id="bx-close">▶ Resume</button>
+      <button class="small" id="bx-quit">✕ Quit game</button>
+    </div>
+    <div id="bx-body"></div>
+    <div id="bx-positions" hidden></div>
   </div>
 </div>
 
@@ -172,6 +191,7 @@
     <p class="final-score" id="final-score"></p>
     <table class="drives" id="final-drives"></table>
     <div class="row">
+      <button class="big" id="final-box">📊 Box score</button>
       <button class="big primary" id="again">↻ Play again</button>
       <button class="big" data-go="home">Home</button>
     </div>

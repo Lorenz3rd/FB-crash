@@ -32,7 +32,10 @@ import {
   totalDrives,
   winner,
 } from '../src/game/exhibition';
-import { defaultTeam, lineups, Team } from '../src/game/team';
+import { defaultTeam, lineups, swapPositions, Team } from '../src/game/team';
+import { makePicker, renderPositions } from './positions-ui';
+import { addPlay, BoxScore, newBoxScore } from '../src/game/boxscore';
+import { renderBoxScore } from './boxscore-ui';
 import { lookOf, renderCharacterSelect } from './charselect';
 import { HUMAN, kindOf, statsFor } from '../src/game/characters';
 import { GAME_THEME, initDesigner } from './designer';
@@ -198,9 +201,12 @@ $('toss-start').onclick = () => startGame(cpuFirst);
 
 let game: GameState = newGame('home');
 let busy = false;
+/** Per-character stats for the game in progress. */
+let box: BoxScore = newBoxScore();
 
 function startGame(first: TeamId) {
   game = newGame(first, mode);
+  box = newBoxScore();
   if (view && viewMode !== mode) view.close();
   pending = null;
   busy = false;
@@ -248,7 +254,7 @@ function openView(): Promise<GameView> {
   viewLoading = import('./replay3d')
     .then(({ openGameView }) => {
       viewMode = mode;
-      view = openGameView({ closeLabel: '✕ Quit game', confirmClose: () => confirm('Quit this game and go back to the home screen?'), closeOnEsc: false, onClose: onViewClosed, mode, looks: (id) => lookOf([teams.home, teams.away], id) });
+      view = openGameView({ closeLabel: '✕ Quit game', confirmClose: () => confirm('Quit this game and go back to the home screen?'), closeOnEsc: false, onClose: onViewClosed, onPause: () => openBox('paused'), mode, looks: (id) => lookOf([teams.home, teams.away], id) });
       return view;
     })
     .finally(() => {
@@ -345,6 +351,7 @@ function afterPlay(snap: Snap) {
 
 function finishPlay({ before, result }: Snap): PlayOutcome {
   const { state, outcome } = applyPlay(before, result);
+  box = addPlay(box, before.offense, rosters[before.offense].off, rosters[other(before.offense)].def, result);
   game = state;
   busy = false;
   return outcome;
@@ -443,6 +450,82 @@ $('cs-final').onclick = () => {
   showFinal();
 };
 
+// ---------------------------------------------------------------- box score
+// The pause menu (top-left button in the 3D view) and the end-of-game viewer share one overlay.
+
+const boxEl = $('boxscore');
+let boxTeam: TeamId = 'home';
+let boxMode: 'paused' | 'final' = 'paused';
+
+let boxView: 'box' | 'positions' = 'box';
+const posPicker = makePicker(
+  (side, a, b) => swapPositions(teams[user], side, a, b),
+  () => renderBox(),
+);
+
+function renderBox() {
+  const showPos = boxView === 'positions' && boxMode === 'paused';
+  $('bx-body').hidden = showPos;
+  $('bx-positions').hidden = !showPos;
+  $('bx-pos').textContent = showPos ? '📊 Box score' : '🔀 Positions';
+  if (showPos) {
+    $('bx-home').classList.remove('active');
+    $('bx-away').classList.remove('active');
+    $('bx-score').textContent = scoreLine(game);
+    renderPositions($('bx-positions'), teams[user], posPicker.pending, posPicker.pick);
+    return;
+  }
+  $('bx-home').classList.toggle('active', boxTeam === 'home');
+  $('bx-away').classList.toggle('active', boxTeam === 'away');
+  $('bx-score').textContent = scoreLine(game);
+  renderBoxScore($('bx-body'), box, boxTeam, teams[boxTeam]);
+}
+
+function openBox(m: 'paused' | 'final') {
+  boxMode = m;
+  $('bx-title').textContent = m === 'paused' ? 'Paused · Box score' : 'Final box score';
+  $('bx-close').textContent = m === 'paused' ? '▶ Resume' : '✕ Close';
+  $('bx-quit').hidden = m !== 'paused';
+  $('bx-pos').hidden = m !== 'paused';
+  $('bx-crowd').hidden = m !== 'paused' || !view;
+  renderCrowd();
+  // A play already on screen was run with the current lineups, so positions change between plays only.
+  $<HTMLButtonElement>('bx-pos').disabled = busy;
+  $('bx-pos').title = busy ? 'Positions can be changed between plays' : '';
+  boxView = 'box';
+  posPicker.reset();
+  boxEl.hidden = false;
+  renderBox();
+}
+
+function renderCrowd() {
+  const on = view?.crowdOn ?? true;
+  $('bx-crowd').textContent = on ? '🔊 Crowd: On' : '🔇 Crowd: Off';
+}
+$('bx-crowd').onclick = () => {
+  view?.setCrowd(!view.crowdOn);
+  renderCrowd();
+};
+
+function closeBox() {
+  boxEl.hidden = true;
+  if (boxMode === 'paused') view?.setPaused(false);
+}
+$('bx-home').onclick = () => ((boxTeam = 'home'), (boxView = 'box'), renderBox());
+$('bx-away').onclick = () => ((boxTeam = 'away'), (boxView = 'box'), renderBox());
+$('bx-pos').onclick = () => ((boxView = boxView === 'box' ? 'positions' : 'box'), posPicker.reset(), renderBox());
+$('bx-close').onclick = closeBox;
+$('bx-quit').onclick = () => {
+  if (!confirm('Quit this game and go back to the home screen?')) return;
+  boxEl.hidden = true;
+  view?.close();
+};
+$('cs-box').onclick = () => openBox('final');
+$('final-box').onclick = () => openBox('final');
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !boxEl.hidden) closeBox();
+});
+
 function showFinal() {
   const w = winner(game);
   $('final-title').textContent = w === 'tie' ? "It's a tie!" : w === user ? 'You win! 🏆' : 'The CPU wins';
@@ -485,19 +568,38 @@ function openCoachCall() {
   }
   coachTools.off.setMode(game.mode, pb().offense);
   coachTools.def.setBook(pb().defense, pb().offense);
-  // Offense always starts from the basic Inside Run formation.
-  const base = pb().offense.find((p) => p.id === 'inside-run') ?? pb().offense[0];
-  const d = toDiagram(base as OffensivePlay);
-  d.lines = {};
-  d.reads = [];
-  delete d.motion;
-  delete d.id;
-  d.name = "Coach's Call";
-  coachTools.off.diagram = d;
+  // Opens on whatever was drawn last in this mode; the first time, on the basic Inside Run formation.
+  const saved = loadCoachDraft();
+  if (saved.off) coachTools.off.diagram = saved.off;
+  else {
+    const base = pb().offense.find((p) => p.id === 'inside-run') ?? pb().offense[0];
+    const d = toDiagram(base as OffensivePlay);
+    d.lines = {};
+    d.reads = [];
+    delete d.motion;
+    delete d.id;
+    d.name = "Coach's Call";
+    coachTools.off.diagram = d;
+  }
+  if (saved.def) coachTools.def.diagram = saved.def;
   window.dispatchEvent(new Event('resize')); // the canvases had no size while hidden
   coachTools.def.show();
   coachTools.off.redraw();
 }
+
+const COACH_KEY = 'fbcrash.coachCall';
+function loadCoachDraft(): { off?: ReturnType<typeof initDesigner>['diagram']; def?: ReturnType<typeof initDefDesigner>['diagram'] } {
+  try {
+    return JSON.parse(localStorage.getItem(`${COACH_KEY}.${game.mode}`) ?? '{}') ?? {};
+  } catch {
+    return {};
+  }
+}
+/** Remember both drawings so Coach's Call reopens on the last one (also after a reload). */
+function saveCoachDraft() {
+  if (coachTools) localStorage.setItem(`${COACH_KEY}.${game.mode}`, JSON.stringify({ off: coachTools.off.diagram, def: coachTools.def.diagram }));
+}
+coachDialog.addEventListener('close', saveCoachDraft);
 
 function callCoach(play: OffensivePlay | DefensivePlay) {
   coachDialog.close();

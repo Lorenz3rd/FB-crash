@@ -27,6 +27,8 @@ export type PhoneToHost =
   | { k: 'team'; name: string; color: number }
   /** Put a character (src/game/characters.ts id) in roster spot `index`. */
   | { k: 'kind'; index: number; kind: string }
+  /** Swap who plays two spots on one side of the ball, e.g. QB and X on offense. Between plays only. */
+  | { k: 'swap'; side: 'off' | 'def'; a: string; b: string }
   /** Done (or not done) picking characters. */
   | { k: 'picks-ready'; ready: boolean }
   | { k: 'toss-call'; call: 'heads' | 'tails' }

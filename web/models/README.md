@@ -24,19 +24,29 @@ keep their built-in model, so you can switch over one at a time.
 - **Size:** any size. The game scales it so the top of the head is at the standard height, then
   scales it again by the character's height in `characters.ts` (Mario is shorter than Bowser).
   Feet go on the ground automatically.
+- **Width:** the game plays each character at the width set by its build in `BUILDS`
+  (`src/game/characters.ts`): it decides how close players get and how far they reach to block,
+  tackle and catch. If your model is much wider or slimmer than the built-in one, change its
+  build there too so the gameplay matches what you see.
 - **Parts:** separate objects with these names (Blender's `.001` suffixes are fine):
 
   | Name | What it is | Origin (pivot) |
   | --- | --- | --- |
-  | `LegL`, `LegR` | Left and right leg with the foot | At the hip |
-  | `ArmL`, `ArmR` | Left and right arm with the hand. The ball is held at the bottom of `ArmR` | At the shoulder |
+  | `LegL`, `LegR` | Left and right thigh (or the whole leg, see below) | At the hip |
+  | `ShinL`, `ShinR` (optional) | Left and right shin with the foot, parented to `LegL` / `LegR` | At the knee |
+  | `ArmL`, `ArmR` | Left and right upper arm (or the whole arm, see below) | At the shoulder |
+  | `ForearmL`, `ForearmR` (optional) | Left and right forearm with the hand, parented to `ArmL` / `ArmR`. The ball is held at the bottom of the right one | At the elbow |
   | `Head` | The head. The team helmet is fitted around it | Anywhere |
   | `Helmet` (optional) | An empty where the helmet goes. Scale 1 = standard size | Helmet center |
   | `Hips…` (optional) | Anything that stays with the hips when the body bends, like a skirt or a tail (`HipsTail`, `HipsSkirt`) | Anywhere |
 
   Left is the character's own left (+Y in Blender when facing +X). Everything else, such as the
   torso, hair, nose or a shell, bends forward at the waist with the upper body.
-- **Origins matter:** the game swings each arm and leg around its object's origin. In Blender, set
+- **Knees and elbows:** model the legs and arms hanging straight down, and split each one at the
+  joint. Round off both ends where they meet and let them overlap a little, so no gap opens when
+  the joint bends. If you leave out the shins or forearms, the whole leg or arm goes in `LegL`,
+  `ArmL` and so on, and swings in one piece.
+- **Origins matter:** the game turns each of these parts around its object's origin. In Blender, set
   it with **Object > Set Origin > Origin to 3D Cursor** after snapping the cursor to the joint.
 - **Rigid parts only:** the game moves whole objects, so use separate objects, not an armature or
   skinned mesh. Modifiers are fine if they are applied on export.

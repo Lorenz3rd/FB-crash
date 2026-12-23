@@ -5,7 +5,7 @@
  * Default pairing:
  *   RG = DL1, C = DL2, LG = LB1, QB = LB2, WR1 (X) = CB1, WR2 (Z) = CB2, RB = S
  */
-import { HUMAN, kindOf, statsFor } from './characters';
+import { HUMAN, kindOf, statsFor, widthOf } from './characters';
 import { AnyDefSlot, AnyOffSlot, DEF_POSITIONS, DefenseLineup, GameMode, OFF_POSITIONS, OffenseLineup, PlayerDef, POSITION_TEMPLATES, Position, Stats } from '../sim';
 
 export interface Character {
@@ -86,7 +86,7 @@ export function defaultTeam(team: string, mode: GameMode = '7v7'): Team {
   return (mode === '11v11' ? DEFAULT_CHARACTERS_11 : DEFAULT_CHARACTERS).map((c) => ({ ...c, id: `${team}-${c.off}`, stats: { ...c.stats }, kind: HUMAN }));
 }
 
-const asPlayer = (c: Character, position: Position): PlayerDef => ({ id: c.id, name: c.name, position, stats: c.stats });
+const asPlayer = (c: Character, position: Position): PlayerDef => ({ id: c.id, name: c.name, position, stats: c.stats, width: widthOf(c.kind ?? HUMAN) });
 
 /** The team's offensive and defensive lineups for the simulation. */
 export function lineups(team: Team): { off: OffenseLineup; def: DefenseLineup } {
@@ -109,4 +109,19 @@ export function setKind(team: Team, index: number, kindId: string, mode: GameMod
   if (!c || !base) return;
   c.kind = kindOf(kindId).id;
   c.stats = statsFor(c.kind, base.stats);
+}
+
+/**
+ * Swap who plays two spots on one side of the ball: both offensive spots (e.g. QB and X) or
+ * both defensive spots (e.g. DL1 and LB2). Each character keeps their stats and their spot
+ * on the other side of the ball. Returns false if either spot is missing or they are the same.
+ */
+export function swapPositions(team: Team, side: 'off' | 'def', a: string, b: string): boolean {
+  if (a === b) return false;
+  const ca = team.find((c) => c[side] === a);
+  const cb = team.find((c) => c[side] === b);
+  if (!ca || !cb) return false;
+  (ca as { off: string; def: string })[side] = b;
+  (cb as { off: string; def: string })[side] = a;
+  return true;
 }

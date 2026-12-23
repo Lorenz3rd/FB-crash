@@ -5,6 +5,7 @@ import { ALL_DEF_SLOTS, ALL_OFF_SLOTS, AnyDefSlot, AnyOffSlot, BODY, DEF_MIN_DX,
 type OffSlot = AnyOffSlot;
 type DefSlot = AnyDefSlot;
 import { deriveAttributes } from './attributes';
+import { DEF_POSITIONS } from './roster';
 import { add, clamp, clampLen, dist, dot, distToSegment, fromAngle, len, lerp, norm, scale, sub, Vec, vec } from './vec';
 
 /*
@@ -44,12 +45,33 @@ export interface FramePlayer {
   engaged: boolean;
   /** Set on the tick a blocked defender tries to shed: which move, and whether it worked. For replays only. */
   shed?: { move: 'left' | 'right' | 'bull'; won: boolean };
+  /** Knocked flat for the rest of the play (trucked). For replays. */
+  down?: boolean;
 }
 
 export interface Frame {
   t: number;
   players: FramePlayer[];
   ball: { x: number; y: number; z: number };
+}
+
+/** Who did what on a play, by slot, for the box score. Slots are the offense's or defense's own. */
+export interface PlayCredits {
+  /** The QB, when a pass was thrown. */
+  passer?: OffSlot;
+  /** Who caught a completed pass. */
+  receiver?: OffSlot;
+  /** Who had the ball when the play ended (null if it was never held, e.g. an incompletion). */
+  carrier?: OffSlot;
+  /** Defender who made the tackle or sack. */
+  tackler?: DefSlot;
+  sacker?: DefSlot;
+  interceptor?: DefSlot;
+  /** Defender who broke up or batted down a pass. */
+  passDefended?: DefSlot;
+  /** Offensive player who fumbled, and the defender who forced it (when there is one). */
+  fumbler?: OffSlot;
+  forcedBy?: DefSlot;
 }
 
 export interface PlayResult {
@@ -68,6 +90,7 @@ export interface PlayResult {
   /** Seconds of pre-snap motion before the snap (event and frame times include it). */
   snapT: number;
   events: PlayEvent[];
+  credits: PlayCredits;
   frames?: Frame[];
 }
 
@@ -84,6 +107,8 @@ interface ShedMove {
   kind: 'left' | 'right' | 'bull';
   side: Vec;
   past: Vec;
+  /** Seconds the beaten blocker stumbles off when he is thrown aside. */
+  stagger: number;
   driveUntil: number;
   until: number;
 }
@@ -119,10 +144,17 @@ interface SimPlayer {
   pullArrived: boolean;
   stunnedUntil: number;
   shedImmuneUntil: number;
+  /** The defender who just beat this blocker: he can't get back on him until beatenUntil. */
+  beatenBy: SimPlayer | null;
+  beatenUntil: number;
+  /** Thrown off balance by a won shed: he stumbles the way he was thrown until then. */
+  staggerUntil: number;
   /** A won block shed in progress: the defender is physically working around (or driving through) his blocker. */
   shedMove: ShedMove | null;
   /** Shed attempt made since the last recorded frame (replay data only, never read by the sim). */
   shedTry: { move: 'left' | 'right' | 'bull'; won: boolean } | null;
+  /** Knocked flat (trucked): out of the play, lying on the turf where he fell. */
+  down: boolean;
   slowUntil: number;
   /** When a defender notices a throw / catch and reacts to it. */
   reactAt: number;
@@ -186,6 +218,17 @@ const RUN_READ = {
   jumpHigh: 0.95,
   /** Read time when he jumps it. */
   jump: 0.2,
+  /**
+   * Linebackers, corners and the safety are slower to see it than the line. A jump comes anywhere
+   * from `backJump` (right away) to `backJumpBy` after the snap (95 Insight) or `backJumpByLow`
+   * (15 Insight), and a late read takes `backLate` to `backLatest`.
+   */
+  backJump: 0.15,
+  backJumpBy: 0.95,
+  backJumpByLow: 1.4,
+  backLate: 1,
+  backLatest: 2.5,
+  backSpread: 0.15,
   /** Read time when he doesn't: from `late` (95 Insight) up to `latest` (15 Insight), with spread. */
   late: 0.6,
   latest: 2.0,
@@ -214,7 +257,20 @@ const BRAKE = 1.5;
 /** Fastest a blocked pair moves when one man wins a surge (yards/s). */
 const PUSH_MAX = 1.8;
 /** Head start in the strength contest for run blockers, who are the ones firing off the ball. */
-const RUN_FIREOFF = 2;
+const RUN_FIREOFF = 1.5;
+/**
+ * Run blocking: Strength decides who moves whom. Each RUN_PUSH_SCALE points of advantage is one
+ * more step of leverage, so evenly matched men creep and a big mismatch gets driven off the ball,
+ * up to RUN_PUSH_MAX (yards/s).
+ */
+const RUN_PUSH_SCALE = 14;
+const RUN_PUSH_MAX = 4.5;
+const RUN_PUSH_STRENGTH = 0.85; // the rest is Block (or shedding, for the defender)
+/** Run blocking: how much of holding a block is the Block rating (the rest is Strength), against a side move and a bull rush. */
+const RUN_HOLD_SIDE = 0.9;
+const RUN_HOLD_BULL = 0.75;
+/** Run plays: blockers fire off the ball at least as hard as the back for this long after the snap (seconds). */
+const FIREOFF_TIME = 0.6;
 /** Throwaways are switched off for now: a QB who would throw it away scrambles instead. */
 const THROW_AWAYS = false;
 /** A turn sharper than this (about 35 degrees) is a planted cut rather than a curve. */
@@ -242,6 +298,43 @@ const p01 = (n: number) => n / 100;
 export const optimalChance = (insight: number) => 0.25 + 0.73 * Math.pow(p01(insight), 1.3);
 const TACKLE_RANGE = 1.7;
 
+/**
+ * Trucking: how badly a runner overpowers a tackler, 0 to 1. Nothing until his Strength is
+ * TRUCK_FROM points over the defender's tackling power (60% Tackle, 40% Strength), full
+ * TRUCK_RANGE points after that.
+ */
+const TRUCK_FROM = 10;
+const TRUCK_RANGE = 30;
+/** What a full mismatch adds to the chance of running through him, and to the most that chance can be. */
+const TRUCK_BONUS = 0.2;
+const TRUCK_MAX = 0.03;
+const truckPower = (c: Attributes, d: Attributes) =>
+  clamp((c.strength - (d.tackling * 0.6 + d.strength * 0.4) - TRUCK_FROM) / TRUCK_RANGE, 0, 1);
+
+/**
+ * Chance a blocked defender brings the runner down with one arm. It takes both Tackle over 70 and
+ * Strength over 60 to have any chance, and even a 100/100 defender only gets a weak runner about 1
+ * time in 8. Strong, agile, sure-handed runners cut it further.
+ */
+export const armTackleChance = (d: Attributes, c: Attributes) => {
+  const grip = clamp((d.tackling - 70) / 30, 0, 1) * clamp((d.strength - 60) / 40, 0, 1);
+  const slip = c.strength * 0.5 + c.agility * 0.3 + c.carrying * 0.2;
+  return 0.12 * grip * clamp(1.4 - slip / 100, 0.4, 1.1);
+};
+
+/**
+ * Body widths: every contact distance (bodies touching, blocks, tackles, catches) is tuned for
+ * two standard 1-yard bodies and grows or shrinks with the players' actual widths.
+ */
+const widthOf = (p: SimPlayer) => p.def.width ?? BODY.width;
+/** Center-to-center distance at which two bodies touch. */
+const touch = (a: SimPlayer, b: SimPlayer) => (widthOf(a) + widthOf(b)) / 2;
+/** How much further apart two bodies touch than two standard ones (negative for small players). */
+const wider = (a: SimPlayer, b: SimPlayer) => touch(a, b) - BODY.width;
+/** How much further one player reaches than a standard one (half his extra width). */
+const reachOfDef = (d: PlayerDef) => ((d.width ?? BODY.width) - BODY.width) / 2;
+const reachOf = (p: SimPlayer) => reachOfDef(p.def);
+
 /** Reading a blitz is a harder read than most: great QBs almost always see it, poor ones rarely do. */
 const HOT_ETA = 1.0;
 const PITCH_AT = 0.2; // seconds after the QB gets the snap that he pitches on a toss
@@ -256,6 +349,14 @@ const SHED_SPACE = 0.25; // ... vs a receiver blocking in space
 /** How much of the way from his first-try chance to SHED_SURE each later try gets (try 1, 2, 3, 4+). */
 const SHED_RAMP = [0, 0.25, 0.6, 1];
 const SHED_SURE = 0.97; // chance on the fourth (and any later) try in the same block
+/** Rating gap (shedding vs holding) that multiplies a move's first-try chance by e: a big mismatch sheds early. */
+const SHED_EDGE = 11;
+/** Quickest gap between shed moves (s), reached only by a big mismatch: an average one is about 1.25 s. */
+const SHED_FASTEST = 0.5;
+/** Best first-try chance of a shed move (a huge mismatch). */
+const SHED_FIRST_MAX = 0.95;
+/** Seconds a badly outclassed blocker (25+ points) can't re-engage the man who beat him; less for a closer matchup. */
+const BEATEN_FOR = 1.5;
 /** How far a blocker with nobody to block will go looking for someone (yards). */
 const SEEK_RANGE = 25;
 /** Extra distance a defender counts for when a teammate is already on his way to block him. */
@@ -263,10 +364,10 @@ const SEEK_TAKEN = 8;
 /**
  * Seconds between shed moves, 1 to 2: about 1.25 s for an average lineman on an average D-lineman,
  * quicker when the defender's shedding and agility gain on the blocker's Block and Strength,
- * slower (up to 2 s) when the blocker is much better.
+ * slower (up to 2 s) when the blocker is much better. On runs it's nearly all Block.
  */
-const shedInterval = (d: Attributes, b: Attributes) =>
-  clamp(1.25 + (b.blocking * 0.6 + b.strength * 0.4 - (d.blockShedding * 0.6 + d.agility * 0.4) - 10) / 40, 1, 2);
+const shedInterval = (d: Attributes, b: Attributes, run: boolean) =>
+  clamp(1.25 + ((run ? b.blocking * RUN_HOLD_SIDE + b.strength * (1 - RUN_HOLD_SIDE) : b.blocking * 0.6 + b.strength * 0.4) - (d.blockShedding * 0.6 + d.agility * 0.4) - 10) / 40, SHED_FASTEST, 2);
 const blitzRecognition = (insight: number) => 0.03 + 0.95 * Math.pow(insight / 100, 1.8);
 
 export class PlaySim {
@@ -285,6 +386,7 @@ export class PlaySim {
   private passAttempted = false;
   private passCompleted = false;
   private brokenTackles = 0;
+  private credits: PlayCredits = {};
   private handoffT = -1;
   /** Toss plays: the QB has pitched the ball (it may still be in the air). */
   private pitched = false;
@@ -358,8 +460,12 @@ export class PlaySim {
       pullArrived: false,
       stunnedUntil: 0,
       shedImmuneUntil: 0,
+      beatenBy: null,
+      beatenUntil: 0,
+      staggerUntil: 0,
       shedMove: null,
       shedTry: null,
+      down: false,
       slowUntil: 0,
       reactAt: Infinity,
       readAt: 0,
@@ -388,9 +494,10 @@ export class PlaySim {
 
   /**
    * Run plays: when a defender diagnoses run and attacks the ball. Defensive Insight decides the
-   * chance he jumps it right away (about 0.2 s): almost every time at 95, about 1 in 10 at 15.
-   * Otherwise he reads it late: around 0.6 s at high Insight, around 2 s at 15, with more
-   * spread the lower his Insight, and a low-Insight defender who reads it late may flow the
+   * chance he jumps it: almost every time at 95, about 1 in 10 at 15. Linemen who jump it go right
+   * away (about 0.2 s); linebackers, corners and the safety go anywhere from right away to about a
+   * second in. Otherwise he reads it late: around 0.6 s at high Insight and 2 s at 15 for linemen,
+   * 1 s and 2.5 s for everyone behind them, with more spread the lower his Insight, and a low-Insight defender who reads it late may flow the
    * wrong way for a moment first. Defenders in the secondary have pass to respect, deep zone
    * players hold their zone longer, and motion slows everyone down.
    */
@@ -399,16 +506,24 @@ export class PlaySim {
     // 95% at 95 Insight, 10% at 15, curved so average (60s) defenders jump about 35-40% of the time.
     const jumpChance = RUN_READ.jumpLow + (RUN_READ.jumpHigh - RUN_READ.jumpLow) * (1 - x) ** 2;
     let t: number;
-    if (this.rng.chance(jumpChance)) {
-      t = RUN_READ.jump + this.rng.normal(0, 0.04);
+    // Linebackers and the secondary read it slower than the linemen in the middle of it.
+    const line = DEF_POSITIONS[d.slot as DefSlot] === 'DL';
+    const jumps = this.rng.chance(jumpChance);
+    if (jumps) {
+      t = line
+        ? RUN_READ.jump + this.rng.normal(0, 0.04)
+        : this.rng.range(RUN_READ.backJump, RUN_READ.backJumpBy + (RUN_READ.backJumpByLow - RUN_READ.backJumpBy) * x);
     } else {
-      t = RUN_READ.late + (RUN_READ.latest - RUN_READ.late) * x + this.rng.normal(0, 0.05 + RUN_READ.spread * x);
+      const [late, latest, spread] = line ? [RUN_READ.late, RUN_READ.latest, 0.05] : [RUN_READ.backLate, RUN_READ.backLatest, RUN_READ.backSpread];
+      t = late + (latest - late) * x + this.rng.normal(0, spread + RUN_READ.spread * x);
       if (this.rng.chance(RUN_READ.wrongWay * x)) d.runWrongFor = this.rng.range(0.4, 0.9);
     }
     t = Math.max(0.1, t);
     const box = d.pos.x - los < RUN_READ.boxDepth;
-    if (!box) t += RUN_READ.secondary;
-    if (deep) t += RUN_READ.deep;
+    // (A man who jumps it doesn't always wait on the pass first, so even a deep safety can fly up.)
+    const respect = jumps && !line ? this.rng.range(0, 1) : 1;
+    if (!box) t += RUN_READ.secondary * respect;
+    if (deep) t += RUN_READ.deep * respect;
     if (this.offPlay.motion) t += RUN_READ.motion * (0.3 + x);
     return t;
   }
@@ -420,7 +535,7 @@ export class PlaySim {
       if (!def) continue;
       const spot = this.offPlay.formation[slot];
       if (!spot) throw new Error(`Play "${this.offPlay.id}" has no formation spot for ${slot}.`);
-      const sp = this.makePlayer(slot, 'off', def, vec(los + Math.min(offMaxDx(slot), spot.dx), spot.y));
+      const sp = this.makePlayer(slot, 'off', def, vec(los + Math.min(offMaxDx(slot) - reachOfDef(def), spot.dx), spot.y));
       // Run plays: receivers can run decoy routes; the back follows rbPath instead.
       const route = this.offPlay.type === 'pass' || slot !== (this.offPlay.carrier ?? 'RB') ? this.offPlay.routes?.[slot] : undefined;
       if (route) {
@@ -437,13 +552,18 @@ export class PlaySim {
       const y = a.over ? this.p(a.over).pos.y : a.y ?? this.field.center;
       // Defenders never line up in exactly the same spot twice.
       const jitter = vec(this.rng.normal(0, 0.4), this.rng.normal(0, 0.4));
-      const sp = this.makePlayer(slot, 'def', defender, vec(los + Math.max(DEF_MIN_DX, a.dx + jitter.x), y + jitter.y));
+      const sp = this.makePlayer(slot, 'def', defender, vec(los + Math.max(DEF_MIN_DX + reachOfDef(defender), a.dx + jitter.x), y + jitter.y));
       sp.assignment = this.defPlay.assignments[slot]!;
       if (sp.assignment.kind === 'man' && !this.offense[sp.assignment.target as keyof OffenseLineup]) throw new Error(`${slot} covers ${sp.assignment.target}, who is not in this offense (wrong game mode?).`);
       const deep = sp.assignment.kind === 'zone' && sp.assignment.deep;
       sp.readAt = this.offPlay.type === 'run' ? this.runReadTime(sp, !!deep, los) : 0.2 + (1 - p01(sp.s.awareness)) * 0.6 + (deep ? 0.35 : 0);
     }
-    if (this.offPlay.type === 'run') this.assignRunBlocks();
+    if (this.offPlay.type === 'run') {
+      this.assignRunBlocks();
+      // Everyone blocking knows the snap count: nobody gets off the ball later than the back.
+      const back = this.p('RB');
+      for (const b of this.offense_()) if (this.isBlocker(b)) b.getOff = Math.min(b.getOff, back.getOff);
+    }
     else {
       // A man defender whose man stays in to block has nobody to cover, so he helps in the
       // short middle instead (staying in to block costs the offense a receiver, not the defense a man).
@@ -533,8 +653,8 @@ export class PlaySim {
 
   /**
    * Run blocking scheme: guards take the defenders closest to them, the center
-   * climbs to the box defender nearest the hole, receivers take the nearest
-   * remaining defenders (usually the corners).
+   * climbs to the box defender nearest the hole. A receiver has first claim on the
+   * man lined up across from him (his corner), so a lineman can't be given that man.
    */
   private assignRunBlocks() {
     const lane = vec(this.los, this.offPlay.runLaneY ?? this.field.center);
@@ -560,6 +680,12 @@ export class PlaySim {
     const pullers = [...(this.offPlay.pullers ?? []), ...pathed];
     const angles = this.offPlay.angleBlocks ?? {};
     const onSide = (b: SimPlayer, d: SimPlayer) => this.onBlockSide(b, d);
+    const receivers = (['X', 'Z', 'Y', 'TE'] as const).filter((slot) => this.bySlot.has(slot) && this.isBlocker(this.p(slot)) && !pathed.has(slot));
+    for (const slot of receivers) {
+      const b = this.p(slot);
+      const outside = (d: SimPlayer) => this.linemen().every((l) => dist(d.pos, l.pos) > dist(d.pos, b.pos));
+      pick(b, (d) => (onSide(b, d) && outside(d) ? dist(d.pos, b.pos) : Infinity));
+    }
     for (const slot of ['LG', 'RG', 'LT', 'RT'] as const) {
       if (!this.bySlot.has(slot) || pullers.includes(slot)) continue;
       const b = this.p(slot);
@@ -569,10 +695,9 @@ export class PlaySim {
       const c = this.p('C');
       pick(c, (d) => (d.pos.x - this.los < 8 && onSide(c, d) ? dist(d.pos, angles.C ? c.pos : lane) : Infinity));
     }
-    for (const slot of ['X', 'Z', 'Y', 'TE'] as const) {
-      if (!this.bySlot.has(slot)) continue;
+    for (const slot of receivers) {
       const b = this.p(slot);
-      if (this.isBlocker(b) && !pathed.has(slot)) pick(b, (d) => (onSide(b, d) ? dist(d.pos, b.pos) : Infinity));
+      if (!b.blockTarget) pick(b, (d) => (onSide(b, d) ? dist(d.pos, b.pos) : Infinity));
     }
   }
 
@@ -586,7 +711,7 @@ export class PlaySim {
     const m = this.offPlay.motion;
     if (!m?.path.length) return;
     const mover = this.p(m.slot);
-    const path = m.path.map((p) => vec(this.los + Math.min(OFF_MAX_DX, p.dx), p.y));
+    const path = m.path.map((p) => vec(this.los + Math.min(OFF_MAX_DX - reachOf(mover), p.dx), p.y));
     const shadow = this.defenders().find((d) => d.assignment?.kind === 'man' && d.assignment.target === m.slot);
     const offsetX = shadow ? shadow.pos.x - mover.pos.x : 0;
     let idx = 0;
@@ -602,7 +727,7 @@ export class PlaySim {
       const to = sub(path[idx], mover.pos);
       step(mover, scale(norm(to), jog), jog);
       if (shadow) {
-        const spot = vec(this.los + Math.max(DEF_MIN_DX, mover.pos.x - this.los + offsetX), mover.pos.y);
+        const spot = vec(this.los + Math.max(DEF_MIN_DX + reachOf(shadow), mover.pos.x - this.los + offsetX), mover.pos.y);
         step(shadow, this.steer(shadow, spot, 0.9), shadow.maxSpeed);
       }
       for (const p of this.players) if (p !== mover && p !== shadow) p.vel = vec(0, 0);
@@ -678,6 +803,7 @@ export class PlaySim {
         y: round2(p.pos.y),
         engaged: !!p.engagedWith,
         ...(p.shedTry ? { shed: p.shedTry } : {}),
+        ...(p.down ? { down: true } : {}),
       })),
       ball: { x: round2(b.x), y: round2(b.y), z: round2(b.z) },
     });
@@ -825,7 +951,7 @@ export class PlaySim {
 
   /** One tick of acceleration from vel toward desired. */
   private accelerate(p: SimPlayer, vel: Vec, desired: Vec): Vec {
-    const a = p.accel;
+    const a = this.offPlay.type === 'run' && this.t < FIREOFF_TIME && this.isBlocker(p) ? Math.max(p.accel, this.p('RB').accel) : p.accel;
     const curSpeed = len(vel);
     // (A receiver adjusting to the ball in the air works to it on the run rather than planting.)
     const adjusting = this.ball?.state === 'air' && this.ball.target === p;
@@ -854,6 +980,8 @@ export class PlaySim {
   private move(p: SimPlayer, desired: Vec) {
     if (this.t < p.getOff) desired = vec(0, 0);
     if (this.t < p.stunnedUntil) desired = scale(desired, 0.15);
+    // Thrown aside: he keeps stumbling that way (slowing) and can't fight it.
+    if (this.t < p.staggerUntil) desired = scale(p.vel, 0.85);
     p.vel = this.accelerate(p, p.vel, desired);
     // Carrying the ball costs a little top speed, so pursuers can run runners down.
     const ballFactor = p === this.carrier() ? 0.93 : 1;
@@ -979,6 +1107,7 @@ export class PlaySim {
     this.handoffT = this.t; // he has the ball now: from here it plays like a handoff
     if (this.rng.chance(muff)) {
       const lost = this.rng.chance(0.4);
+      this.credits.fumbler = r.slot as OffSlot;
       this.log(`${this.label(r)} muffs the pitch: FUMBLE, ${lost ? 'defense recovers' : `${this.label(r)} falls on it`}`);
       if (lost) return this.finish('fumble', b.to.x - this.los);
       r.vel = scale(r.vel, 0.15);
@@ -1126,7 +1255,7 @@ export class PlaySim {
     let eta = Infinity;
     for (const d of this.defenders()) {
       if (d.engagedWith) continue;
-      const t = Math.max(0, dist(d.pos, qb.pos) - TACKLE_RANGE) / d.maxSpeed;
+      const t = Math.max(0, dist(d.pos, qb.pos) - TACKLE_RANGE - wider(d, qb)) / d.maxSpeed;
       if (t < eta) {
         eta = t;
         threat = d;
@@ -1166,7 +1295,7 @@ export class PlaySim {
         for (const d of this.defenders()) {
           if (this.t < d.stunnedUntil) continue;
           // A blocked defender can only reach out as he goes by.
-          const reach = d.engagedWith ? 1.2 : d.maxSpeed * (mine + 0.25) + TACKLE_RANGE;
+          const reach = (d.engagedWith ? 1.2 : d.maxSpeed * (mine + 0.25) + TACKLE_RANGE) + wider(d, qb);
           if (dist(d.pos, pt) < reach) {
             clear = false;
             break;
@@ -1233,7 +1362,7 @@ export class PlaySim {
     let m = Infinity;
     for (const d of this.defenders()) {
       if (!this.isRusher(d) || d.engagedWith || this.players.some((b) => this.isBlocker(b) && b.blockTarget === d)) continue;
-      m = Math.min(m, Math.max(0, dist(d.pos, qb.pos) - TACKLE_RANGE) / d.maxSpeed);
+      m = Math.min(m, Math.max(0, dist(d.pos, qb.pos) - TACKLE_RANGE - wider(d, qb)) / d.maxSpeed);
     }
     return m;
   }
@@ -1256,7 +1385,7 @@ export class PlaySim {
       if (d.engagedWith) continue;
       // A rusher his blocker is just about to pick up isn't pressure yet.
       if (this.players.some((b) => b.blockTarget === d && !b.engagedWith && this.isBlocker(b) && dist(b.pos, d.pos) < 1.8)) continue;
-      m = Math.min(m, Math.max(0, dist(d.pos, qb.pos) - TACKLE_RANGE) / d.maxSpeed);
+      m = Math.min(m, Math.max(0, dist(d.pos, qb.pos) - TACKLE_RANGE - wider(d, qb)) / d.maxSpeed);
     }
     return m;
   }
@@ -1358,6 +1487,7 @@ export class PlaySim {
     };
     this.passAttempted = true;
     this.throwTarget = o.receiver.slot as OffSlot;
+    this.credits.passer = 'QB';
     this.airYards = Math.round((landing.x - this.los) * 10) / 10;
     this.log(`QB throws to ${this.label(o.receiver)}${pressured ? ' under pressure' : ''} (${this.airYards} air yards)`);
     for (const d of this.defenders()) d.reactAt = this.t + this.reaction(d) + 0.1;
@@ -1497,7 +1627,7 @@ export class PlaySim {
       const rel = sub(d.pos, pos);
       const ahead = dot(rel, dir);
       const side = rel.x * -dir.y + rel.y * dir.x; // + = defender to his left
-      if (ahead < 0.2 || ahead > 2.5 || Math.abs(side) > BODY.width + 0.2) continue;
+      if (ahead < 0.2 || ahead > 2.5 || Math.abs(side) > touch(p, d) + 0.2) continue;
       if (!best || ahead < best.ahead) best = { ahead, side };
     }
     if (!best) return dir;
@@ -1512,12 +1642,13 @@ export class PlaySim {
     const run = this.runMode();
     if (this.blockPath(p)) return this.pathBlockerBehavior(p, this.blockPath(p)!);
     if (this.offPlay.type === 'run' && this.offPlay.pullers?.includes(p.slot as OffSlot)) return this.pullerBehavior(p);
+    if (this.offPlay.type === 'run' && this.staysOnMan(p)) return this.runBlockAt(p, p.blockTarget!);
     const qb = this.p('QB');
-    const free = this.defenders().filter((d) => !d.engagedWith);
+    const free = this.defenders().filter((d) => !d.down && !d.engagedWith);
     let target: SimPlayer | null = null;
     let best = Infinity;
     const assigned = p.blockTarget;
-    if (run && assigned && !assigned.engagedWith && this.t >= assigned.shedImmuneUntil && dist(assigned.pos, p.pos) < 12) target = assigned;
+    if (run && assigned && !assigned.down && !assigned.engagedWith && this.t >= assigned.shedImmuneUntil && dist(assigned.pos, p.pos) < 12) target = assigned;
     if (!run && assigned && this.isRusher(assigned) && assigned.pos.x >= qb.pos.x) {
       if (!assigned.engagedWith) target = assigned;
       else {
@@ -1542,6 +1673,7 @@ export class PlaySim {
       }
     }
     if (target) {
+      if (this.offPlay.type === 'run') return this.runBlockAt(p, target);
       const protect = run ? this.liveRunner()?.pos ?? qb.pos : qb.pos;
       const meet = add(target.pos, scale(norm(sub(protect, target.pos)), 0.8));
       return this.steer(p, meet);
@@ -1561,6 +1693,32 @@ export class PlaySim {
     // A back or receiver in protection sets up beside the QB, on the side he started.
     const side = p.start.y < qb.pos.y ? -1 : 1;
     return this.steer(p, add(qb.pos, vec(1, side * 1.6)), 0.6);
+  }
+
+  /**
+   * Run plays: a receiver blocks his own man (usually the corner) for the whole play. He goes
+   * back to him if the man gets off the block, and only looks for other work once a teammate
+   * has him or the runner has left him behind.
+   */
+  private staysOnMan(p: SimPlayer): boolean {
+    const man = p.blockTarget;
+    if (!man || isOffensiveLine(p.slot) || p.slot === 'RB' || p.slot === 'QB') return false;
+    if (man.down || man.engagedWith) return false;
+    const runner = this.liveRunner();
+    return !(runner && runner.pos.x > this.los && man.pos.x < runner.pos.x - 2);
+  }
+
+  /**
+   * Run plays: come at a defender full speed, getting between him and the runner. A receiver in
+   * space heads for where his man is going; a lineman goes straight at his, since leading him
+   * would take the lineman across the hole and into the back.
+   */
+  private runBlockAt(p: SimPlayer, d: SimPlayer): Vec {
+    const runner = this.liveRunner() ?? this.p(this.runSlot);
+    const spot = add(d.pos, scale(d.vel, isOffensiveLine(p.slot) ? 0 : Math.min(0.8, dist(d.pos, p.pos) / p.maxSpeed)));
+    const meet = add(spot, scale(norm(sub(runner.pos, spot)), 0.8));
+    // Ease in only when he can't be blocked again yet (he just got off a block).
+    return this.steer(p, meet, 1, !!d.shedMove || this.t < d.shedImmuneUntil);
   }
 
   /**
@@ -1629,7 +1787,7 @@ export class PlaySim {
     let target: SimPlayer | null = null;
     let best = Infinity;
     for (const d of this.defenders()) {
-      if (d.engagedWith || d.shedMove || this.t < d.shedImmuneUntil || (protecting && !this.isRusher(d))) continue;
+      if (d.down || d.engagedWith || d.shedMove || this.t < d.shedImmuneUntil || (protecting && !this.isRusher(d))) continue;
       if (through && d.pos.x < runner.pos.x - 2 && d.pos.x < p.pos.x - 1) continue;
       const dd = dist(d.pos, p.pos);
       if (dd > SEEK_RANGE) continue;
@@ -1668,13 +1826,13 @@ export class PlaySim {
       p.pullArrived = true;
     }
     const assigned = p.blockTarget;
-    if (assigned && !assigned.engagedWith && this.t >= assigned.shedImmuneUntil && dist(assigned.pos, hole) < 7) {
+    if (assigned && !assigned.down && !assigned.engagedWith && this.t >= assigned.shedImmuneUntil && dist(assigned.pos, hole) < 7) {
       return this.steer(p, add(assigned.pos, scale(norm(sub(hole, assigned.pos)), 0.8)));
     }
     let target: SimPlayer | null = null;
     let best = Infinity;
     for (const d of this.defenders()) {
-      if (d.engagedWith || this.t < d.shedImmuneUntil || d.pos.x < this.los - 3) continue;
+      if (d.down || d.engagedWith || this.t < d.shedImmuneUntil || d.pos.x < this.los - 3) continue;
       const dd = dist(d.pos, hole);
       if (dd < 7 && dd < best) {
         best = dd;
@@ -1952,7 +2110,8 @@ export class PlaySim {
     else if (seen.x - this.los > 7) spot.x = Math.max(spot.x, seen.x + 1.5); // deep: stay on top
     // Shadow him a step off his body rather than run through him (that's a collision).
     const off = sub(spot, target.pos);
-    if (len(off) < BODY.width + 0.2) spot = add(target.pos, scale(len(off) > 1e-3 ? norm(off) : norm(vec(0.6, inside)), BODY.width + 0.2));
+    const room = touch(d, target) + 0.2;
+    if (len(off) < room) spot = add(target.pos, scale(len(off) > 1e-3 ? norm(off) : norm(vec(0.6, inside)), room));
     return this.hipTurn(d, target, this.track(d, spot, seenVel));
   }
 
@@ -2017,18 +2176,20 @@ export class PlaySim {
   }
 
   private separateOnce(first: boolean) {
-    const minGap = BODY.width;
     const ps = this.players;
     for (let i = 0; i < ps.length; i++) {
       for (let j = i + 1; j < ps.length; j++) {
         const a = ps[i];
         const b = ps[j];
         if (a.engagedWith === b) continue;
+        // A player knocked flat is on the ground: others run over and around him.
+        if (a.down || b.down) continue;
         const c = this.carrier();
         // QB and back are allowed to overlap for the handoff exchange.
         const exchanging = this.offPlay.type === 'run' && (this.handoffT < 0 || this.t < this.handoffT + 0.6);
         const rs = this.runSlot;
         if (exchanging && ((a.slot === 'QB' && b.slot === rs) || (a.slot === rs && b.slot === 'QB'))) continue;
+        const minGap = touch(a, b);
         const d = sub(b.pos, a.pos);
         const l = len(d);
         if (l >= minGap) continue;
@@ -2099,7 +2260,8 @@ export class PlaySim {
       // A drawn block runs his whole line before he blocks anyone.
       const path = this.blockPath(b);
       for (const d of this.defenders()) {
-        if (d.engagedWith || d.shedMove || this.t < d.shedImmuneUntil) continue;
+        if (d.down || d.engagedWith || d.shedMove || this.t < d.shedImmuneUntil) continue;
+        if (b.beatenBy === d && this.t < b.beatenUntil) continue;
         if (!run && !this.isRusher(d) && !(b.pullArrived && this.downfieldBlock(b))) continue;
         if (!this.onBlockSide(b, d)) continue;
         // On his way he takes on anyone standing in his path (ahead of him on the line he's
@@ -2114,7 +2276,7 @@ export class PlaySim {
         // In pass pro a blocker stays on his man rather than grabbing whoever is closest.
         const mine = b.blockTarget;
         if (!run && !path && mine && d !== mine && !mine.engagedWith && this.isRusher(mine)) continue;
-        if (dist(b.pos, d.pos) < 1.1) {
+        if (dist(b.pos, d.pos) < 1.1 + wider(b, d)) {
           if (path) b.pullArrived = true; // blocked someone in his way: that's his block now
           b.engagedWith = d;
           d.engagedWith = b;
@@ -2122,7 +2284,7 @@ export class PlaySim {
           // A beat to get his hands set before his first move.
           d.shedTries = 0;
           d.push = null;
-          d.nextShedAt = this.t + shedInterval(d.s, b.s) * 0.5;
+          d.nextShedAt = this.t + shedInterval(d.s, b.s, run) * 0.5;
           b.vel = vec(0, 0);
           d.vel = vec(0, 0); // stood up at contact
           break;
@@ -2150,10 +2312,12 @@ export class PlaySim {
       // or the drawn way on runs; wide of the QB and back toward the line in pass pro) and
       // the defender driving toward the ball. Ties barely move.
       if (!d.push || this.t >= d.push.until) {
-        const blockerPower = b.s.blocking * 0.5 + b.s.strength * 0.5;
-        const defPower = d.s.blockShedding * 0.5 + d.s.strength * 0.5;
+        // On runs it's nearly all Strength (Block is what keeps the defender from getting off it).
+        const str = run ? RUN_PUSH_STRENGTH : 0.5;
+        const blockerPower = b.s.blocking * (1 - str) + b.s.strength * str;
+        const defPower = d.s.blockShedding * (1 - str) + d.s.strength * str;
         // Run blockers are the ones firing off the ball, so they start with the leverage.
-        const margin = (blockerPower - defPower) / 25 + (run ? RUN_FIREOFF : 0) + this.rng.normal(0, 0.8);
+        const margin = (blockerPower - defPower) / (run ? RUN_PUSH_SCALE : 25) + (run ? RUN_FIREOFF : 0) + this.rng.normal(0, 0.8);
         let blockerDir: Vec;
         if (run) blockerDir = this.driveDir(b);
         else {
@@ -2164,13 +2328,13 @@ export class PlaySim {
         d.push = {
           dir: margin > 0 ? blockerDir : dir,
           // (On runs a defender winning a surge is mostly holding his gap: he gains less ground.)
-          speed: Math.min(PUSH_MAX, 0.3 + 0.9 * Math.abs(margin)) * (run && margin <= 0 ? 0.5 : 1),
+          speed: Math.min(run ? RUN_PUSH_MAX : PUSH_MAX, 0.3 + 0.9 * Math.abs(margin)) * (run && margin <= 0 ? 0.5 : 1),
           until: this.t + this.rng.range(0.35, 0.7),
           blockerWon: margin > 0,
         };
       }
       // The pair eases into each surge rather than jerking.
-      d.vel = add(d.vel, clampLen(sub(scale(d.push.dir, d.push.speed), d.vel), 10 * this.dt));
+      d.vel = add(d.vel, clampLen(sub(scale(d.push.dir, d.push.speed), d.vel), (run ? 16 : 10) * this.dt));
       d.pos = add(d.pos, scale(d.vel, this.dt));
       b.vel = d.vel;
       // Pass pro: blocker sits between rusher and QB. Run blocking: blocker is square in
@@ -2208,20 +2372,23 @@ export class PlaySim {
 
     const sideSkill = d.s.blockShedding * 0.6 + d.s.agility * 0.4;
     const bullSkill = d.s.blockShedding * 0.6 + d.s.strength * 0.4;
-    const sideHold = b.s.blocking * 0.7 + b.s.strength * 0.3;
-    const bullHold = b.s.blocking * 0.4 + b.s.strength * 0.6;
+    // On runs the Block rating is what keeps him from getting past; Strength decides the push.
+    const sideBlock = run ? RUN_HOLD_SIDE : 0.7;
+    const bullBlock = run ? RUN_HOLD_BULL : 0.4;
+    const sideHold = b.s.blocking * sideBlock + b.s.strength * (1 - sideBlock);
+    const bullHold = b.s.blocking * bullBlock + b.s.strength * (1 - bullBlock);
     const towardBall = (side: -1 | 1) => (Math.abs(lateral) < 0.6 ? 1 : Math.sign(lateral) === side ? 1.3 : 0.7);
     const moves = [
-      { name: 'left' as const, p: base * Math.exp((sideSkill - sideHold) / 20) * towardBall(-1) },
-      { name: 'right' as const, p: base * Math.exp((sideSkill - sideHold) / 20) * towardBall(1) },
-      { name: 'bull' as const, p: base * Math.exp((bullSkill - bullHold) / 20) },
+      { name: 'left' as const, gap: sideSkill - sideHold, p: base * Math.exp((sideSkill - sideHold) / SHED_EDGE) * towardBall(-1) },
+      { name: 'right' as const, gap: sideSkill - sideHold, p: base * Math.exp((sideSkill - sideHold) / SHED_EDGE) * towardBall(1) },
+      { name: 'bull' as const, gap: bullSkill - bullHold, p: base * Math.exp((bullSkill - bullHold) / SHED_EDGE) },
     ];
     // The longer he's been held up, the likelier the next move works: by the fourth try it
     // almost always does.
     const ramp = SHED_RAMP[Math.min(d.shedTries, SHED_RAMP.length - 1)];
     d.shedTries++;
     for (const m of moves) {
-      const first = clamp(m.p * (runnerNear ? 2 : 1), 0.02, 0.85);
+      const first = clamp(m.p * (runnerNear ? 2 : 1), 0.02, SHED_FIRST_MAX);
       m.p = first + (SHED_SURE - first) * ramp;
     }
     moves.sort((x, y) => y.p - x.p);
@@ -2231,7 +2398,7 @@ export class PlaySim {
     d.shedTry = { move: move.name, won };
     if (!won) {
       // Stuffed: reset hands before the next move. Agile defenders reset faster.
-      d.nextShedAt = this.t + shedInterval(d.s, b.s);
+      d.nextShedAt = this.t + shedInterval(d.s, b.s, run);
       return false;
     }
     // Won the rep: he still has to get past the blocker's body. He works around him on the
@@ -2242,18 +2409,29 @@ export class PlaySim {
     if (len(side) < 0.2) side = vec(-toGoal.y, toGoal.x);
     side = norm(side);
     const bull = move.name === 'bull';
+    // How long the beaten blocker stumbles off the way he's thrown: longer the more he's outclassed.
+    const stagger = clamp(move.gap / 60, 0, 0.6);
     d.shedMove = {
       blocker: b,
+      stagger,
       kind: move.name,
       side,
       past: toGoal,
       driveUntil: bull ? this.t + 0.3 + (1 - p01(d.s.strength)) * 0.15 : this.t,
       until: this.t + 1.5,
     };
-    this.release(d, b, bull ? 0.6 : 0.5);
+    // The more he outclasses the blocker, the longer the blocker is left grabbing air (up to
+    // another 0.6 s), and a beaten blocker can't just slide back in front of the man who beat him.
+    this.release(d, b, (bull ? 0.6 : 0.5) + clamp(move.gap / 50, 0, 0.6));
+    b.beatenBy = d;
+    b.beatenUntil = this.t + BEATEN_FOR * clamp(move.gap / 25, 0, 1);
     // The first step of the move: a rip/swim to the side, or a lunge into the blocker's chest.
     d.vel = bull ? scale(toGoal, 3) : add(scale(side, 3 + p01(d.s.agility) * 2), scale(toGoal, 1));
-    if (!bull) b.vel = scale(side, -1.5); // the blocker is turned the wrong way
+    if (!bull) {
+      // The blocker is turned the wrong way, stumbling off the way the rusher threw him.
+      b.vel = scale(side, -(1.5 + clamp(move.gap / 25, 0, 1.5)));
+      b.staggerUntil = this.t + stagger;
+    }
     if (this.qbInPocket() || (c && dist(c.pos, d.pos) < 5)) {
       const how = move.name === 'bull' ? `bull-rushes through ${this.label(b)}` : `slips past ${this.label(b)} on the ${move.name}`;
       this.log(`${this.label(d)} ${how}`);
@@ -2283,6 +2461,12 @@ export class PlaySim {
       return null;
     }
     if (this.t < m.driveUntil) return scale(m.past, 4); // walking the blocker back
+    // Once the blocker is no longer between him and the ball (thrown aside, or already
+    // beside him), he's through: straight on to the ball, no extra loop around the blocker.
+    if (along > -0.3 || Math.abs(lat) > touch(b, d) + 0.1) {
+      d.shedMove = null;
+      return null;
+    }
     const speed = d.maxSpeed * (0.8 + 0.2 * p01(d.s.agility));
     // First get his shoulder beside the blocker, then turn the corner past his hip.
     const target =
@@ -2306,9 +2490,9 @@ export class PlaySim {
       const cur = sub(b.pos, d.pos);
       const curDir = len(cur) > 1e-3 ? norm(cur) : m.past;
       const swing = add(curDir, scale(sub(m.past, curDir), Math.min(1, 5 * this.dt)));
-      const pushed = add(d.pos, scale(len(swing) > 0.2 ? norm(swing) : curDir, BODY.width));
+      const pushed = add(d.pos, scale(len(swing) > 0.2 ? norm(swing) : curDir, touch(b, d)));
       // Driven back into someone else: the drive stalls there.
-      const stalled = this.players.some((o) => o !== b && o !== d && dist(o.pos, pushed) < BODY.width);
+      const stalled = this.players.some((o) => o !== b && o !== d && dist(o.pos, pushed) < touch(o, b));
       if (!stalled) {
         b.pos = pushed;
         b.vel = d.vel;
@@ -2318,6 +2502,7 @@ export class PlaySim {
         // Drive over: the blocker is thrown off to one side and the defender comes off the other.
         m.driveUntil = this.t;
         b.vel = add(scale(m.side, -2.5), scale(m.past, 0.5));
+        b.staggerUntil = this.t + m.stagger;
       }
     }
   }
@@ -2343,10 +2528,12 @@ export class PlaySim {
       const pInt = 0.06 + p01(d.s.catching) * 0.14;
       const pBat = 0.3 + p01(d.s.coverage) * 0.25;
       if (roll < pInt) {
+        this.credits.interceptor = d.slot as DefSlot;
         this.log(`${this.label(d)} jumps the lane: INTERCEPTION`);
         return this.finish('interception', 0, d.pos);
       }
       if (roll < pInt + pBat) {
+        this.credits.passDefended = d.slot as DefSlot;
         this.log(`${this.label(d)} bats the pass down`);
         return this.finish('incomplete', 0);
       }
@@ -2376,28 +2563,31 @@ export class PlaySim {
       return this.finish('incomplete', 0);
     }
 
-    if (d && dd < 1.4) {
-      const position = (1.4 - dd) / 1.4;
+    const intR = d ? 1.4 + reachOf(d) : 0; // a wider defender gets his hands on more balls
+    if (d && dd < intR) {
+      const position = (intR - dd) / intR;
       const pInt = position * (0.06 + 0.3 * p01(d.s.catching)) * (dd < rd ? 1 : 0.35);
       if (this.rng.chance(pInt)) {
+        this.credits.interceptor = d.slot as DefSlot;
         this.log(`${this.label(d)} INTERCEPTS the pass`);
         return this.finish('interception', 0, spot);
       }
     }
-    if (r && rd < 1.6) {
+    const contest = d ? CONTEST + reachOf(d) : CONTEST;
+    if (r && rd < 1.6 + reachOf(r)) {
       // Nobody near him: a routine catch that even a poor-handed player almost always makes.
       // With a defender closing, his hands matter much more.
-      const open = d ? clamp((dd - CONTEST) / 2.5, 0, 1) : 1;
+      const open = d ? clamp((dd - contest) / 2.5, 0, 1) : 1;
       const hands = p01(r.s.catching);
       // An off-target ball makes him adjust and reach (behind him, at his feet, over his head).
       // Longer flights give him more time to track it and adjust, and with nobody around he
       // can take his time and adjust far more easily than with a man on him.
       const flight = this.ball.arriveT - this.ball.launchT;
       const unhurried = 1 - 0.6 * open;
-      let pCatch = lerp1(0.6 + 0.38 * hands, 0.92 + 0.07 * hands, open) - Math.max(0, rd - 0.5) * 0.35 * unhurried;
+      let pCatch = lerp1(0.6 + 0.38 * hands, 0.92 + 0.07 * hands, open) - Math.max(0, rd - 0.5 - reachOf(r)) * 0.35 * unhurried;
       pCatch -= Math.min(0.45, (Math.max(0, (this.ball.miss ?? 0) - 0.5) * 0.4 * unhurried) / (1 + flight));
       // A defender in tight contests the catch; the closer and better in coverage, the harder it is.
-      if (d && dd < CONTEST) pCatch -= ((CONTEST - dd) / CONTEST) * (0.05 + 0.6 * p01(d.s.coverage)) * (dd < rd ? 1.2 : 0.85);
+      if (d && dd < contest) pCatch -= ((contest - dd) / contest) * (0.05 + 0.6 * p01(d.s.coverage)) * (dd < rd ? 1.2 : 0.85);
       pCatch = clamp(pCatch, 0.03, 0.97);
       if (this.rng.chance(pCatch)) {
         r.pos = vec((r.pos.x + spot.x) / 2, (r.pos.y + spot.y) / 2);
@@ -2407,11 +2597,13 @@ export class PlaySim {
         r.slowUntil = this.t + (contested ? 0.35 : 0.2);
         this.ball = { ...this.ball, state: 'held', carrier: r };
         this.passCompleted = true;
+        this.credits.receiver = r.slot as OffSlot;
         this.log(`${this.label(r)} makes the catch${d && dd < 1.6 ? ' in traffic' : ''}`);
         if (r.pos.x >= this.field.length) return this.finish('complete', this.field.length - this.los);
         for (const x of this.defenders()) x.reactAt = Math.min(x.reactAt, this.t + 0.15);
         return;
       }
+      if (d && dd < 1.6) this.credits.passDefended = d.slot as DefSlot;
       this.log(d && dd < 1.6 ? `Pass broken up by ${this.label(d)}` : `${this.label(r)} drops it`);
       return this.finish('incomplete', 0);
     }
@@ -2428,16 +2620,17 @@ export class PlaySim {
       if (this.t < d.stunnedUntil) continue;
       const gap = dist(d.pos, c.pos);
       if (d.engagedWith) {
-        // A blocked defender can still reach out for an arm tackle as the runner squeezes by.
-        if (gap > 1.0 || d.armTackleTried) continue;
+        // A blocked defender can reach out for an arm tackle as the runner squeezes by. Only a
+        // strong man who is also a good tackler has any chance; everyone else can't slow him down.
+        if (gap > 1.0 + wider(d, c) || d.armTackleTried) continue;
         d.armTackleTried = true;
-        c.slowUntil = this.t + 0.2; // traffic slows the runner
-        const arm = d.s.tackling * 0.65 + d.s.strength * 0.35;
-        const slip = c.s.strength * 0.5 + c.s.agility * 0.3 + c.s.carrying * 0.2;
-        if (this.rng.chance(clamp(0.12 + (arm - slip) / 200, 0.03, 0.4))) return this.tackled(c, d);
+        const chance = armTackleChance(d.s, c.s);
+        if (chance <= 0) continue;
+        c.slowUntil = this.t + 0.1;
+        if (this.rng.chance(chance)) return this.tackled(c, d);
         continue;
       }
-      if (gap > TACKLE_RANGE) continue;
+      if (gap > TACKLE_RANGE + wider(d, c)) continue;
       this.contact(c, d, gap);
       if (this.result) return;
     }
@@ -2467,19 +2660,25 @@ export class PlaySim {
     // behind are easier to shed, and a big hit head-on is the hardest to survive.
     const hit = d.s.tackling * 0.6 + d.s.strength * 0.4 + 12 * closing * Math.max(0, front);
     const pBreak = 0.03 + (c.s.strength + 8 * momentum - hit) / 110 + (front < 0 ? 0.06 : 0.04 * side);
+    // A much stronger runner trucks a weak tackler: far better odds, and help counts for less.
+    // (Runners only: a passer in the pocket isn't lowering his shoulder.)
+    const truck = this.sackable(c) ? 0 : truckPower(c.s, d.s);
 
     // Help from nearby defenders and a long dive both change the odds.
     let help = 0;
-    for (const o of this.defenders()) if (o !== d && !o.engagedWith && dist(o.pos, c.pos) < 2.5) help += 0.05;
+    for (const o of this.defenders()) if (o !== d && !o.down && !o.engagedWith && dist(o.pos, c.pos) < 2.5) help += 0.05;
     const reach = Math.max(0, gap - 1.3) * 0.15;
     // QBs in the pocket are slippery to bring down cleanly (they can twist away and still throw).
     const pocket = this.sackable(c) && !this.scramble ? 0.15 : 0;
     const odds = (p: number) => clamp(p - help + reach + pocket, 0.02, 0.7);
+    const breakOdds = clamp(pBreak + TRUCK_BONUS * truck - help * (1 - 0.5 * truck) + reach + pocket, 0.02, 0.7 + TRUCK_MAX * truck);
 
     // Picking the right move is a decision: Offensive Insight sets how often it's the better one.
-    const better = odds(pJuke) >= odds(pBreak) ? 'juke' : 'break';
-    const move = this.rng.chance(optimalChance(c.s.offensiveInsight)) ? better : better === 'juke' ? 'break' : 'juke';
-    const pEscape = odds(move === 'juke' ? pJuke : pBreak);
+    const better = odds(pJuke) >= breakOdds ? 'juke' : 'break';
+    // (Lowering his shoulder on a man he overpowers takes no great read.)
+    const read = optimalChance(c.s.offensiveInsight);
+    const move = this.rng.chance(better === 'break' ? read + (1 - read) * 0.6 * truck : read) ? better : better === 'juke' ? 'break' : 'juke';
+    const pEscape = move === 'juke' ? odds(pJuke) : breakOdds;
     if (!this.rng.chance(pEscape)) return this.tackled(c, d, move);
 
     this.brokenTackles++;
@@ -2491,10 +2690,13 @@ export class PlaySim {
       c.slowUntil = this.t + 0.12;
       this.log(`${this.label(c)} jukes ${this.label(d)}`);
     } else {
-      // Running through contact costs the runner some speed.
-      d.stunnedUntil = this.t + 0.45;
-      c.vel = scale(c.vel, 0.7);
-      c.slowUntil = this.t + 0.3;
+      // Running through contact costs the runner some speed (less when he runs the man over), and
+      // the tackler is knocked flat on his back: he's out of the rest of the play.
+      d.stunnedUntil = Infinity;
+      d.down = true;
+      d.vel = vec(0, 0);
+      c.vel = scale(c.vel, 0.7 + 0.15 * truck);
+      c.slowUntil = this.t + 0.3 - 0.15 * truck;
       this.log(`${this.label(c)} runs through ${this.label(d)}'s tackle`);
     }
   }
@@ -2505,6 +2707,8 @@ export class PlaySim {
       const pFumble = 0.012 * (1.8 - p01(c.s.carrying)) * (0.5 + p01(d.s.strength));
       if (this.rng.chance(pFumble)) {
         const lost = this.rng.chance(0.5);
+        this.credits.fumbler = c.slot as OffSlot;
+        if (lost) this.credits.forcedBy = d.slot as DefSlot;
         this.log(`${this.label(c)} FUMBLES, ${lost ? 'defense recovers' : 'offense falls on it'}`);
         if (lost) return this.finish('fumble', c.pos.x - this.los);
       }
@@ -2513,10 +2717,12 @@ export class PlaySim {
     const fall = c.vel.x > 2 ? clamp(0.8 + (c.s.strength - d.s.strength) / 60, 0.2, 2) : 0;
     const endX = c.pos.x + fall;
     if (sack) {
+      this.credits.sacker = d.slot as DefSlot;
       this.log(`SACK by ${this.label(d)}${tried === 'juke' ? ' (QB tried to spin away)' : ''}`);
       return this.finish('sack', endX - this.los);
     }
     const how = tried === 'juke' ? ' after a juke attempt' : tried === 'break' ? ' trying to run through him' : '';
+    this.credits.tackler = d.slot as DefSlot;
     this.log(`${this.label(c)} tackled by ${this.label(d)}${how}`);
     this.finish(this.passCompleted ? 'complete' : 'run', Math.min(endX, this.field.length) - this.los);
   }
@@ -2547,6 +2753,9 @@ export class PlaySim {
     if (this.result) return;
     if (this.ball.state === 'air') this.ball = { ...this.ball, state: 'dead' };
     const y = Math.round(yards * 10) / 10;
+    const holder = this.carrier();
+    if (holder) this.credits.carrier = holder.slot as OffSlot;
+    else if (this.credits.fumbler) this.credits.carrier = this.credits.fumbler;
     this.record();
     this.result = {
       offensePlay: this.offPlay.id,
@@ -2563,6 +2772,7 @@ export class PlaySim {
       duration: Math.round(this.t * 100) / 100,
       snapT: Math.round(this.snapT * 100) / 100,
       events: this.events,
+      credits: this.credits,
       frames: this.opts.record ? this.frames : undefined,
     };
   }
