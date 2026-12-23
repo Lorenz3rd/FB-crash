@@ -8,3 +8,4 @@ export { Rng } from './rng';
 export * from './designer';
 export * from './plays11';
 export * from './defdesigner';
+export * from './ratings';
