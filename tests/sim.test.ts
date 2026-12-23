@@ -7,6 +7,7 @@ import {
   makeDefense,
   makeOffense,
   OFFENSIVE_PLAYS,
+  PlaySim,
   runMatchup,
   simulatePlay,
   withStats,
@@ -200,6 +201,22 @@ describe('run reads', () => {
     const vs = (v: number) =>
       runMatchup(makeOffense('HOME'), withStats(makeDefense('AWAY'), [...defenders], { defensiveInsight: v }), findOffense('outside-run'), findDefense('cover-3'), 300, 5).summary.avgYards;
     expect(vs(95)).toBeLessThan(vs(15) - 2);
+  });
+
+  it('linebackers and the secondary read run slower than linemen, over a wide range, but smart ones can still jump it', () => {
+    const smart = withStats(makeDefense('AWAY'), [...defenders], { defensiveInsight: 95 });
+    const reads: Record<string, number[]> = { DL1: [], LB1: [], CB1: [], S: [] };
+    for (let seed = 1; seed <= 600; seed++) {
+      const sim = new PlaySim(makeOffense('HOME'), smart, findOffense('inside-run'), findDefense('cover-3'), { seed: seed * 7919 });
+      const players = (sim as unknown as { players: { slot: string; readAt: number }[] }).players;
+      for (const p of players) reads[p.slot]?.push(p.readAt);
+    }
+    const at = (slot: string, share: number) => reads[slot].sort((a, b) => a - b)[Math.floor(reads[slot].length * share)];
+    for (const slot of ['LB1', 'CB1', 'S']) {
+      expect(at(slot, 0.5)).toBeGreaterThan(at('DL1', 0.5) + 0.2);
+      expect(at(slot, 0.95) - at(slot, 0.05)).toBeGreaterThan(0.6);
+      expect(at(slot, 0)).toBeLessThan(0.35);
+    }
   });
 });
 
