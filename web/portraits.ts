@@ -1,7 +1,8 @@
 /**
  * Head-on drawings of each character's head, for the face tiles on character select
  * (web/charselect.ts). Flat cartoon SVG on a 100 x 100 canvas; the tile supplies the background.
- * Lil Shawty and Levon are stand-ins until there are pictures to draw them from.
+ * Lil Shawty and Levon are stand-ins until there are pictures to draw them from, and Samus is a
+ * plain football helmet until there is art for the character.
  */
 const INK = '#1b2340';
 const P = (d: string, fill: string, sw = 2.5) => `<path d="${d}" fill="${fill}" stroke="${INK}" stroke-width="${sw}" stroke-linejoin="round" stroke-linecap="round"/>`;
@@ -51,6 +52,14 @@ const DRAWINGS: Record<string, () => string> = {
   ganondorf: () => pointed('#a89a5e') + head('#a89a5e', 27, 31) + P('M22 50 Q16 16 40 18 L50 26 L60 18 Q84 16 78 50 Q70 30 50 34 Q30 30 22 50 Z', '#d8521c') + C(50, 41, 4.5, '#ffd23a') + both(L('M30 48 L46 53', '#8a2c10', 5)) + eyes(57, '#d8a01c', 11, 4.5, 3.5) + P('M24 62 Q32 80 50 70 Q68 80 76 62 Q80 90 50 94 Q20 90 24 62 Z', '#d8521c') + L('M41 74 L59 74'),
   cloud: () => head('#ffd9b8', 25, 27, 60) + P('M22 62 L6 54 L18 46 L4 28 L24 32 L22 8 L40 22 L52 2 L62 22 L82 8 L78 32 L98 30 L82 46 L94 58 L76 60 L72 42 L62 54 L58 38 L46 52 L42 38 L30 52 L28 44 Z', '#f4d35a') + eyes(61, '#2fc0e8', 10, 4.5, 6) + L('M43 78 L57 78'),
   bayonetta: () => head('#f2c9ae', 23, 28, 60) + C(50, 18, 15, '#17131c') + P('M24 62 Q18 26 50 28 Q82 26 76 62 Q72 42 52 40 Q34 42 24 62 Z', '#17131c') + eyes(58, '#8a8f9c', 10, 4, 5) + both(P('M29 51 L49 51 L47 64 Q39 70 31 64 Z', 'none', 3)) + L('M49 54 L51 54') + P('M41 76 Q45 72 50 75 Q55 72 59 76 Q50 85 41 76 Z', '#c4283c', 1.5) + C(61, 71, 1.5, INK, 0) + both(C(27, 74, 3.5, '#ffd23a', 1.5)),
+  samus: () =>
+    P('M14 58 Q12 12 50 12 Q88 12 86 58 L80 82 Q50 94 20 82 Z', '#eef1f6') +
+    P('M45 12 Q50 11 55 12 L55 36 L45 36 Z', '#8a94a6') +
+    P('M26 46 Q50 32 74 46 L72 72 Q50 84 28 72 Z', '#2a3140') +
+    both(C(20, 56, 3.5, '#8a94a6', 2)) +
+    L('M24 60 Q50 68 76 60', '#aab3c2', 5) +
+    L('M26 73 Q50 83 74 73', '#aab3c2', 5) +
+    both(L('M40 64 L41 79', '#aab3c2', 5)),
 };
 
 /** The head drawing for a character as a standalone SVG, or undefined if there isn't one. */

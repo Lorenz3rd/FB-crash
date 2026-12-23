@@ -51,6 +51,7 @@ export const CHARACTER_KINDS: readonly CharacterKind[] = [
   { id: 'ganondorf', name: 'Ganondorf', height: 86, color: '#b05050', description: "A tactical and powerful defender who can't be bothered by offensive matters", stats: { offensiveInsight: 65, defensiveInsight: 100, strength: 85, speed: 35, agility: 40, catch: 25, throw: 25, tackle: 100, block: 65 } },
   { id: 'cloud', name: 'Cloud', height: 72, color: '#f2d24a', description: 'All around aggressive attacker', stats: { offensiveInsight: 55, defensiveInsight: 55, strength: 75, speed: 75, agility: 75, catch: 40, throw: 35, tackle: 65, block: 65 } },
   { id: 'bayonetta', name: 'Bayonetta', height: 74, color: '#a878e0', description: 'Agile quick and smart defender', stats: { offensiveInsight: 55, defensiveInsight: 80, strength: 50, speed: 80, agility: 95, catch: 55, throw: 35, tackle: 70, block: 20 } },
+  { id: 'samus', name: 'Samus', height: 75, color: '#5fc7c0', stats: { offensiveInsight: 45, defensiveInsight: 55, strength: 70, speed: 55, agility: 50, catch: 60, throw: 70, tackle: 65, block: 70 } },
 ];
 
 /**
