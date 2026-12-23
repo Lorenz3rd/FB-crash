@@ -41,6 +41,7 @@ export function buildCues(plan: Choreography, duration: number): Cue[] {
         cues.push({ t: (a.t0 + a.t1) / 2, kind: 'handoff', gain: 0.5 });
         break;
       case 'catch':
+      case 'take':
         cues.push({ t: (a.t0 + a.t1) / 2, kind: 'catch', gain: 0.7 });
         break;
       case 'swat':

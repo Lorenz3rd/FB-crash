@@ -52,6 +52,11 @@ export interface ModelParts {
   legR: THREE.Object3D;
   armL: THREE.Object3D;
   armR: THREE.Object3D;
+  /** Pivots at the knees and elbows, inside the limbs above, if the model has separate shins and forearms. */
+  shinL?: THREE.Object3D;
+  shinR?: THREE.Object3D;
+  foreL?: THREE.Object3D;
+  foreR?: THREE.Object3D;
   /** The head, if the model has one named "Head". */
   head?: THREE.Object3D;
   /** Where the team helmet goes: an empty named "Helmet", if the model has one. */
@@ -115,9 +120,26 @@ export function instantiateModel(kind: string, height: number): ModelParts | und
   const armL = pivotFor('ArmL', new THREE.Vector3(0, height * 0.7, -W * 0.5));
   const armR = pivotFor('ArmR', new THREE.Vector3(0, height * 0.7, W * 0.5));
 
+  // Shins and forearms hang from the limb above them, pivoting at their own origin (knee or elbow).
+  // They can be children of LegL/ArmL... in the file or loose objects.
+  const jointFor = (name: string, limb: THREE.Object3D) => {
+    const node = part(body, name);
+    if (!node) return undefined;
+    const joint = new THREE.Group();
+    limb.add(joint);
+    joint.position.copy(limb.worldToLocal(node.getWorldPosition(new THREE.Vector3())));
+    joint.updateMatrixWorld(true);
+    joint.attach(node);
+    return joint;
+  };
+  const shinL = jointFor('ShinL', legL);
+  const shinR = jointFor('ShinR', legR);
+  const foreL = jointFor('ForearmL', armL);
+  const foreR = jointFor('ForearmR', armR);
+
   const hips: THREE.Object3D[] = [];
   model.traverse((o) => {
     if (/^Hips/.test(o.name)) hips.push(o);
   });
-  return { body, scale: s, legL, legR, armL, armR, head: part(model, 'Head'), helmet: part(model, 'Helmet'), hips };
+  return { body, scale: s, legL, legR, armL, armR, shinL, shinR, foreL, foreR, head: part(model, 'Head'), helmet: part(model, 'Helmet'), hips };
 }
