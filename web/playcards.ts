@@ -2,7 +2,7 @@
  * Mini play-card diagrams and the play-call sets, shared by the exhibition game (web/game.ts)
  * and the Head-To-Head phone controller (web/phone.ts).
  */
-import { ALL_DEF_SLOTS, ALL_OFF_SLOTS, AnyDefSlot, DefensivePlay, fieldFor, GameMode, OffensivePlay, PlayResult } from '../src/sim';
+import { ALL_DEF_SLOTS, ALL_OFF_SLOTS, AnyDefSlot, DefensivePlay, fieldFor, GameMode, KickResult, OffensivePlay, PlayResult } from '../src/sim';
 import { defenseFormation, OFFENSE_KIND_LABEL, offenseKind, playbookFor } from '../src/game/playbook';
 
 let mode: GameMode = '7v7';
@@ -169,9 +169,17 @@ export function drawDefense(cv: HTMLCanvasElement, play: DefensivePlay) {
 syncDiag();
 
 /** One line for the end of a play, e.g. "Run, 6 yds". */
-export function describe(r: PlayResult) {
+export function describe(r: PlayResult | KickResult) {
+  if ('kickT' in r) return describeKick(r);
   const kind = r.kind === 'run' || r.kind === 'complete' ? `${r.kind === 'run' ? 'Run' : 'Complete'}, ${r.yards} yds` : r.kind === 'sack' ? `Sack, ${r.yards} yds` : r.kind[0].toUpperCase() + r.kind.slice(1);
   return kind + (r.touchdown ? ', TOUCHDOWN' : '');
+}
+
+/** One line for the end of a kick, e.g. "Punt, 41 yds, returned 6". */
+function describeKick(r: KickResult) {
+  if (r.kind === 'fieldgoal') return `${r.distance}-yard field goal: ${r.outcome === 'good' ? 'GOOD' : r.outcome}`;
+  const how = { returned: `returned ${r.returnYards}`, touchback: 'touchback', fairCatch: 'fair catch', downed: 'downed', outOfBounds: 'out of bounds' }[r.outcome as string];
+  return `${r.kind === 'punt' ? 'Punt' : 'Kickoff'}, ${r.distance} yds, ${how}${r.touchdown ? ', TOUCHDOWN' : ''}`;
 }
 
 export interface CallSet {

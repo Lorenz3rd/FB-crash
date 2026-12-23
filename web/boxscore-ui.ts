@@ -28,6 +28,14 @@ const DEFENSE: Col[] = [
   { h: 'Pass Def', v: (l) => n(l.passDefended) },
   { h: 'Forced Fum', v: (l) => n(l.forcedFumbles) },
 ];
+const KICKING: Col[] = [
+  { h: 'FG', v: (l) => `${l.fgMade}/${l.fgAtt}` },
+  { h: 'Punts', v: (l) => n(l.punts) },
+  { h: 'Punt Yds', v: (l) => n(l.puntYds) },
+  { h: 'Ret', v: (l) => n(l.returns) },
+  { h: 'Ret Yds', v: (l) => n(l.retYds) },
+  { h: 'Ret TD', v: (l) => n(l.retTD) },
+];
 
 function table(caption: string, cols: Col[], team: Team, lines: Record<string, CharacterLine>, slotOf: (c: Team[number]) => string) {
   const t = el('table');
@@ -57,4 +65,10 @@ export function renderBoxScore(into: HTMLElement, box: BoxScore, which: 'home' |
     table('Offense', OFFENSE, team, box[which], (c) => c.off),
     table('Defense', DEFENSE, team, box[which], (c) => c.def),
   );
+  // Only games with kicking have anything to show here, and only for the players who did it.
+  const kicked = team.filter((c) => {
+    const l = box[which][c.id];
+    return l && l.fgAtt + l.punts + l.returns > 0;
+  });
+  if (kicked.length) into.append(table('Kicking and returns', KICKING, kicked, box[which], (c) => c.off));
 }

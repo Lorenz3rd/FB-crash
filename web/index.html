@@ -14,17 +14,21 @@
   <div class="menu">
     <h1 class="logo">FB <b>CRASH</b></h1>
     <p class="tag">7 v 7 football</p>
-    <button class="big primary" data-go="exhibition">🏈 Exhibition Game</button>
+    <button class="big primary" data-go="gamemenu" data-type="exhibition">🏈 Exhibition</button>
+    <button class="big" data-go="gamemenu" data-type="quick">⚡ Quick Crash</button>
     <a class="big button" href="h2h.html">📱 Head-To-Head</a>
     <a class="big button" href="dev.html">🛠 Developer</a>
   </div>
 </section>
 
-<!-- Exhibition menu -->
-<section class="screen" id="exhibition" hidden>
+<!-- Game menu: Exhibition (timed game) or Quick Crash (four drives); web/game.ts fills in the title -->
+<section class="screen" id="gamemenu" hidden>
   <div class="menu">
-    <h2 class="menu-title">Exhibition Game</h2>
-    <p class="tag">Two drives each, every drive from your own 20. Most points wins.</p>
+    <h2 class="menu-title" id="menu-title">Exhibition</h2>
+    <p class="tag" id="menu-blurb">Four quarters, kickoffs and punts.</p>
+    <label class="qlen" id="qlen-row">Quarter length
+      <select id="qlen"></select>
+    </label>
     <div class="tabs" id="mode-tabs">
       <button data-mode="7v7" class="active">7 v 7</button>
       <button data-mode="11v11">11 v 11</button>
@@ -40,7 +44,7 @@
 <section class="screen" id="rosters" hidden>
   <div class="page">
     <div class="page-head">
-      <button class="back" data-go="exhibition">← Back</button>
+      <button class="back" data-go="gamemenu">← Back</button>
       <h2>Customize rosters</h2>
     </div>
     <p class="hint">Each team is seven characters who play both offense and defense with the same stats. Change any stat (0 to 100). Changed values are outlined. The changes stay for every game until you reset them or reload the page.</p>
@@ -58,7 +62,7 @@
 <section class="screen" id="characters" hidden>
   <div class="chs-page">
     <div class="page-head">
-      <button class="back" data-go="exhibition">← Back</button>
+      <button class="back" data-go="gamemenu">← Back</button>
       <h2>Choose your characters</h2>
     </div>
     <div id="chs-select"></div>
@@ -94,12 +98,17 @@
 <!-- Play-call sheet: slides up over the 3D view while the teams huddle -->
 <div class="call-sheet" id="call-sheet" hidden>
   <div id="cs-calls">
-    <div class="cs-coach"><button class="cs-coach-btn" id="cs-coach" data-coach>✏️ Coach’s Call: draw your own</button></div>
+    <div class="cs-coach"><button class="cs-coach-btn" id="cs-coach" data-coach>✏️ Coach’s Call: draw your own</button> <button class="cs-coach-btn" id="cs-punt" hidden>🦶 Punt</button> <button class="cs-coach-btn" id="cs-fg" hidden>🥅 Field goal</button></div>
     <div class="cs-carousel">
       <button class="cs-arrow" id="cs-prev" title="Previous set (←)">‹</button>
       <div class="cs-track" id="cs-track"></div>
       <button class="cs-arrow" id="cs-next" title="Next set (→)">›</button>
     </div>
+  </div>
+  <!-- Kickoffs, and the CPU's punts and field goals: nothing to pick, just start it -->
+  <div id="cs-kick" hidden>
+    <p id="cs-kick-text"></p>
+    <button class="big primary" id="cs-kick-go"></button>
   </div>
   <div id="cs-over" hidden>
     <button class="big primary" id="cs-final">🏆 See the final score</button>

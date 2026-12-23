@@ -1,7 +1,7 @@
 /**
  * 3D replay of a simulated play, drawn with Three.js.
  *
- * This file only *reads* a finished PlayResult (its recorded frames and events).
+ * This file only *reads* a finished PlayResult or KickResult (its recorded frames and events).
  * It never calls into the simulation, so src/sim can change freely: as long as
  * frames keep their { t, players: { id, slot, side, x, y, engaged }, ball: { x, y, z } }
  * shape, the 3D view keeps working.
@@ -12,13 +12,13 @@
  * sim y (yards across, 0-40) -> three.js z, height -> three.js y.
  */
 import * as THREE from 'three';
-import type { Frame, FramePlayer, PlayResult } from '../src/sim';
+import type { Frame, FramePlayer } from '../src/sim';
 import { BODY, fieldFor, FieldSpec, GameMode } from '../src/sim';
 
 /** The field being drawn: 7v7 by default, set by each open*() call from its `mode` option. */
 let F: FieldSpec = fieldFor('7v7');
 import { buildCues, createAudio } from './audio';
-import { Action, choreograph, Choreography, looseBallAt, Ragdoll, ragdollAt } from './anim';
+import { Action, choreograph, Choreography, isKick, looseBallAt, Ragdoll, ragdollAt, Recorded } from './anim';
 import { hasModel, instantiateModel, preloadModels } from './models';
 import { buildOf, widthOf } from '../src/game/characters';
 import { HUMAN, kindOf } from '../src/game/characters';
@@ -810,7 +810,7 @@ export interface GameView extends Replay3D {
   /** Players jog to two huddles around the next ball spot. `instant` places them there. */
   huddle(spec: HuddleSpec, instant?: boolean): void;
   /** Players break the huddle, line up, and the recorded play runs. */
-  run(result: PlayResult, describe: (r: PlayResult) => string, opts?: LivePlayOptions): void;
+  run(result: Recorded, describe: (r: Recorded) => string, opts?: LivePlayOptions): void;
   /** Camera currently shown. */
   readonly camera: CameraMode;
   /** Freeze or unfreeze the action (the game's pause). */
@@ -832,10 +832,10 @@ const angleLerp = (a: number, b: number, f: number) => {
  * Opens a full-window 3D replay of a recorded play. `describe` turns the result
  * into the text shown when the play ends.
  */
-export function open3DReplay(result: PlayResult, describe: (r: PlayResult) => string, opts: Replay3DOptions = {}): Replay3D {
+export function open3DReplay<R extends Recorded>(result: R, describe: (r: R) => string, opts: Replay3DOptions = {}): Replay3D {
   if (!result.frames?.length) throw new Error('This play has no recorded frames.');
   const view = createView(opts, false);
-  view.run(result, describe, { colors: opts.colors, firstDownX: opts.firstDownX, hud: opts.hud });
+  view.run(result, describe as (r: Recorded) => string, { colors: opts.colors, firstDownX: opts.firstDownX, hud: opts.hud });
   return view;
 }
 
@@ -947,8 +947,8 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   F = fieldFor(opts.mode);
   preloadModels();
   // ---- the current play (empty until run() is called)
-  let result: PlayResult | null = null;
-  let describe: (r: PlayResult) => string = () => '';
+  let result: Recorded | null = null;
+  let describe: (r: Recorded) => string = () => '';
   let playOpts: LivePlayOptions = {};
   let frames: Frame[] = [];
   let dt = 0.05;
@@ -1338,6 +1338,32 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
             return { bend: -0.6 * k, lean: -0.15 * k, armL: 1.4 * k, armR: 1.4 * k, armLx: 0.3 + 0.45 * k, armRx: 0.3 + 0.45 * k, turnL: 0.3, turnR: 0.3, elbowL: 1.2 - 0.85 * k, elbowR: 1.2 - 0.85 * k, legL: 0.75, legR: 0.15, kneeL: 1.0, kneeR: 0.9 };
         }
       }
+      case 'kick': {
+        // Plant, cock the right leg back with the knee bent, snap it through the ball and follow through high.
+        const back = smooth(0, 0.3, u);
+        const through = smooth(0.34, 0.56, u);
+        const down = 1 - smooth(0.7, 1, u);
+        return {
+          legR: lerp(lerp(0, -0.8, back), 1.65, through) * down,
+          kneeR: lerp(lerp(0.2, 1.5, back), 0.08, through) * down + 0.2 * (1 - down),
+          legL: 0.12,
+          kneeL: 0.25,
+          armL: lerp(0.4, 1.3, through) * down,
+          armR: lerp(0.4, -0.7, through) * down,
+          armLx: 0.9 * down,
+          armRx: 0.7 * down,
+          elbowL: 0.3,
+          elbowR: 0.4,
+          turnL: 0,
+          turnR: 0,
+          lean: lerp(-0.12, 0.2, through) * down,
+          bend: -0.15,
+          twist: 0.3 * (through - back),
+        };
+      }
+      case 'hold':
+        // Down on his right knee over the spot, reaching out to hold the ball.
+        return { bend: -0.6, lean: -0.05, armL: 0.75, armR: 0.65, armLx: 0.05, armRx: 0.05, elbowL: 0.2, elbowR: 0.4, turnL: 0.2, turnR: 0.2, legL: 1.45, kneeL: 1.5, legR: 0.1, kneeR: 1.65, twist: 0 };
       case 'celebrate': {
         // Jumping with the ball overhead: push off bent knees, pump the arms.
         const s = time - a.t0;
@@ -1356,6 +1382,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   const RING_PLAIN = new THREE.Color(0xffffff);
 
   function envelope(a: Action, u: number) {
+    if (a.kind === 'kick') return smooth(0, 0.1, u) * (1 - smooth(0.9, 1, u));
     if (a.kind === 'celebrate') return smooth(0, 0.08, u);
     if (a.kind === 'tackle') return smooth(0, 0.5, u); // runs straight into the dive
     if (SHED_KINDS.has(a.kind)) return smooth(0, 0.1, u) * (1 - smooth(0.85, 1, u));
@@ -1646,7 +1673,10 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
       ball.position.set(bx, Math.max(0.17, bz), by);
       const dx = b.ball.x - a.ball.x;
       const dy = b.ball.y - a.ball.y;
-      if (Math.hypot(dx, dy) > 0.01) ball.rotation.set(time * 25, Math.atan2(-dy, dx), 0, 'YXZ');
+      const kicked = isKick(result!) && time >= result!.kickT;
+      // Kicks turn end over end; passes spiral.
+      if (kicked && Math.hypot(dx, dy) > 0.01) ball.rotation.set(0, Math.atan2(-dy, dx), -time * 14, 'YXZ');
+      else if (Math.hypot(dx, dy) > 0.01) ball.rotation.set(time * 25, Math.atan2(-dy, dx), 0, 'YXZ');
       else ball.rotation.set(0, ball.rotation.y, 0);
     }
     ballShadow.position.set(ball.position.x, 0.02, ball.position.z);
@@ -2035,11 +2065,21 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
       // Both huddles from the sideline, kept in the top half of the screen above the play-call sheet.
       look.set(huddleFocus.x, 0, F.width / 2 + 9);
       pos.set(huddleFocus.x - 1, 11, F.width + 13);
+    } else if (camMode === 'broadcast' && result && isKick(result) && result.kind === 'fieldgoal') {
+      // From behind the kicker, so you can see whether it splits the posts.
+      look.set(F.length + F.endZone, 0, F.width / 2);
+      pos.set(result.los - 27, 8, F.width / 2 + 3);
     } else {
       switch (camMode) {
         case 'broadcast':
           look.set(focus.x + 3, 0, F.width / 2 + (focus.z - F.width / 2) * 0.5);
           pos.set(look.x - 2, 16, F.width + 22);
+          if (mode === 'play' && result && isKick(result)) {
+            // Pull back and look up to keep a high kick in the picture.
+            look.y = focus.y * 0.4;
+            pos.y += focus.y * 0.4;
+            pos.z += focus.y;
+          }
           break;
         case 'behind':
           look.set(focus.x + 10, 1, focus.z * 0.6 + (F.width / 2) * 0.4);
@@ -2128,6 +2168,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
 
   /** Where the line of scrimmage is drawn for the loaded play. */
   function losX() {
+    if (result && isKick(result)) return result.los;
     const snapC = frames[0].players.find((p) => p.slot === 'C');
     return (snapC ? snapC.x : frames[0].ball.x) + 0.6;
   }
@@ -2216,7 +2257,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     if (instant) render(0.016, true);
   }
 
-  function run(r: PlayResult, desc: (r: PlayResult) => string, o: LivePlayOptions = {}) {
+  function run(r: Recorded, desc: (r: Recorded) => string, o: LivePlayOptions = {}) {
     if (!r.frames?.length) throw new Error('This play has no recorded frames.');
     result = r;
     describe = desc;

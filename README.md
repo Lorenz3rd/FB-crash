@@ -15,11 +15,13 @@ This repo currently holds **step 1: the play simulation**. Each snap is simulate
 
 Open **https://lorenz3rd.github.io/FB-crash/**. The home screen has two options:
 
-- **Exhibition Game:** **Play game** starts right away with default stats; **Customize rosters** opens a table of every position's nine stats for your team and the CPU team, then **Confirm rosters and start**. You call the coin toss; the winner chooses to receive (offense first) or defer. Each team gets two drives, alternating, and every drive starts at the offense's own 20. Four downs to gain 10 yards. A touchdown is 7 points (no kicking yet, so the extra point is automatic), a safety is 2 for the defense, and an interception, fumble or failed 4th down ends the drive. Before each snap you pick one of 12 offensive plays or 12 defensive calls (every formation with every coverage); the CPU picks at random. Each play is shown in 3D, then the scoreboard updates. Most points after four drives wins (a tie is possible for now).
+- **Exhibition:** a normal timed game. Pick the quarter length (1 to 10 minutes, default 2) on the menu, then four quarters. The clock only runs during a play and stops after every play, pass or run; one simulated second is one game second. The toss winner receives the opening kickoff, the other team the second-half kickoff, and every score is followed by a kickoff. You can punt on 4th down and try a field goal (3 points) on any down in range; the button shows the length and your kicker's odds. The CPU kicks on its own. Interceptions, fumbles, punts and turnovers on downs give the other team the ball where the play ended. There is no overtime yet (a tie stays a tie) and the extra point is automatic.
+  - **Kicking** (`src/sim/kick.ts`): Strength sets the distance and Agility the accuracy. Each team's best kicker for the job is sent out, and its best returner. Returns are simulated from the usual stats: Speed and Agility to run, Block for the return team, Tackle for the coverage. Field goals can be blocked. There are no onside kicks, fakes, muffed catches or blocked punts yet. `npm run kicks` prints averages by Strength and Agility.
+- **Quick Crash** (the original short game): **Play game** starts right away with default stats; **Customize rosters** opens a table of every position's nine stats for your team and the CPU team, then **Confirm rosters and start**. You call the coin toss; the winner chooses to receive (offense first) or defer. Each team gets two drives, alternating, and every drive starts at the offense's own 20. Four downs to gain 10 yards. A touchdown is 7 points (no kicking yet, so the extra point is automatic), a safety is 2 for the defense, and an interception, fumble or failed 4th down ends the drive. Before each snap you pick one of 12 offensive plays or 12 defensive calls (every formation with every coverage); the CPU picks at random. Each play is shown in 3D, then the scoreboard updates. Most points after four drives wins (a tie is possible for now).
 - **Head-To-Head:** two players call plays from their phones (see below).
 - **Developer:** the sim test page below (`dev.html`).
 
-The rules are in `src/game/exhibition.ts` (no UI, tested in `tests/exhibition.test.ts`), the game's 12 + 12 plays in `src/game/playbook.ts`, and the screens in `web/index.html` and `web/game.ts`. The three extra offensive plays (Jet Sweep, QB Power, Verticals) and the Cover 2 coverage live only in the game playbook, so the developer page's lists are unchanged.
+The rules are in `src/game/quickcrash.ts` and `src/game/exhibition.ts` (no UI, tested in `tests/quickcrash.test.ts` and `tests/exhibition.test.ts`), the game's 12 + 12 plays in `src/game/playbook.ts`, and the screens in `web/index.html` and `web/game.ts`. The three extra offensive plays (Jet Sweep, QB Power, Verticals) and the Cover 2 coverage live only in the game playbook, so the developer page's lists are unchanged.
 
 ## Head-To-Head (phone play calling)
 
@@ -198,7 +200,8 @@ src/sim/
   stats.ts       run a matchup many times and summarize it
 scripts/      command-line tools (matchups, single play + replay, stat impact)
 src/game/
-  exhibition.ts  exhibition game rules: drives, downs, scoring, winner
+  exhibition.ts  Exhibition rules: quarters, clock, applying kicks, turnovers, CPU kicking choices
+  quickcrash.ts  Quick Crash rules: drives, downs, scoring, winner
   playbook.ts    the game's 12 offensive plays and 12 defensive calls
 web/          browser pages (built into site/): index.html + game.ts (home and exhibition game),
               dev.html + main.ts (sim test page); replay3d.ts is the 3D viewer

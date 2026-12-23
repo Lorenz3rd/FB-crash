@@ -10,7 +10,7 @@ import {
   OFFENSIVE_PLAYS_11,
   simulatePlay,
 } from '../src/sim';
-import { applyPlay, newGame } from '../src/game/exhibition';
+import { applyPlay, newGame } from '../src/game/quickcrash';
 import { defaultTeam, lineups } from '../src/game/team';
 import { playbookFor } from '../src/game/playbook';
 

@@ -82,6 +82,8 @@ export interface PlayResult {
   yards: number;
   touchdown: boolean;
   turnover: boolean;
+  /** Where the ball was when the play ended (yards from the offense's goal line). Used to spot turnovers. */
+  endX: number;
   passAttempted: boolean;
   target?: OffSlot;
   airYards?: number;
@@ -2760,7 +2762,7 @@ export class PlaySim {
     this.finish('incomplete', 0);
   }
 
-  private finish(kind: ResultKind, yards: number, _spot?: Vec) {
+  private finish(kind: ResultKind, yards: number, spot?: Vec) {
     if (this.result) return;
     if (this.ball.state === 'air') this.ball = { ...this.ball, state: 'dead' };
     const y = Math.round(yards * 10) / 10;
@@ -2776,6 +2778,7 @@ export class PlaySim {
       yards: kind === 'incomplete' || kind === 'interception' ? 0 : y,
       touchdown: (kind === 'run' || kind === 'complete') && this.los + y >= this.field.length,
       turnover: kind === 'interception' || kind === 'fumble',
+      endX: Math.round((kind === 'interception' && spot ? spot.x : this.los + y) * 10) / 10,
       passAttempted: this.passAttempted,
       target: this.throwTarget,
       airYards: this.airYards,

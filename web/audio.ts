@@ -11,6 +11,7 @@ import type { Choreography } from './anim';
 export type CueKind =
   | 'snap'
   | 'throw'
+  | 'kick'
   | 'handoff'
   | 'catch'
   | 'swat'
@@ -36,6 +37,9 @@ export function buildCues(plan: Choreography, duration: number): Cue[] {
     switch (a.kind) {
       case 'throw':
         cues.push({ t: a.t0 + (a.t1 - a.t0) * 0.5, kind: 'throw', gain: 0.6 });
+        break;
+      case 'kick':
+        cues.push({ t: a.t0 + 0.4, kind: 'kick', gain: 1 });
         break;
       case 'handoff':
         cues.push({ t: (a.t0 + a.t1) / 2, kind: 'handoff', gain: 0.5 });
@@ -183,6 +187,11 @@ export function createAudio(): GameAudio {
         break;
       case 'throw':
         burst(at, 0.35 * v, 'bandpass', 900, 1.5, 0.05, 0.22, 3200);
+        break;
+      case 'kick':
+        // A deep thump off the foot.
+        burst(at, 0.8 * v, 'lowpass', 700, 0.8, 0.002, 0.12);
+        tone(at, 0.8 * v, 'sine', 150, 50, 0.002, 0.18);
         break;
       case 'handoff':
         burst(at, 0.4 * v, 'bandpass', 500, 1, 0.005, 0.09);

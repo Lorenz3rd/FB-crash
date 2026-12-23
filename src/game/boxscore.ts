@@ -6,8 +6,8 @@
  * Characters are keyed by id (e.g. "HOME-QB"). The same character plays both ways, so one
  * row holds both the offensive and defensive lines.
  */
-import { DefenseLineup, OffenseLineup, PlayResult } from '../sim';
-import { TeamId } from './exhibition';
+import { DefenseLineup, KickResult, OffenseLineup, PlayResult } from '../sim';
+import { TeamId } from './quickcrash';
 
 export interface CharacterLine {
   // Passing
@@ -34,6 +34,14 @@ export interface CharacterLine {
   ints: number;
   passDefended: number;
   forcedFumbles: number;
+  // Kicking and returns
+  fgMade: number;
+  fgAtt: number;
+  punts: number;
+  puntYds: number;
+  returns: number;
+  retYds: number;
+  retTD: number;
 }
 
 export type BoxScore = Record<TeamId, Record<string, CharacterLine>>;
@@ -44,6 +52,7 @@ export const emptyLine = (): CharacterLine => ({
   targets: 0, rec: 0, recYds: 0, recTD: 0,
   fumbles: 0,
   tackles: 0, sacks: 0, sackYds: 0, ints: 0, passDefended: 0, forcedFumbles: 0,
+  fgMade: 0, fgAtt: 0, punts: 0, puntYds: 0, returns: 0, retYds: 0, retTD: 0,
 });
 
 export const newBoxScore = (): BoxScore => ({ home: {}, away: {} });
@@ -112,6 +121,29 @@ export function addPlay(box: BoxScore, offense: TeamId, off: OffenseLineup, def:
   }
   if (c.interceptor) D(c.interceptor, (l) => l.ints++);
   if (c.passDefended) D(c.passDefended, (l) => l.passDefended++);
+  return next;
+}
+
+/** Add one kick. `kicking` is the team that kicked; the lineups are the ones that were on the field. */
+export function addKick(box: BoxScore, kicking: TeamId, off: OffenseLineup, def: DefenseLineup, r: KickResult): BoxScore {
+  const next: BoxScore = { home: { ...box.home }, away: { ...box.away } };
+  const line = (team: TeamId, id: string): CharacterLine => (next[team][id] = { ...(next[team][id] ?? emptyLine()) });
+  const { kicker, returner, tackler } = r.credits;
+  const k = line(kicking, off[kicker]!.id);
+  if (r.kind === 'fieldgoal') {
+    k.fgAtt++;
+    if (r.outcome === 'good') k.fgMade++;
+  } else if (r.kind === 'punt') {
+    k.punts++;
+    k.puntYds += r.distance;
+  }
+  if (returner && r.outcome === 'returned') {
+    const l = line(kicking === 'home' ? 'away' : 'home', def[returner]!.id);
+    l.returns++;
+    l.retYds += r.returnYards;
+    if (r.touchdown) l.retTD++;
+  }
+  if (tackler) line(kicking, off[tackler]!.id).tackles++;
   return next;
 }
 
