@@ -17,8 +17,18 @@ import type { Frame, FramePlayer, KickResult, PlayResult } from '../src/sim';
 export type Recorded = PlayResult | KickResult;
 export const isKick = (r: Recorded): r is KickResult => r.kind === 'kickoff' || r.kind === 'punt' || r.kind === 'fieldgoal';
 
-/** Seconds the replay keeps running after the whistle. */
+/** Seconds the replay keeps running after the whistle (longer after a sack or an interception, for the celebration). */
 export const POST_PLAY = 2.6;
+/** Seconds everyone stands set at the line before the ball is snapped. */
+export const PRE_SNAP = 2;
+/** How fast players pull up after the whistle (1/s). */
+export const COAST = 2.2;
+
+/** Where a player coasting to a stop after the whistle is, `post` seconds after it. */
+export function coastAt(end: { x: number; y: number }, v: { vx: number; vy: number }, post: number) {
+  const decay = Math.exp(-COAST * Math.max(0, post));
+  return { x: end.x + (v.vx * (1 - decay)) / COAST, y: end.y + (v.vy * (1 - decay)) / COAST, vx: v.vx * decay, vy: v.vy * decay };
+}
 
 export type ActionKind =
   | 'throw' // QB winds up and releases
@@ -41,7 +51,11 @@ export type ActionKind =
   | 'tackle' // tackler gathers just before the hit, in his tackle style (the fall follows)
   | 'kick' // kicker or punter swings his leg through the ball
   | 'hold' // holder kneels with the ball on a field goal
-  | 'celebrate'; // touchdown or a made field goal
+  | 'celebrate' // touchdown, a made field goal, or the interceptor with the ball
+  | 'sackDrive' // the sacker wraps the QB up and rides him down, staying on his feet
+  | 'sackDance' // the sacker stands over the QB: flexes, then a stomping dance
+  | 'mob' // a teammate jumping around the interceptor
+  | 'dejected'; // hands on the helmet after throwing a pick
 
 export interface Action {
   id: string;
@@ -135,6 +149,18 @@ export interface Choreography {
   clashes: Clash[];
   /** Turf kicked up by a hard plant (cuts, jukes, trucks). */
   puffs: Puff[];
+  /** After the whistle: players who run somewhere instead of coasting to a stop (teammates mobbing an interceptor). */
+  paths: Map<string, PostPath>;
+  /** Someone the camera should take in after the whistle as well as the ball (the sacker celebrating). */
+  spotlight?: string;
+}
+
+/** A run after the whistle: from wherever he has coasted to at t0, to (x, y) at `speed`. */
+export interface PostPath {
+  t0: number;
+  x: number;
+  y: number;
+  speed: number;
 }
 
 export interface Puff {
@@ -253,6 +279,18 @@ export function choreograph(result: Recorded): Choreography {
         inAir = false;
       }
     }
+  }
+
+  // ---- an interception: the sim ends the play with the ball dead at the spot, so put it in the
+  // defender's hands from the moment it stops.
+  const interceptor = result.kind === 'interception' ? idOf(result.credits?.interceptor) : undefined;
+  if (interceptor) {
+    let k = last;
+    const same = (a: Frame, b: Frame) => a.ball.x === b.ball.x && a.ball.y === b.ball.y && a.ball.z === b.ball.z;
+    while (k > 1 && !carriers[k - 1] && same(frames[k - 1], frames[last])) k--;
+    for (let i = k; i <= last; i++) carriers[i] = interceptor;
+    const tk = frames[k].t;
+    add(interceptor, 'catch', tk - 0.45, tk + 0.15, 1, { ballZ: Math.max(0.8, frames[k - 1].ball.z) });
   }
 
   // ---- block sheds
@@ -432,6 +470,11 @@ export function choreograph(result: Recorded): Choreography {
   const outOfBounds = texts.some((t) => EVENT_PATTERNS.outOfBounds.test(t));
   const tackleText = [...texts].reverse().find((t) => EVENT_PATTERNS.tackle.test(t) || EVENT_PATTERNS.sack.test(t));
   const fumble = texts.some((t) => EVENT_PATTERNS.fumble.test(t));
+  const sack = result.kind === 'sack' && !!lastCarrier;
+  // A sack or a pick gets more time after the whistle so the celebration can be seen.
+  let post = sack ? 4.4 : POST_PLAY;
+  const paths = new Map<string, PostPath>();
+  let spotlight: string | undefined;
 
   if (kick?.outcome === 'good') add(kickerId, 'celebrate', duration + 0.1, duration + POST_PLAY);
   if (lastCarrier && touchdown) {
@@ -475,7 +518,7 @@ export function choreograph(result: Recorded): Choreography {
     }
     const push = (style === 'hit' ? 3.5 : style === 'drag' ? 0.8 : 2) + Math.min(4, ts * 0.35);
     const v0 = { vx: cv.vx * 0.6 + nx * push, vy: cv.vy * 0.6 + ny * push };
-    const cRag = fall(c, cv, v0, 'down', duration, hash(c.id + result.seed), { style: down });
+    const cRag = fall(c, cv, v0, 'down', duration, hash(c.id + result.seed), { style: down, until: duration + post });
     ragdolls.set(c.id, cRag);
     // Tackler goes in angled off to one side so the two bodies land next to each other
     // rather than stacked through one another.
@@ -493,13 +536,61 @@ export function choreograph(result: Recorded): Choreography {
     const dv = { vx: ux * lunge + v0.vx * 0.45, vy: uy * lunge + v0.vy * 0.45 };
     // Dragging him down from behind: still facing the runner, he sits back onto the turf.
     const tip = style === 'drag' ? { x: -ux, y: -uy } : undefined;
-    ragdolls.set(tackler.id, fall(tackler, style === 'drag' ? { vx: ux * 3, vy: uy * 3 } : dv, dv, 'dive', duration, hash(tackler.id + result.seed), { style, tip }));
-    add(tackler.id, 'tackle', duration - 0.35, duration, side, { style });
-    if (style === 'hit') clashes.push({ t: duration, defender: tackler.id, blocker: c.id, won: false, big: true });
+    if (sack) {
+      // The sacker stays on his feet: wraps the QB up and rides him down, steps back over him,
+      // then flexes and dances, facing him the whole time.
+      const qb = cRag.samples[cRag.samples.length - 1];
+      const tEnd = coastAt(tackler, tv, 0.6);
+      let ax = tEnd.x - qb.x;
+      let ay = tEnd.y - qb.y;
+      const al = Math.hypot(ax, ay);
+      if (al < 0.3) [ax, ay] = [-run.x, -run.y];
+      else [ax, ay] = [ax / al, ay / al];
+      const stand = { x: qb.x + ax * 1.5, y: qb.y + ay * 1.5 };
+      spotlight = tackler.id;
+      add(tackler.id, 'tackle', duration - 0.35, duration, side, { style: 'wrap' });
+      add(tackler.id, 'sackDrive', duration, duration + 0.6, side);
+      paths.set(tackler.id, { t0: duration + 0.6, x: stand.x, y: stand.y, speed: 2.2 });
+      add(tackler.id, 'sackDance', duration + 0.6, duration + post, side, { aim: Math.atan2(-(qb.y - stand.y), qb.x - stand.x) });
+    } else {
+      ragdolls.set(tackler.id, fall(tackler, style === 'drag' ? { vx: ux * 3, vy: uy * 3 } : dv, dv, 'dive', duration, hash(tackler.id + result.seed), { style, tip }));
+      add(tackler.id, 'tackle', duration - 0.35, duration, side, { style });
+      if (style === 'hit') clashes.push({ t: duration, defender: tackler.id, blocker: c.id, won: false, big: true });
+    }
+  }
+
+  const mobbers: { id: string; arrive: number; aim: number }[] = [];
+  if (interceptor) {
+    // The interceptor holds the ball up and the whole defense runs over and jumps around him.
+    // The QB and his target put their hands on their helmets.
+    const ip = maps[last].get(interceptor)!;
+    const center = coastAt(ip, endVel.get(interceptor)!, 4);
+    const RUN = 6.5;
+    const mates = frames[last].players
+      .filter((p) => p.side === ip.side && p.id !== interceptor && !ragdolls.has(p.id))
+      .map((p) => ({ p, ang: Math.atan2(p.y - center.y, p.x - center.x) }))
+      .sort((a, b) => a.ang - b.ang);
+    let latest = 0;
+    mates.forEach(({ p, ang }, k) => {
+      // Spread round him in the order they come from, so nobody runs through anyone.
+      const a = mates.length > 1 ? mates[0].ang + (k * Math.PI * 2) / mates.length : ang;
+      const r = 1.45 + (hash(p.id) & 3) * 0.08;
+      const target = { x: center.x + Math.cos(a) * r, y: center.y + Math.sin(a) * r };
+      const t0 = duration + 0.25 + ((hash(p.id + result.seed) >>> 2) % 5) * 0.08;
+      const from = coastAt(p, endVel.get(p.id)!, t0 - duration);
+      const arrive = t0 + Math.hypot(target.x - from.x, target.y - from.y) / RUN + 0.25;
+      latest = Math.max(latest, arrive);
+      paths.set(p.id, { t0, x: target.x, y: target.y, speed: RUN });
+      mobbers.push({ id: p.id, arrive, aim: Math.atan2(-(center.y - target.y), center.x - target.x) });
+    });
+    post = Math.max(4.2, Math.min(6, latest - duration + 1.6));
+    for (const m of mobbers) add(m.id, 'mob', m.arrive, duration + post, hash(m.id) & 1 ? 1 : -1, { aim: m.aim });
+    add(interceptor, 'celebrate', duration + 0.2, duration + post);
+    for (const id of [idOf('QB'), idOf('target' in result ? result.target : undefined)]) if (id && id !== interceptor && !ragdolls.has(id)) add(id, 'dejected', duration + 0.5 + (hash(id) & 3) * 0.1, duration + post);
   }
 
   const looseBall = !isKick(result) && result.kind === 'incomplete' ? bounceLooseBall(result, frames, carriers) : undefined;
-  return { total: duration + POST_PLAY, actions, ragdolls, endVel, carriers, clashes, looseBall, puffs };
+  return { total: duration + post, actions, ragdolls, endVel, carriers, clashes, looseBall, puffs, paths, spotlight };
 }
 
 /**

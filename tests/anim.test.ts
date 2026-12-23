@@ -48,4 +48,35 @@ describe('3D choreography', () => {
     expect(catches.length).toBeGreaterThan(0);
     for (const c of catches) expect(c.ballZ).toBeGreaterThan(0);
   });
+
+  it('celebrates sacks and interceptions, with time after the whistle to see it', () => {
+    const more = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].flatMap((seed) =>
+      OFFENSIVE_PLAYS.flatMap((off) => DEFENSIVE_PLAYS.map((def) => simulatePlay(makeOffense('HOME'), makeDefense('AWAY'), off, def, { seed, record: true }))),
+    );
+    let sacks = 0;
+    let picks = 0;
+    for (const r of more) {
+      const plan = choreograph(r);
+      const end = r.frames![r.frames!.length - 1].t;
+      if (r.kind === 'sack' && plan.ragdolls.size) {
+        sacks++;
+        expect(plan.actions.some((a) => a.kind === 'sackDance')).toBe(true);
+        expect(plan.total - end).toBeGreaterThan(4);
+      }
+      if (r.kind === 'interception') {
+        picks++;
+        const ip = plan.carriers[plan.carriers.length - 1];
+        expect(ip?.endsWith(r.credits.interceptor!)).toBe(true);
+        expect(plan.actions.some((a) => a.kind === 'celebrate' && a.id === ip)).toBe(true);
+        // Every teammate still on his feet runs over and jumps around him.
+        const mates = r.frames![0].players.filter((p) => p.side === 'def' && p.id !== ip && !plan.ragdolls.has(p.id));
+        for (const m of mates) {
+          expect(plan.paths.has(m.id)).toBe(true);
+          expect(plan.actions.some((a) => a.kind === 'mob' && a.id === m.id)).toBe(true);
+        }
+      }
+    }
+    expect(sacks).toBeGreaterThan(0);
+    expect(picks).toBeGreaterThan(0);
+  });
 });

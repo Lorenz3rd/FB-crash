@@ -18,7 +18,7 @@ import { BODY, fieldFor, FieldSpec, GameMode } from '../src/sim';
 /** The field being drawn: 7v7 by default, set by each open*() call from its `mode` option. */
 let F: FieldSpec = fieldFor('7v7');
 import { buildCues, createAudio } from './audio';
-import { Action, choreograph, Choreography, isKick, looseBallAt, Ragdoll, ragdollAt, Recorded } from './anim';
+import { Action, choreograph, Choreography, coastAt, isKick, looseBallAt, PRE_SNAP, Ragdoll, ragdollAt, Recorded } from './anim';
 import { hasModel, instantiateModel, preloadModels } from './models';
 import { buildOf, widthOf } from '../src/game/characters';
 import { HUMAN, kindOf } from '../src/game/characters';
@@ -892,6 +892,11 @@ const blend = (a: Pose, b: Pose, k: number): Pose => {
   return out;
 };
 
+/** Slots that line up in a three-point stance before the snap. */
+const LINEMEN = /^(C|LG|RG|LT|RT|DL\d)$/;
+/** Down in a three-point stance: hips low, back flat, one hand on the turf, the other forearm on the thigh. */
+const THREE_POINT: Pose = { ...READY, bend: -1.05, lean: -0.1, bendSide: 0, armL: 0.5, armLx: 0.2, turnL: 0.6, elbowL: 1.5, armR: 1.25, armRx: 0.1, turnR: 0, elbowR: 0.1, legL: 1.0, kneeL: 1.6, legR: 0.55, kneeR: 1.5 };
+
 /** The ball carried in one arm: elbow in at the ribs, forearm level with the ball resting on it. */
 const TUCK = { armR: 0, armRx: 0.1, turnR: 0.55, elbowR: 1.75 };
 /** The passer's grip before a throw: both hands on the ball in front of the chest. */
@@ -953,7 +958,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   let frames: Frame[] = [];
   let dt = 0.05;
   let duration = 0;
-  let plan: Choreography = { total: 0, actions: [], ragdolls: new Map(), endVel: new Map(), carriers: [], clashes: [], puffs: [] };
+  let plan: Choreography = { total: 0, actions: [], ragdolls: new Map(), endVel: new Map(), carriers: [], clashes: [], puffs: [], paths: new Map() };
   let total = 0;
   let actionsFor = new Map<string, Action[]>();
   let frameMaps: Map<string, FramePlayer>[] = [];
@@ -1364,6 +1369,56 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
       case 'hold':
         // Down on his right knee over the spot, reaching out to hold the ball.
         return { bend: -0.6, lean: -0.05, armL: 0.75, armR: 0.65, armLx: 0.05, armRx: 0.05, elbowL: 0.2, elbowR: 0.4, turnL: 0.2, turnR: 0.2, legL: 1.45, kneeL: 1.5, legR: 0.1, kneeR: 1.65, twist: 0 };
+      case 'sackDrive':
+        // Wrapped round the QB, riding him down on bent knees, then rising off him.
+        return keyed(u, [
+          [0, { bend: -0.7, lean: -0.2, armL: 1.4, armR: 1.4, armLx: 0.15, armRx: 0.15, turnL: 1.2, turnR: 1.2, elbowL: 1.5, elbowR: 1.5, legL: 0.9, kneeL: 1.3, legR: -0.2, kneeR: 0.8 }],
+          [0.5, { bend: -1.0, lean: -0.25, armL: 1.0, armR: 1.0, armLx: 0.15, armRx: 0.15, turnL: 1.2, turnR: 1.2, elbowL: 1.6, elbowR: 1.6, legL: 1.0, kneeL: 1.6, legR: 0.3, kneeR: 1.4 }],
+          [1, { bend: -0.3, lean: 0, armL: 0.3, armR: 0.3, armLx: 0.2, armRx: 0.2, turnL: 0.5, turnR: 0.5, elbowL: 1.2, elbowR: 1.2, legL: 0.4, kneeL: 0.6, legR: 0.1, kneeR: 0.5 }],
+        ]);
+      case 'sackDance': {
+        // Steps back over the QB, chest out; a double-biceps flex with the elbows pumping; then a
+        // stomping dance, knees high, pointing at the sky with one arm then the other.
+        const s = time - a.t0;
+        const flex = smooth(0.45, 0.75, s) * (1 - smooth(1.9, 2.15, s));
+        const dance = smooth(1.9, 2.2, s);
+        const pump = Math.sin(s * 11) * 0.22;
+        const k = Math.sin((s - 1.9) * Math.PI * 2 * 1.5);
+        const standTall: Partial<Pose> = { bend: 0.1, lean: 0, twist: 0, lift: 0, armL: 0.1, armR: 0.1, armLx: 0.35, armRx: 0.35, turnL: 0.3, turnR: 0.3, elbowL: 0.9, elbowR: 0.9, legL: 0.25, kneeL: 0.35, legR: -0.1, kneeR: 0.3 };
+        const flexed: Partial<Pose> = { bend: 0.18, lean: 0, twist: 0, lift: 0, armL: 0.25, armR: 0.25, armLx: 1.45, armRx: 1.45, turnL: -1.3, turnR: -1.3, elbowL: 1.85 + pump, elbowR: 1.85 + pump, legL: 0.4, kneeL: 0.6, legR: -0.25, kneeR: 0.55 };
+        const stomp: Partial<Pose> = {
+          bend: -0.1,
+          lean: 0,
+          twist: 0.35 * k,
+          lift: 0.16 * Math.abs(k),
+          armL: 1.3 - 1.6 * k,
+          armR: 1.3 + 1.6 * k,
+          armLx: 0.3,
+          armRx: 0.3,
+          turnL: 0.2,
+          turnR: 0.2,
+          elbowL: 0.25 + 0.6 * Math.max(0, k),
+          elbowR: 0.25 + 0.6 * Math.max(0, -k),
+          legL: 0.15 + 1.2 * Math.max(0, k),
+          kneeL: 0.3 + 1.6 * Math.max(0, k),
+          legR: 0.15 + 1.2 * Math.max(0, -k),
+          kneeR: 0.3 + 1.6 * Math.max(0, -k),
+        };
+        return blend(blend(standTall as Pose, flexed as Pose, flex), stomp as Pose, dance);
+      }
+      case 'mob': {
+        // Jumping up and down round the interceptor, arms up, fists pumping.
+        const s = time - a.t0;
+        const hop = Math.abs(Math.sin(s * 6.5 + (a.dir > 0 ? 0 : 1.2)));
+        const crouch = (1 - hop) ** 2;
+        const fist = Math.sin(s * 9) * 0.3;
+        return { armL: 2.45 + fist * a.dir, armR: 2.45 - fist * a.dir, armLx: -0.35, armRx: -0.35, turnL: 0, turnR: 0, elbowL: 0.25 + 0.8 * crouch, elbowR: 0.25 + 0.8 * crouch, legL: 0.5 * crouch + 0.1, legR: 0.4 * crouch - 0.1, kneeL: 0.9 * crouch + 0.25, kneeR: 0.9 * crouch + 0.25, lift: hop * 0.45, twist: Math.sin(s * 2.5) * 0.3, lean: 0, bend: -0.05 };
+      }
+      case 'dejected': {
+        // Both hands on top of the helmet, head shaking slowly.
+        const s = time - a.t0;
+        return { armL: 2.55, armR: 2.55, armLx: 0.55, armRx: 0.55, turnL: 0.2, turnR: 0.2, elbowL: 2.3, elbowR: 2.3, bend: -0.12, twist: Math.sin(s * 1.6) * 0.15, legL: 0.15, legR: -0.05, kneeL: 0.2, kneeR: 0.2 };
+      }
       case 'celebrate': {
         // Jumping with the ball overhead: push off bent knees, pump the arms.
         const s = time - a.t0;
@@ -1384,6 +1439,8 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   function envelope(a: Action, u: number) {
     if (a.kind === 'kick') return smooth(0, 0.1, u) * (1 - smooth(0.9, 1, u));
     if (a.kind === 'celebrate') return smooth(0, 0.08, u);
+    // Long celebrations: fade in over a fraction of a second and hold to the end.
+    if (a.kind === 'sackDance' || a.kind === 'mob' || a.kind === 'dejected') return smooth(0, Math.min(1, 0.3 / Math.max(0.01, a.t1 - a.t0)), u);
     if (a.kind === 'tackle') return smooth(0, 0.5, u); // runs straight into the dive
     if (SHED_KINDS.has(a.kind)) return smooth(0, 0.1, u) * (1 - smooth(0.85, 1, u));
     return smooth(0, 0.18, u) * (1 - smooth(0.78, 1, u));
@@ -1493,7 +1550,6 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   };
 
   const fallAxis = new THREE.Vector3();
-  const COAST = 2.2; // how fast players pull up after the whistle (1/s)
 
   function updatePlay(time: number, realDt: number) {
     const { i, f, a, b } = sample(Math.min(time, duration));
@@ -1549,14 +1605,32 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
       let y: number;
       let vx: number;
       let vy: number;
+      const path = plan.paths.get(id);
       if (post > 0) {
         const v = plan.endVel.get(id)!;
         const end = frameMaps[lastIdx].get(id)!;
-        const decay = Math.exp(-COAST * post);
-        x = end.x + (v.vx * (1 - decay)) / COAST;
-        y = end.y + (v.vy * (1 - decay)) / COAST;
-        vx = v.vx * decay;
-        vy = v.vy * decay;
+        ({ x, y, vx, vy } = coastAt(end, v, post));
+        if (path && time > path.t0) {
+          // Running somewhere after the whistle (to mob the interceptor): ease out of the coast and
+          // into the spot.
+          const from = coastAt(end, v, path.t0 - duration);
+          const dx = path.x - from.x;
+          const dy = path.y - from.y;
+          const T = Math.max(0.3, Math.hypot(dx, dy) / path.speed + 0.25);
+          const k = Math.min(1, (time - path.t0) / T);
+          const e = k * k * (3 - 2 * k);
+          const de = (6 * k * (1 - k)) / T;
+          x = from.x + dx * e;
+          y = from.y + dy * e;
+          vx = dx * de;
+          vy = dy * de;
+        }
+      } else if (time < 0) {
+        // Set at the line before the snap.
+        x = pa.x;
+        y = pa.y;
+        vx = 0;
+        vy = 0;
       } else {
         x = lerp(pa.x, pb.x, f);
         y = lerp(pa.y, pb.y, f);
@@ -1641,6 +1715,9 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
         }
         for (const k of Object.keys(target) as (keyof Pose)[]) pose[k] = lerp(pose[k] ?? 0, target[k]!, w);
       }
+      // Linemen sit in a three-point stance until the snap, then come up out of it.
+      const set = 1 - smooth(0, 0.25, time);
+      if (set > 0 && LINEMEN.test(pa.slot)) pose = blend(pose, THREE_POINT, set);
       applyPose(c, pose);
       c.upright = { pose, tilt: c.body.quaternion.clone() };
       const ringMat = c.ring.material as THREE.MeshBasicMaterial;
@@ -1682,8 +1759,8 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     ballShadow.position.set(ball.position.x, 0.02, ball.position.z);
 
     // HUD.
-    const cur = frames[Math.min(lastIdx, Math.round(Math.min(time, duration) / dt))];
-    clock.textContent = post > 0 ? `+${post.toFixed(1)}s after whistle` : `t = ${cur.t.toFixed(2)}s`;
+    const cur = frames[Math.max(0, Math.min(lastIdx, Math.round(Math.min(time, duration) / dt)))];
+    clock.textContent = time < 0 ? `Set… snap in ${(-time).toFixed(1)}s` : post > 0 ? `+${post.toFixed(1)}s after whistle` : `t = ${cur.t.toFixed(2)}s`;
     scrub.value = String(time);
     resultEl.textContent = time >= duration - 1e-6 ? describe(result!) : '';
     playBtn.textContent = live ? '⏸ Pause' : playing ? '⏸ Pause' : '▶ Play';
@@ -2057,7 +2134,10 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     // Test hook: `overlay.focus = 'X'` points the camera at that player (id or slot) instead of the ball.
     const want = (overlay as unknown as { focus?: string }).focus;
     const fid = want ? ids.find((i) => i === want || i.endsWith('-' + want)) : undefined;
-    const focus = fid && chars.get(fid) ? chars.get(fid)!.root.position : ball.position;
+    let focus = fid && chars.get(fid) ? chars.get(fid)!.root.position : ball.position;
+    // After a sack, drift over to take in the sacker's celebration too.
+    const star = !fid && mode === 'play' && plan.spotlight ? chars.get(plan.spotlight) : undefined;
+    if (star) focus = new THREE.Vector3().lerpVectors(ball.position, star.root.position, 0.5 * smooth(duration, duration + 1, t));
     const camMode = camSel.value as CameraMode;
     const pos = new THREE.Vector3();
     const look = new THREE.Vector3();
@@ -2160,7 +2240,8 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   /** Start the loaded play from the snap. */
   function startSnap() {
     mode = 'play';
-    t = 0;
+    // Everyone stands set at the line for a moment before the ball is snapped.
+    t = -PRE_SNAP;
     playing = true;
     doneFired = false;
     setLines(losX(), playOpts.firstDownX);
@@ -2274,6 +2355,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     frameMaps = frames.map(byId);
     lastIdx = frames.length - 1;
     ids = frames[0].players.map((p) => p.id);
+    scrub.min = String(-PRE_SNAP);
     scrub.max = String(total);
     buildClashes();
     buildDizzy();
@@ -2323,12 +2405,12 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
       return;
     }
     if (mode !== 'play') return;
-    if (!playing && t >= total) t = 0;
+    if (!playing && t >= total) t = -PRE_SNAP;
     playing = !playing;
   };
   q<HTMLButtonElement>('[data-a=restart]').onclick = () => {
     if (mode !== 'play') return;
-    t = 0;
+    t = -PRE_SNAP;
     playing = true;
   };
   scrub.oninput = () => {
@@ -2395,7 +2477,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
       render(0.016, true);
       return;
     }
-    t = Math.min(total, Math.max(0, s));
+    t = Math.min(total, Math.max(-PRE_SNAP, s));
     playing = false;
     render(0, true);
   };
