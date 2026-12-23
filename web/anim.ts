@@ -23,7 +23,8 @@ export const POST_PLAY = 2.6;
 export type ActionKind =
   | 'throw' // QB winds up and releases
   | 'handoff' // QB hands the ball forward
-  | 'catch' // arms up to take the ball
+  | 'take' // runner takes a handoff into the belly
+  | 'catch' // hands out to take a pass
   | 'reach' // arms up for a ball that isn't caught
   | 'swat' // defender knocks the pass down
   | 'juke' // ball carrier side-steps
@@ -36,6 +37,7 @@ export type ActionKind =
   | 'swimStuffed' // rusher tries to rip or swim, the blocker stops it
   | 'bullStuffed' // rusher tries to bull rush, the blocker holds
   | 'anchor' // blocker absorbing a shed attempt
+  | 'tackle' // tackler sinks and opens his arms just before the hit (the dive follows)
   | 'kick' // kicker or punter swings his leg through the ball
   | 'hold' // holder kneels with the ball on a field goal
   | 'celebrate'; // touchdown or a made field goal
@@ -50,6 +52,8 @@ export interface Action {
   dir: number;
   /** Facing to hold during the action (three.js yaw), e.g. a QB squaring up to the target. */
   aim?: number;
+  /** Height of the ball (yards) as it arrives, for catches, reaches and swats. */
+  ballZ?: number;
 }
 
 /** One sample of a falling body: where the feet are, and how far over it has tipped. */
@@ -60,9 +64,19 @@ export interface RagdollSample {
   tilt: number;
   armL: number;
   armR: number;
+  /** Each arm raised out to the side. */
+  armLx: number;
+  armRx: number;
+  /** Each forearm turned in across the body. */
+  turnL: number;
+  turnR: number;
   legL: number;
   legR: number;
-  spread: number;
+  /** Bend at the elbows and knees (0 = straight). */
+  elbowL: number;
+  elbowR: number;
+  kneeL: number;
+  kneeR: number;
   /** Height off the turf (being launched by a truck). */
   hop?: number;
   /** Extra spin around his own vertical axis while airborne. */
@@ -156,8 +170,8 @@ export function choreograph(result: Recorded): Choreography {
   const idOf = (slot: string | undefined) => (slot ? bySlot.get(slot) : undefined);
   const maps = frames.map((f) => new Map(f.players.map((p) => [p.id, p])));
   const actions: Action[] = [];
-  const add = (id: string | undefined, kind: ActionKind, t0: number, t1: number, dir = 1, aim?: number) => {
-    if (id) actions.push({ id, kind, t0, t1, dir, aim });
+  const add = (id: string | undefined, kind: ActionKind, t0: number, t1: number, dir = 1, extra: Pick<Action, 'aim' | 'ballZ'> = {}) => {
+    if (id) actions.push({ id, kind, t0, t1, dir, ...extra });
   };
 
   const velAt = (id: string, i: number) => {
@@ -174,7 +188,7 @@ export function choreograph(result: Recorded): Choreography {
   if (kick) {
     add(kickerId, 'kick', kick.kickT - 0.4, kick.kickT + 0.5);
     add(idOf(kick.credits.holder), 'hold', 0, kick.kickT + 0.6);
-    if (kick.kind === 'punt') add(kickerId, 'catch', 0.2, 0.7);
+    if (kick.kind === 'punt') add(kickerId, 'catch', 0.2, 0.7, 1, { ballZ: 1 });
   }
   for (let i = 1; i <= last; i++) {
     if (kick && !inAir && frames[i].t >= kick.kickT) inAir = true;
@@ -188,20 +202,20 @@ export function choreograph(result: Recorded): Choreography {
       while (j < last && carriers[j + 1] === undefined && (frames[j + 1].ball.x !== frames[j].ball.x || frames[j + 1].ball.y !== frames[j].ball.y)) j++;
       const from = maps[i - 1].get(prev)!;
       const to = frames[j].ball;
-      add(prev, 'throw', t - 0.4, t + 0.25, 1, Math.atan2(-(to.y - from.y), to.x - from.x));
+      add(prev, 'throw', t - 0.4, t + 0.25, 1, { aim: Math.atan2(-(to.y - from.y), to.x - from.x) });
       inAir = true;
     } else if (prev && cur && prev !== cur) {
       add(prev, 'handoff', t - 0.3, t + 0.2);
-      add(cur, 'catch', t - 0.25, t + 0.1);
+      add(cur, 'take', t - 0.25, t + 0.1);
     } else if (!prev && cur && inAir) {
-      add(cur, 'catch', t - 0.45, t + 0.15);
+      add(cur, 'catch', t - 0.45, t + 0.15, 1, { ballZ: frames[i - 1].ball.z });
       inAir = false;
     } else if (inAir && !cur) {
       const a = frames[i - 1].ball;
       const b = frames[i].ball;
       if (a.x === b.x && a.y === b.y && a.z === b.z) {
         // Ball came to rest without a catch: the target still goes up for it.
-        if (!kick) add(idOf((result as PlayResult).target), 'reach', t - 0.45, t + 0.15);
+        if (!kick) add(idOf((result as PlayResult).target), 'reach', t - 0.45, t + 0.15, 1, { ballZ: a.z });
         inAir = false;
       }
     }
@@ -297,7 +311,8 @@ export function choreograph(result: Recorded): Choreography {
         knocked.push(fall(dp, velAt(di, fi), { vx: (rv.vx / rs) * blast, vy: (rv.vy / rs) * blast }, 'knocked', e.t, hash(di + e.t), duration + POST_PLAY));
       } else add(di, 'trucked', e.t, e.t + 0.85);
     } else if ((m = EVENT_PATTERNS.swat.exec(e.text))) {
-      add(idOf(m[1] ?? m[2]), 'swat', e.t - 0.3, e.t + 0.25);
+      const fi = Math.max(0, Math.min(last, Math.round(e.t / dt) - 1));
+      add(idOf(m[1] ?? m[2]), 'swat', e.t - 0.3, e.t + 0.25, 1, { ballZ: frames[fi].ball.z });
     }
   }
 
@@ -349,6 +364,7 @@ export function choreograph(result: Recorded): Choreography {
     const uy = (tx / tl) * Math.sin(ang) + (ty / tl) * Math.cos(ang);
     const dv = { vx: ux * 2.2 + v0.vx * 0.45, vy: uy * 2.2 + v0.vy * 0.45 };
     ragdolls.set(tackler.id, fall(tackler, dv, dv, 'dive', duration, hash(tackler.id + result.seed)));
+    add(tackler.id, 'tackle', duration - 0.35, duration);
   }
 
   const looseBall = !isKick(result) && result.kind === 'incomplete' ? bounceLooseBall(result, frames, carriers) : undefined;
@@ -450,31 +466,72 @@ function fall(
       // Windmilling arms that wind down, legs kicked up in the air, then the odd twitch.
       const spin = 14 * Math.exp(-t * 1.2);
       const twitch = Math.max(0, Math.sin(t * 2.3 + rnd(13) * 6)) ** 12 * 0.6;
-      const kick = fallen * (t < 0.9 ? 1.5 : 0.7 + 0.8 * Math.exp(-(t - 0.9) * 3));
+      const settled = Math.max(0, Math.min(1, (t - 0.9) / 0.6));
+      // Knees kick up toward the sky: ahead of him on his back, behind him if he lands face down.
+      const kick = fallen * (t < 0.9 ? 1.5 : 0.7 + 0.8 * Math.exp(-(t - 0.9) * 3)) * (forward ? -0.3 : 1);
+      const reach = 1.6 + (forward ? 1.0 * fallen : 0);
       samples.push({
         x,
         y,
         tilt,
-        armL: 1.6 + Math.sin(t * spin + 1) * 1.4 * Math.exp(-t * 0.8),
-        armR: 1.6 + Math.sin(t * spin + 2.5) * 1.4 * Math.exp(-t * 0.8),
+        armL: reach + Math.sin(t * spin + 1) * 1.4 * Math.exp(-t * 0.8),
+        armR: reach + Math.sin(t * spin + 2.5) * 1.4 * Math.exp(-t * 0.8),
+        armLx: 0.9 * fallen + Math.abs(fl(0)) * 0.4,
+        armRx: 0.9 * fallen + Math.abs(fl(0)) * 0.4,
+        turnL: 0,
+        turnR: 0,
         legL: kick + fl(2) * 0.8 + twitch,
         legR: kick * 0.8 + fl(3) * 0.8 - twitch,
-        spread: 0.9 * fallen + Math.abs(fl(0)) * 0.4,
+        elbowL: 0.35 + 0.8 * Math.abs(Math.sin(t * spin + 0.4)) * Math.exp(-t * 0.8),
+        elbowR: 0.35 + 0.8 * Math.abs(Math.sin(t * spin + 1.9)) * Math.exp(-t * 0.8),
+        // Shins trail the kick, then he ends up with one foot flat on the turf.
+        kneeL: fallen * (0.7 + 1.1 * settled) + Math.abs(fl(2)) * 0.6 + twitch,
+        kneeR: fallen * (0.9 - 0.5 * settled) + Math.abs(fl(3)) * 0.6,
         hop,
         yaw,
       });
       continue;
     }
-    const armTarget = role === 'dive' ? 1.7 : forward ? 2.5 * fallen : 1.6 * fallen;
+    if (role === 'dive') {
+      // Arms open on the way in, then clamp shut around the runner's legs. Knees drive, then trail.
+      const wrap = Math.min(1, t / 0.22) ** 2;
+      samples.push({
+        x,
+        y,
+        tilt,
+        armL: 1.4 + 0.3 * fallen + fl(0) * 0.3,
+        armR: 1.4 + 0.3 * fallen + fl(1) * 0.3,
+        armLx: 0.75 - 0.6 * wrap,
+        armRx: 0.75 - 0.6 * wrap,
+        turnL: 0.3 + 0.8 * wrap,
+        turnR: 0.3 + 0.8 * wrap,
+        legL: 0.5 * (1 - fallen) + 0.12 * fallen + fl(2) * 0.4,
+        legR: 0.2 * fallen + fl(3) * 0.4,
+        elbowL: 0.35 + 0.9 * wrap,
+        elbowR: 0.35 + 0.9 * wrap,
+        kneeL: 0.8 * (1 - fallen) + 0.35 * fallen + Math.abs(fl(2)) * 0.6,
+        kneeR: 0.6 * (1 - fallen) + 0.15 * fallen + Math.abs(fl(3)) * 0.6,
+      });
+      continue;
+    }
+    // Tackled with the ball: it stays tucked under his right arm while the left reaches out to
+    // break the fall, and the knees buckle.
     samples.push({
       x,
       y,
       tilt,
-      armL: armTarget + fl(0),
-      armR: armTarget * (role === 'dive' ? 1 : 0.8) + fl(1),
-      legL: -0.25 * fallen + fl(2) * 0.6,
-      legR: 0.15 * fallen + fl(3) * 0.6,
-      spread: (role === 'dive' ? 0.2 : 0.5) * fallen + Math.abs(fl(0)) * 0.3,
+      armL: (forward ? 2.2 : 1.4) * fallen + fl(0),
+      armR: 0.25 * fallen + fl(1) * 0.3,
+      armLx: 0.5 * fallen + Math.abs(fl(0)) * 0.3,
+      armRx: 0.12,
+      turnL: 0,
+      turnR: 0.55,
+      legL: (forward ? 0.2 : -0.2) * fallen + fl(2) * 0.6,
+      legR: (forward ? 0.3 : 0.6) * fallen + fl(3) * 0.6,
+      elbowL: 0.3 + 0.4 * fallen + Math.abs(fl(0)) * 0.5,
+      elbowR: 1.75,
+      kneeL: 0.35 + Math.abs(fl(2)) * 0.8,
+      kneeR: 0.35 + (forward ? 0.6 : 1.0) * fallen + Math.abs(fl(3)) * 0.8,
     });
   }
   return { id: p.id, role, t0, heading, fallX, fallZ, forward, samples };
@@ -617,5 +674,23 @@ export function ragdollAt(r: Ragdoll, time: number): RagdollSample {
   const b = r.samples[i + 1];
   const l = (k: Exclude<keyof RagdollSample, 'hop' | 'yaw'>) => a[k] + (b[k] - a[k]) * f;
   const o = (k: 'hop' | 'yaw') => (a[k] ?? 0) + ((b[k] ?? 0) - (a[k] ?? 0)) * f;
-  return { x: l('x'), y: l('y'), tilt: l('tilt'), armL: l('armL'), armR: l('armR'), legL: l('legL'), legR: l('legR'), spread: l('spread'), hop: o('hop'), yaw: o('yaw') };
+  return {
+    x: l('x'),
+    y: l('y'),
+    tilt: l('tilt'),
+    armL: l('armL'),
+    armR: l('armR'),
+    armLx: l('armLx'),
+    armRx: l('armRx'),
+    turnL: l('turnL'),
+    turnR: l('turnR'),
+    legL: l('legL'),
+    legR: l('legR'),
+    elbowL: l('elbowL'),
+    elbowR: l('elbowR'),
+    kneeL: l('kneeL'),
+    kneeR: l('kneeR'),
+    hop: o('hop'),
+    yaw: o('yaw'),
+  };
 }
