@@ -194,9 +194,10 @@ export interface PlayerLook {
  * with boots; `dress` is a slim build in a long gown with gloves.
  */
 interface Outfit {
+  /** `polo`: a collared short-sleeved shirt (`top`) and trousers (`bottom`). */
   /** `creature`: no clothes; fur or scales (`top`) with a lighter face and belly (`skin`, `belly`). */
   /** `round`: a ball-shaped body (stubby limbs). `tunic`: a short belted tunic over tights. */
-  style: 'overalls' | 'dress' | 'creature' | 'round' | 'tunic';
+  style: 'overalls' | 'dress' | 'creature' | 'round' | 'tunic' | 'polo';
   /** Shirt (overalls) or bodice and gown (dress). */
   top: number;
   /** Overalls, or the gown's trim and puffed sleeves. */
@@ -206,7 +207,7 @@ interface Outfit {
   /** Gloves (dress) or hands (overalls, skin when missing). */
   gloves?: number;
   hair: number;
-  hairStyle: 'short' | 'long' | 'ponytail' | 'spiky' | 'bun' | 'none';
+  hairStyle: 'short' | 'long' | 'ponytail' | 'spiky' | 'bun' | 'dreads' | 'none';
   skin: number;
   nose?: boolean;
   /** Small charms on the sides of the helmet. */
@@ -236,6 +237,8 @@ interface Outfit {
   sword?: number;
   /** Quill color when not the body color. */
   quillColor?: number;
+  /** Full, round cheeks. */
+  chubby?: boolean;
 }
 const OUTFITS: Record<string, Outfit> = {
   mario: { style: 'overalls', top: 0xf4efe2, bottom: 0xd8312a, shoes: 0x6b3b1c, hair: 0x4a2a14, hairStyle: 'short', skin: 0xffcf9f, nose: true },
@@ -258,6 +261,7 @@ const OUTFITS: Record<string, Outfit> = {
   ganondorf: { style: 'tunic', top: 0x2a2a30, bottom: 0x3a3a40, shoes: 0x2a2a30, gloves: 0x4a4a50, hair: 0xc8401e, hairStyle: 'short', skin: 0x9a8a6a, pointyEars: true, nose: true, cape: 0x5a1a2a, belt: 0xc8a040, pauldron: 0x6a6a70 },
   cloud: { style: 'creature', top: 0x2a2a4a, bottom: 0x2a2a4a, belly: 0x3a3a5a, shoes: 0x4a3020, gloves: 0x3a2a20, hair: 0xf0d860, hairStyle: 'spiky', skin: 0xffd8b0, belt: 0x6b4a2a, pauldron: 0xb8bcc4, sword: 0x9aa0a8 },
   bayonetta: { style: 'dress', top: 0x1a1a22, bottom: 0x3a3a48, shoes: 0x1a1a22, gloves: 0x1a1a22, hair: 0x1a1a22, hairStyle: 'bun', skin: 0xf0d0b8, charm: 0xd8b040 },
+  rodrae: { style: 'polo', top: 0xd22630, bottom: 0xc3a572, shoes: 0xf4f4f4, hair: 0x17110d, hairStyle: 'dreads', skin: 0x7a4a2c, chubby: true },
   daisy: { style: 'dress', top: 0xffb347, bottom: 0xff8a1f, shoes: 0xff8a1f, gloves: 0xffffff, hair: 0x9a4a1e, hairStyle: 'ponytail', skin: 0xf0c090, charm: 0x4fd06a },
 };
 export const LOOK_BASE_HEIGHT = 72;
@@ -540,6 +544,18 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
     } else if (outfit.hairStyle === 'bun') {
       add(head, new THREE.SphereGeometry(W * 0.17, 10, 8), hairMat, -W * 0.38, -W * 0.05, 0);
       add(head, new THREE.SphereGeometry(W * 0.22, 10, 8), hairMat, -W * 0.2, -W * 0.22, 0, 0.9, 0.7, 1.3);
+    } else if (outfit.hairStyle === 'dreads') {
+      // A cap of hair under the back of the helmet, with locs hanging from it: a row down the back
+      // and a few in front of each shoulder. [x, z, length, lean out]
+      add(head, new THREE.SphereGeometry(W * 0.22, 12, 10), hairMat, -W * 0.14, -W * 0.14, 0, 1, 0.8, 1.4);
+      const locs = [[-0.34, 0, 0.5, 0], [0.13, 0.31, 0.36, 0.1], [0.04, 0.34, 0.42, 0.16]];
+      for (const [x, dz, len] of [[-0.33, 0.09, 0.42], [-0.31, 0.18, 0.48], [-0.26, 0.26, 0.4], [-0.17, 0.32, 0.44]]) locs.push([x, dz, len, dz * 0.4]);
+      for (const [x, z, len, lean] of locs) {
+        for (const side of z ? [-1, 1] : [1]) {
+          const loc = add(head, new THREE.CapsuleGeometry(W * 0.042, W * len, 4, 8), hairMat, W * x, -W * (0.16 + len / 2), side * W * (z + (lean * len) / 2));
+          loc.rotation.set(-side * lean, 0, x < -0.2 ? -0.12 : 0);
+        }
+      }
     } else if (outfit.hairStyle === 'ponytail') {
       add(head, new THREE.SphereGeometry(W * 0.24, 10, 8), hairMat, -W * 0.2, -W * 0.18, 0, 0.9, 0.8, 1.35);
       const tail = add(head, new THREE.CapsuleGeometry(W * 0.1, W * 0.42, 4, 8), hairMat, -W * 0.46, -W * 0.32, 0);
@@ -554,6 +570,11 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
     if (outfit.mask !== undefined) {
       // Face wrap or mask over the lower face (eyes stay visible above it).
       add(head, new THREE.SphereGeometry(W * 0.25, 14, 10, 0, Math.PI * 2, Math.PI * 0.52, Math.PI * 0.48), toon(outfit.mask), W * 0.1, -W * 0.05, 0);
+    }
+    if (outfit.chubby) {
+      // Full cheeks and a soft chin filling the bottom of the face opening.
+      for (const dz of [-1, 1]) add(head, new THREE.SphereGeometry(W * 0.135, 14, 10), skin, W * 0.19, -W * 0.14, dz * W * 0.135);
+      add(head, new THREE.SphereGeometry(W * 0.15, 14, 10), skin, W * 0.16, -W * 0.21, 0, 1, 0.75, 1.25);
     }
     if (outfit.nose) add(head, new THREE.SphereGeometry(W * 0.085, 8, 6), skin, W * 0.4, -W * 0.03, 0);
     if (outfit.charm !== undefined) {
@@ -616,6 +637,37 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
       // Rosy cheeks or a visor glow.
       add(head, new THREE.SphereGeometry(W * 0.05, 8, 6), toon(outfit.mask !== undefined ? 0xffe060 : 0xff6f9a), W * 0.33, -W * 0.08, W * 0.14);
       add(head, new THREE.SphereGeometry(W * 0.05, 8, 6), toon(outfit.mask !== undefined ? 0xffe060 : 0xff6f9a), W * 0.33, -W * 0.08, -W * 0.14);
+    } else if (outfit.style === 'polo') {
+      // One pear-shaped piece from the hem to the neck, with a soft belly pushed out in front.
+      pads.visible = false;
+      torso.visible = false;
+      const profile = [[0.33, 0.42], [0.385, 0.44], [0.41, 0.49], [0.41, 0.54], [0.385, 0.6], [0.34, 0.66], [0.26, 0.71], [0.15, 0.745]];
+      const shirt = new THREE.LatheGeometry(new THREE.SplineCurve(profile.map(([rad, y]) => new THREE.Vector2(W * rad, H * y))).getPoints(24), 28);
+      const at = shirt.attributes.position;
+      for (let i = 0; i < at.count; i++) {
+        const front = Math.max(0, at.getX(i) / (W * 0.41));
+        at.setX(i, at.getX(i) * 0.85 + W * 0.11 * front * Math.exp(-(((at.getY(i) / H - 0.52) / 0.12) ** 2)));
+      }
+      shirt.computeVertexNormals();
+      add(body, shirt, jersey, 0, 0, 0);
+      for (const dz of [-1, 1]) add(body, new THREE.SphereGeometry(W * 0.16, 12, 10), jersey, 0, H * 0.675, dz * W * 0.36);
+      // Seat of the trousers.
+      add(body, new THREE.SphereGeometry(W * 0.36, 16, 12), bottom, 0, H * 0.43, 0, 0.9, 0.5, 1);
+      // Lift the head a little so the collar shows: a band round the neck, two points and a button placket.
+      head.position.y = H * 0.9;
+      const collarMat = toon(new THREE.Color(outfit.top).multiplyScalar(0.62).getHex());
+      add(body, new THREE.TorusGeometry(W * 0.2, W * 0.05, 8, 20), collarMat, W * 0.02, H * 0.735, 0).rotation.x = Math.PI / 2;
+      for (const dz of [-1, 1]) {
+        const point = add(body, new THREE.ConeGeometry(W * 0.1, W * 0.2, 4), collarMat, W * 0.25, H * 0.69, dz * W * 0.105, 0.35, 1, 1);
+        point.rotation.set(dz * 0.35, 0, Math.PI + 0.55);
+      }
+      add(body, new THREE.BoxGeometry(W * 0.03, H * 0.1, W * 0.08), collarMat, W * 0.32, H * 0.645, 0).rotation.z = 0.5;
+      for (const [x, y] of [[0.315, 0.665], [0.36, 0.63]]) add(body, new THREE.SphereGeometry(W * 0.022, 8, 6), toon(0xffffff), W * x, H * y, 0);
+      // Sleeve cuffs.
+      for (const a of [armL, armR]) add(a, new THREE.CylinderGeometry(W * 0.125, W * 0.135, H * 0.03, 14), collarMat, 0, -H * 0.115, 0);
+      // Short sleeves: bare forearms.
+      for (const a of [foreL, foreR]) (a.children[0] as THREE.Mesh).material = skin;
+      for (const sh of [shinL, shinR]) add(sh, new THREE.SphereGeometry(W * 0.16, 10, 8), toon(outfit.shoes), W * 0.08, KNEE - H * 0.39, 0, 1.3, 0.7, 0.95);
     } else if (outfit.style === 'tunic') {
       // Tunic over the shirt; tights below (legs in `bottom`), sleeves in the tunic color.
       torso.scale.set(0.85, 1, 0.95);

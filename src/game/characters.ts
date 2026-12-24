@@ -52,6 +52,7 @@ export const CHARACTER_KINDS: readonly CharacterKind[] = [
   { id: 'cloud', name: 'Cloud', height: 72, color: '#f2d24a', description: 'All around aggressive attacker', stats: { offensiveInsight: 55, defensiveInsight: 55, strength: 75, speed: 75, agility: 75, catch: 40, throw: 35, tackle: 65, block: 65 } },
   { id: 'bayonetta', name: 'Bayonetta', height: 74, color: '#a878e0', description: 'Agile quick and smart defender', stats: { offensiveInsight: 55, defensiveInsight: 80, strength: 50, speed: 80, agility: 95, catch: 55, throw: 35, tackle: 70, block: 20 } },
   { id: 'samus', name: 'Samus', height: 75, color: '#5fc7c0', stats: { offensiveInsight: 45, defensiveInsight: 55, strength: 70, speed: 55, agility: 50, catch: 60, throw: 70, tackle: 65, block: 70 } },
+  { id: 'rodrae', name: 'Rodrae', height: 56, color: '#e3c48a', description: 'A pint-sized wrecking ball who hits hard, blocks anyone and has great hands', stats: { offensiveInsight: 40, defensiveInsight: 75, strength: 85, speed: 65, agility: 75, catch: 90, throw: 90, tackle: 100, block: 95 } },
 ];
 
 /**
@@ -81,6 +82,7 @@ export const BUILDS: Readonly<Record<string, number>> = {
   cloud: 0.95,
   bayonetta: 0.68,
   daisy: 0.72,
+  rodrae: 1.35,
 };
 
 /** A character's build (1 = Human). */
