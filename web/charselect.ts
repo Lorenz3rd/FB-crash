@@ -73,7 +73,7 @@ function pickTile(kind: CharacterKind, onPick: (id: string) => void) {
   return b;
 }
 
-/** Fill `grid` with every character in boxes by category, then a plain box for those without one. */
+/** Fill `grid` with every character in rows by category, then a plain row for those without one. */
 export function fillPickGrid(grid: HTMLElement, onPick: (id: string) => void) {
   for (const cat of [...CATEGORIES, undefined]) {
     const kinds = CHARACTER_KINDS.filter((k) => k.category === cat?.id);
