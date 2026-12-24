@@ -1,8 +1,7 @@
 /**
  * Head-on drawings of each character's head, for the face tiles on character select
  * (web/charselect.ts). Flat cartoon SVG on a 100 x 100 canvas; the tile supplies the background.
- * Lil Shawty and Levon are stand-ins until there are pictures to draw them from, and Samus is a
- * plain football helmet until there is art for the character.
+ * Samus is a plain football helmet until there is art for the character.
  */
 const INK = '#1b2340';
 const P = (d: string, fill: string, sw = 2.5) => `<path d="${d}" fill="${fill}" stroke="${INK}" stroke-width="${sw}" stroke-linejoin="round" stroke-linecap="round"/>`;
@@ -29,8 +28,30 @@ const gown = (hair: string, iris: string, gem: string) =>
 
 const DRAWINGS: Record<string, () => string> = {
   human: () => ears('#f2c49b') + head('#f2c49b') + P('M22 52 Q18 22 50 22 Q82 22 78 52 Q68 36 50 37 Q32 36 22 52 Z', '#6b4326') + eyes(55, '#3a2a1a') + smile(72),
-  'lil-shawty': () => ears('#e8b48c') + head('#e8b48c') + P('M20 54 Q16 18 50 20 Q84 18 80 54 Q70 34 50 36 Q30 34 20 54 Z', '#2a1c14') + eyes(55, '#3a2a1a') + smile(72),
-  levon: () => ears('#c68a5e') + head('#c68a5e') + P('M23 48 Q24 24 50 24 Q76 24 77 48 Q66 38 50 38 Q34 38 23 48 Z', '#1d1410') + eyes(55, '#3a2a1a') + smile(72),
+  'lil-shawty': () =>
+    // Short blond hair pushed up in front; white collar and a black coat.
+    P('M12 99 Q16 82 50 82 Q84 82 88 99 Z', '#26262c') +
+    P('M36 84 L64 84 L58 99 L42 99 Z', '#fff') +
+    ears('#f0c4a0') +
+    head('#f0c4a0') +
+    P('M22 52 Q18 34 24 24 L30 26 L33 13 L41 19 L48 8 L55 18 L65 10 L68 22 L77 21 Q83 34 78 52 Q74 42 70 38 Q50 32 30 38 Q26 42 22 52 Z', '#f0cf6a') +
+    both(L('M39 33 L37 23', '#c99a34', 2.5)) +
+    L('M51 32 L51 20', '#c99a34', 2.5) +
+    eyes(56, '#3a2a1a') +
+    smile(72),
+  levon: () =>
+    // Wispy red-blond hair; checked shirt collar and a gold chain.
+    P('M14 99 Q18 83 50 83 Q82 83 86 99 Z', '#fff') +
+    ['24 91 #8fd98a', '32 94 #1f3a7a', '66 94 #1f3a7a', '74 91 #8fd98a'].map((q) => q.split(' ')).map(([x, y, c]) => `<rect x="${x}" y="${y}" width="4" height="4" fill="${c}"/>`).join('') +
+    ears('#ffe4d4') +
+    head('#ffe4d4') +
+    L('M34 84 Q50 101 66 84', INK, 6) +
+    L('M34 84 Q50 101 66 84', '#f2b920', 3) +
+    P('M22 52 Q20 25 50 23 Q80 25 78 52 Q74 42 69 38 L64 43 L59 36 L52 42 L46 36 L40 43 L35 37 Q26 42 22 52 Z', '#e0935a') +
+    both(L('M40 24 Q37 18 32 17 M31 29 Q26 25 21 26', '#e0935a', 2.5)) +
+    L('M50 23 Q51 16 56 14', '#e0935a', 2.5) +
+    eyes(56, '#4a7ab0') +
+    smile(72),
   mario: () => plumber('#e52521', 'M', '#ffcc99', '#3b2314'),
   luigi: () => plumber('#27a843', 'L', '#ffcc99', '#3b2314'),
   wario: () => both(P('M22 52 L6 40 L24 68 Z', '#f0b48a')) + head('#f0b48a', 29, 28) + cap('#ffd21f', 'W', '#7b2fb0') + eyes(48, '#3a7a2a', 10, 4.5, 6) + P('M12 62 L32 66 L50 60 L68 66 L88 62 L72 76 L60 72 L50 78 L40 72 L28 76 Z', '#2a1c14') + E(50, 60, 11, 9, '#e98a94') + L('M38 82 Q50 87 62 82'),
