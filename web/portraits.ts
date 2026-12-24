@@ -1,6 +1,8 @@
 /**
  * Head-on drawings of each character's head, for the face tiles on character select
  * (web/charselect.ts). Flat cartoon SVG on a 100 x 100 canvas; the tile supplies the background.
+ * Characters with a Blender model (web/models) can use a picture of that model's head instead: a
+ * square PNG with a clear background in web/faces.
  * Lil Shawty and Levon are stand-ins until there are pictures to draw them from, and Samus is a
  * plain football helmet until there is art for the character.
  */
@@ -9,6 +11,8 @@ const P = (d: string, fill: string, sw = 2.5) => `<path d="${d}" fill="${fill}" 
 const E = (x: number, y: number, rx: number, ry: number, fill: string, sw = 2.5) => `<ellipse cx="${x}" cy="${y}" rx="${rx}" ry="${ry}" fill="${fill}" stroke="${INK}" stroke-width="${sw}"/>`;
 const C = (x: number, y: number, r: number, fill: string, sw = 2.5) => E(x, y, r, r, fill, sw);
 const L = (d: string, color = INK, w = 3) => `<path d="${d}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`;
+/** A picture from web/faces, filling the tile. */
+const picture = (file: string) => `<image href="faces/${file}" width="100" height="100"/>`;
 /** A shape and its mirror image on the other side. */
 const both = (s: string) => `${s}<g transform="matrix(-1 0 0 1 100 0)">${s}</g>`;
 const eyes = (y: number, iris: string, dx = 12, rx = 5, ry = 7) => both(E(50 - dx, y, rx, ry, '#fff', 2) + E(50 - dx + 1, y + 1, rx * 0.6, ry * 0.65, iris, 0) + C(50 - dx + 2, y - 2, 1.4, '#fff', 0));
@@ -31,7 +35,7 @@ const DRAWINGS: Record<string, () => string> = {
   human: () => ears('#f2c49b') + head('#f2c49b') + P('M22 52 Q18 22 50 22 Q82 22 78 52 Q68 36 50 37 Q32 36 22 52 Z', '#6b4326') + eyes(55, '#3a2a1a') + smile(72),
   'lil-shawty': () => ears('#e8b48c') + head('#e8b48c') + P('M20 54 Q16 18 50 20 Q84 18 80 54 Q70 34 50 36 Q30 34 20 54 Z', '#2a1c14') + eyes(55, '#3a2a1a') + smile(72),
   levon: () => ears('#c68a5e') + head('#c68a5e') + P('M23 48 Q24 24 50 24 Q76 24 77 48 Q66 38 50 38 Q34 38 23 48 Z', '#1d1410') + eyes(55, '#3a2a1a') + smile(72),
-  mario: () => plumber('#e52521', 'M', '#ffcc99', '#3b2314'),
+  mario: () => picture('mario.png'),
   luigi: () => plumber('#27a843', 'L', '#ffcc99', '#3b2314'),
   wario: () => both(P('M22 52 L6 40 L24 68 Z', '#f0b48a')) + head('#f0b48a', 29, 28) + cap('#ffd21f', 'W', '#7b2fb0') + eyes(48, '#3a7a2a', 10, 4.5, 6) + P('M12 62 L32 66 L50 60 L68 66 L88 62 L72 76 L60 72 L50 78 L40 72 L28 76 Z', '#2a1c14') + E(50, 60, 11, 9, '#e98a94') + L('M38 82 Q50 87 62 82'),
   peach: () => gown('#ffd84a', '#2b6fe8', '#2b8fe8'),
@@ -62,7 +66,7 @@ const DRAWINGS: Record<string, () => string> = {
     both(L('M40 64 L41 79', '#aab3c2', 5)),
 };
 
-/** The head drawing for a character as a standalone SVG, or undefined if there isn't one. */
+/** The head drawing for a character as an inline SVG, or undefined if there isn't one. */
 export function portraitSvg(id: string): string | undefined {
   const draw = DRAWINGS[id];
   return draw && `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" aria-hidden="true">${draw()}</svg>`;
