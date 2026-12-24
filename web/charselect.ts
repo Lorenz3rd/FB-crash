@@ -51,10 +51,6 @@ export function face(kind: CharacterKind, size: 'big' | 'small') {
   return f;
 }
 
-const anyOr = (spot: string, side: string) => (spot === 'All' ? `anywhere on ${side}` : `${spot} on ${side}`);
-/** "Best at RB on offense, CB on defense" */
-export const bestText = (kind: CharacterKind) => (kind.best ? `Best at ${anyOr(kind.best.off, 'offense')}, ${anyOr(kind.best.def, 'defense')}` : '');
-
 /** One character to pick: face, best positions overlapping its bottom edge, and name. */
 function pickTile(kind: CharacterKind, onPick: (id: string) => void) {
   const b = el('button', 'chs-pick');
@@ -66,7 +62,6 @@ function pickTile(kind: CharacterKind, onPick: (id: string) => void) {
     const badge = el('span', 'chs-best');
     badge.append(el('span', 'off', kind.best.off.toUpperCase()), el('span', 'def', kind.best.def.toUpperCase()));
     pic.append(badge);
-    b.title = bestText(kind);
   }
   b.append(pic, el('span', 'chs-pick-name', kind.name));
   b.onclick = () => onPick(kind.id);
@@ -166,7 +161,6 @@ export function renderCharacterSelect(
       tag.style.setProperty('--cat', cat.color);
       head.append(tag);
     }
-    if (kind.best) head.append(el('span', 'chs-best-text', bestText(kind)));
     const chips = el('div', 'chs-chips');
     if (!kind.stats) {
       info.append(head, el('p', 'chs-blurb', "Plays with each spot's default stats."));

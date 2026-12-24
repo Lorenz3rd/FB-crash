@@ -6,7 +6,7 @@
 import { DefensivePlay, OffensivePlay, STAT_KEYS, toDiagram } from '../src/sim';
 import { playbookFor } from '../src/game/playbook';
 import { callSets, drawDefense, drawOffense } from './playcards';
-import { bestText, face, fillPickGrid, STAT_SHORT } from './charselect';
+import { face, fillPickGrid, STAT_SHORT } from './charselect';
 import { categoryOf, heightText, HUMAN, kindOf } from '../src/game/characters';
 import { CallChoice, PhoneToHost, PhoneView, TEAM_PALETTE } from './h2h-protocol';
 import { openRelay } from './relay';
@@ -188,11 +188,13 @@ function renderSelect(v: PhoneView) {
   const btn = $<HTMLButtonElement>('ph-picks-ready');
   btn.textContent = ready ? '✏️ Change picks' : '✔ Ready';
   btn.classList.toggle('primary', !ready);
+  // Only shown once your picks are in: whether the other player is ready too.
+  $('ph-sel-hint').hidden = !ready;
   $('ph-sel-hint').textContent = ready
     ? v.oppPicksReady
       ? 'Both teams are ready!'
       : `Waiting for ${v.opponent?.name ?? 'the other player'}…`
-    : 'Tap a character, then tap a spot on your roster.';
+    : '';
   show('ph-select');
 }
 
@@ -202,7 +204,7 @@ function pickKind(id: string, chosen = true) {
   const kind = kindOf(id);
   syncPicked();
   $('ph-sel-name').textContent = kind.name;
-  $('ph-sel-height').textContent = [`Height ${heightText(kind.height)}`, categoryOf(kind)?.label, bestText(kind)].filter(Boolean).join(' · ');
+  $('ph-sel-height').textContent = [`Height ${heightText(kind.height)}`, categoryOf(kind)?.label].filter(Boolean).join(' · ');
   const chips = $('ph-sel-chips');
   chips.innerHTML = '';
   if (!kind.stats) chips.append(Object.assign(document.createElement('span'), { className: 'ph-sel-blurb', textContent: "Plays with each spot's default stats." }));
