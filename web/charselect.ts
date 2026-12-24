@@ -3,7 +3,7 @@
  * Head-To-Head (web/h2h.ts).
  *
  * Home roster on the left, away roster on the right, every character's face in the
- * middle, grouped by category (All-Around, Speed, Strength, Skill, Intellect), with their best
+ * middle, grouped by category (All-Around, Speed, Power, Skill, Intellect), with their best
  * position on offense and defense on a badge. Click a face, then click spots on either roster to put that character there.
  * Right-click a spot to put a Human (the default) back.
  * Characters have fixed stats; Human plays with each spot's default stats.

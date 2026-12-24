@@ -26,7 +26,7 @@ describe('characters', () => {
     for (const c of CATEGORIES) expect(sorted.some((k) => k.category === c.id), c.label).toBe(true);
     for (const k of CHARACTER_KINDS) expect(!!k.best, k.name).toBe(!!k.category);
     expect(kindOf('peach')).toMatchObject({ category: 'intellect', best: { off: 'RB', def: 'CB' } });
-    expect(categoryOf(kindOf('bowser'))?.label).toBe('Strength');
+    expect(categoryOf(kindOf('bowser'))?.label).toBe('Power');
     expect(categoryOf(kindOf(HUMAN))).toBeUndefined();
   });
 

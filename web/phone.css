@@ -49,9 +49,9 @@ body.phone .big, body.phone a.button { min-width: 0; width: 100%; max-width: 380
 .ph-sel-spot .chs-spot-text b { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ph-sel-spot .chs-spot-text small { font-size: 11px; }
 .ph-select.placing .ph-sel-spot { border-color: var(--gold) !important; }
-.ph-sel-grid { display: flex; flex-direction: column; gap: 7px; }
-.ph-sel-grid .chs-cat { display: block; border-width: 3px; border-radius: 14px; }
-.ph-sel-grid .chs-cat-head { display: block; width: auto; padding: 1px 2px 4px; font-size: 13px; }
+.ph-sel-grid { display: flex; flex-direction: column; gap: 7px; margin-top: 0; }
+.ph-sel-grid .chs-cat { border-width: 3px; border-radius: 14px; overflow: hidden; }
+.ph-sel-grid .chs-cat-head { position: static; padding: 1px 2px 4px; font-size: 13px; line-height: normal; text-align: center; color: var(--cat-ink); background: var(--cat, #9fb3cc); border-radius: 0; }
 .ph-sel-grid .chs-cat-picks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; padding: 3px 1px; }
 .ph-sel-grid .chs-best { margin-top: -8px; font-size: 9px; border-width: 1.5px; }
 .ph-sel-grid .chs-best span { min-width: 20px; padding: 2px 3px; }

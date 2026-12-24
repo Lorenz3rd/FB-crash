@@ -280,13 +280,15 @@ dialog.cc::backdrop { background: rgba(23, 51, 107, .45); }
 .chs-hint { margin: 0 0 10px; text-align: center; font-weight: 700; color: var(--ink); background: #eef8ff; border-radius: 14px; padding: 6px 12px; }
 .chs-hint.flash { animation: chs-flash .9s; }
 @keyframes chs-flash { 0%, 60% { background: #ffe14a; transform: scale(1.03); } }
-/* one row per category, its name on the left; characters without one share the last row */
-.chs-grid { display: flex; flex-direction: column; gap: 7px; }
-.chs-cat { --cat-ink: #fff; display: flex; border: 4px solid var(--cat, #9fb3cc); border-radius: 18px; background: color-mix(in srgb, var(--cat, #9fb3cc) 13%, #fff); overflow: hidden; }
-.chs-cat-head { background: var(--cat, #9fb3cc); color: var(--cat-ink); font-size: 16px; font-weight: 700; text-align: center; display: grid; place-items: center; flex: none; width: 92px; box-sizing: border-box; padding-right: 4px; white-space: nowrap; }
+/* one row per category, its name set into the top left of the border; characters without one share the last row */
+.chs-grid { display: flex; flex-direction: column; gap: 15px; margin-top: 20px; }
+.chs-cat { --cat-ink: #fff; --tint: color-mix(in srgb, var(--cat, #9fb3cc) 13%, #fff); position: relative; border: 4px solid var(--cat, #9fb3cc); border-radius: 18px; background: var(--tint); }
+.chs-cat-head { position: absolute; z-index: 1; top: -15px; left: 16px; padding: 0 8px; font-size: 18px; font-weight: 700; line-height: 26px; white-space: nowrap; color: color-mix(in srgb, var(--cat, #6d829e) 82%, #000); background: linear-gradient(#fff 50%, var(--tint) 50%); border-radius: 8px; }
 .cat-all-around, .cat-other { --cat-ink: var(--ink); }
-.chs-cat-picks { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); padding: 1px 3px; }
+.cat-all-around .chs-cat-head { color: #946200; }
 .chs-cat .chs-pick { padding: 5px 2px 4px !important; gap: 2px; }
+.chs-cat-picks { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); padding: 11px 8px 4px; }
+.chs-cat .chs-pick.picked { transform: none; }
 /* best positions: offense on white, defense on navy, overlapping the bottom of the picture */
 .chs-pic { position: relative; isolation: isolate; display: grid; justify-items: center; }
 .chs-best { display: flex; margin-top: -11px; z-index: 1; border: 2px solid var(--ink); border-radius: 999px; overflow: hidden; font-size: 12px; font-weight: 700; line-height: 1; }
