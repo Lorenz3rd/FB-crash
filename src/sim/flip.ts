@@ -39,20 +39,43 @@ export function flipOffense(play: OffensivePlay, width: number): OffensivePlay {
   return out;
 }
 
+/**
+ * Defenders keep their sides too: within each group (DL, LB, CB, S) the left-most defender stays
+ * the left-most, so the alignments are mirrored and handed to the slot now standing on that side.
+ */
+function defenseSwap(play: DefensivePlay): Record<string, AnyDefSlot> {
+  const slots = Object.keys(play.alignment) as AnyDefSlot[];
+  const yOf = (s: AnyDefSlot) => {
+    const a = play.alignment[s]!;
+    return a.y ?? 20;
+  };
+  const groups = new Map<string, AnyDefSlot[]>();
+  for (const s of slots) groups.set(s.replace(/\d+$/, ''), [...(groups.get(s.replace(/\d+$/, '')) ?? []), s]);
+  const map: Record<string, AnyDefSlot> = {};
+  for (const g of groups.values()) {
+    const sorted = [...g].sort((x, y) => yOf(x) - yOf(y));
+    // The slot that takes over `sorted[i]`'s alignment, mirrored, is the one on the opposite end.
+    sorted.forEach((s, i) => (map[s] = sorted[sorted.length - 1 - i]));
+  }
+  return map;
+}
+
 export function flipDefense(play: DefensivePlay, width: number): DefensivePlay {
+  const from = defenseSwap(play); // new slot -> slot whose alignment it takes (mirrored)
   const alignment = {} as DefensivePlay['alignment'];
-  for (const [slot, a] of Object.entries(play.alignment) as [AnyDefSlot, DefAlignment][]) {
+  const assignments = {} as DefensivePlay['assignments'];
+  for (const slot of Object.keys(play.alignment) as AnyDefSlot[]) {
+    const src = from[slot];
+    const a = play.alignment[src]!;
     const f: DefAlignment = { ...a };
     if (a.y !== undefined) f.y = m(width, a.y);
     if (a.over) f.over = offSlot(a.over);
     (alignment as Record<string, DefAlignment>)[slot] = f;
-  }
-  const assignments = {} as DefensivePlay['assignments'];
-  for (const [slot, a] of Object.entries(play.assignments) as [AnyDefSlot, DefAssignment][]) {
-    let f: DefAssignment = a;
-    if (a.kind === 'man') f = { ...a, target: offSlot(a.target) };
-    else if (a.kind === 'zone') f = { ...a, y: m(width, a.y) };
-    (assignments as Record<string, DefAssignment>)[slot] = f;
+    const g = play.assignments[src]!;
+    let h: DefAssignment = g;
+    if (g.kind === 'man') h = { ...g, target: offSlot(g.target) };
+    else if (g.kind === 'zone') h = { ...g, y: m(width, g.y) };
+    (assignments as Record<string, DefAssignment>)[slot] = h;
   }
   return { ...play, alignment, assignments };
 }
