@@ -591,9 +591,8 @@ function buildCharacter(p: FramePlayer, index: number, colors?: Partial<Record<'
       // Locks as [x, y, z, length, thickness, lean sideways, lean forward].
       const locks =
         outfit.hairStyle === 'wispy'
-          ? // Fine loose strands at the neck, and a few falling over the forehead.
-            [[-0.29, -0.27, 0, 0.16, 0.022, 0, 2.8], [-0.28, -0.27, 0.1, 0.18, 0.022, 0.25, 2.7], [-0.28, -0.27, -0.09, 0.14, 0.022, -0.3, 2.7], [-0.22, -0.27, 0.19, 0.16, 0.022, 0.5, 2.8], [-0.22, -0.27, -0.2, 0.18, 0.022, -0.45, 2.8],
-             [0.325, 0.075, 0.02, 0.1, 0.02, 0.45, 3], [0.325, 0.08, -0.03, 0.09, 0.018, 0.3, 3], [0.31, 0.085, 0.075, 0.08, 0.018, 0.6, 3], [0.31, 0.085, -0.085, 0.08, 0.018, 0.2, 3], [0.27, 0.07, 0.15, 0.1, 0.02, 0.5, 3], [0.27, 0.07, -0.155, 0.1, 0.02, 0.2, 3]]
+          ? // Fine loose strands at the neck; none in front of the helmet.
+            [[-0.29, -0.27, 0, 0.16, 0.022, 0, 2.8], [-0.28, -0.27, 0.1, 0.18, 0.022, 0.25, 2.7], [-0.28, -0.27, -0.09, 0.14, 0.022, -0.3, 2.7], [-0.22, -0.27, 0.19, 0.16, 0.022, 0.5, 2.8], [-0.22, -0.27, -0.2, 0.18, 0.022, -0.45, 2.8]]
           : // The front pushed up a little, over the brow of the helmet, in soft rounded tufts.
             [[0.34, 0.14, 0.02, 0.17, 0.05, 0.3, -0.45], [0.335, 0.135, 0.085, 0.15, 0.048, 0.45, -0.45], [0.335, 0.135, -0.045, 0.17, 0.05, 0.2, -0.45], [0.32, 0.125, -0.11, 0.14, 0.045, 0.1, -0.45], [0.3, 0.12, 0.145, 0.11, 0.042, 0.6, -0.45], [0.3, 0.12, -0.16, 0.1, 0.04, 0, -0.45]];
       for (const [x, y, z, len, thick, side, fwd] of locks) add(head, outfit.hairStyle === 'wispy' ? new THREE.ConeGeometry(W * thick, W * len, 7) : new THREE.CapsuleGeometry(W * thick, W * len * 0.7, 4, 10), hairMat, W * x, W * y, W * z).rotation.set(side, 0, fwd);
