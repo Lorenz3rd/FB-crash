@@ -6,8 +6,8 @@
 import { DefensivePlay, OffensivePlay, STAT_KEYS, toDiagram } from '../src/sim';
 import { playbookFor } from '../src/game/playbook';
 import { callSets, drawDefense, drawOffense } from './playcards';
-import { face, STAT_SHORT } from './charselect';
-import { CHARACTER_KINDS, heightText, HUMAN, kindOf } from '../src/game/characters';
+import { bestText, face, fillPickGrid, STAT_SHORT } from './charselect';
+import { categoryOf, heightText, HUMAN, kindOf } from '../src/game/characters';
 import { CallChoice, PhoneToHost, PhoneView, TEAM_PALETTE } from './h2h-protocol';
 import { openRelay } from './relay';
 import { makePicker, renderPositions } from './positions-ui';
@@ -180,14 +180,7 @@ function renderSelect(v: PhoneView) {
   // Characters (right)
   const grid = $('ph-sel-grid');
   if (!grid.childElementCount) {
-    for (const kind of CHARACTER_KINDS) {
-      const b = document.createElement('button');
-      b.className = 'chs-pick';
-      b.dataset.kind = kind.id;
-      b.append(face(kind, 'big'), Object.assign(document.createElement('span'), { className: 'chs-pick-name', textContent: kind.name }));
-      b.onclick = () => !view?.picksReady && pickKind(kind.id);
-      grid.append(b);
-    }
+    fillPickGrid(grid, (id) => !view?.picksReady && pickKind(id));
   }
   if (previewColor !== v.color) closePreview();
   if (!selKind) pickKind(v.roster[0]?.kind ?? HUMAN, false);
@@ -209,7 +202,7 @@ function pickKind(id: string, chosen = true) {
   const kind = kindOf(id);
   syncPicked();
   $('ph-sel-name').textContent = kind.name;
-  $('ph-sel-height').textContent = `Height ${heightText(kind.height)}`;
+  $('ph-sel-height').textContent = [`Height ${heightText(kind.height)}`, categoryOf(kind)?.label, bestText(kind)].filter(Boolean).join(' · ');
   const chips = $('ph-sel-chips');
   chips.innerHTML = '';
   if (!kind.stats) chips.append(Object.assign(document.createElement('span'), { className: 'ph-sel-blurb', textContent: "Plays with each spot's default stats." }));
