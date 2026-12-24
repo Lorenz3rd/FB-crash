@@ -282,7 +282,7 @@ dialog.cc::backdrop { background: rgba(23, 51, 107, .45); }
 @keyframes chs-flash { 0%, 60% { background: #ffe14a; transform: scale(1.03); } }
 /* one row per category, its name set into the top left of the border; characters without one share the last row */
 .chs-grid { display: flex; flex-direction: column; gap: 15px; margin-top: 20px; }
-.chs-cat { --cat-ink: #fff; --tint: color-mix(in srgb, var(--cat, #9fb3cc) 13%, #fff); position: relative; border: 4px solid var(--cat, #9fb3cc); border-radius: 18px; background: var(--tint); }
+.chs-cat { --cat-ink: #fff; --tint: color-mix(in srgb, var(--cat, #9fb3cc) 13%, #fff); position: relative; isolation: isolate; border: 4px solid var(--cat, #9fb3cc); border-radius: 18px; background: var(--tint); }
 .chs-cat-head { position: absolute; z-index: 1; top: -15px; left: 16px; padding: 0 8px; font-size: 18px; font-weight: 700; line-height: 26px; white-space: nowrap; color: color-mix(in srgb, var(--cat, #6d829e) 82%, #000); background: linear-gradient(#fff 50%, var(--tint) 50%); border-radius: 8px; }
 .cat-all-around, .cat-other { --cat-ink: var(--ink); }
 .cat-all-around .chs-cat-head { color: #946200; }
