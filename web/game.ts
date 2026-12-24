@@ -23,6 +23,7 @@ import {
   StatKey,
 } from '../src/sim';
 import { playbookFor } from '../src/game/playbook';
+import { flipPlay, fieldFor } from '../src/sim';
 import { callSets, CallSet, describe, drawDefense, drawOffense, setCardMode } from './playcards';
 import { applyPlay, downAndDistance, GameState, newGame, other, PlayOutcome, spotName, TeamId, winner } from '../src/game/quickcrash';
 import * as ex from '../src/game/exhibition';
@@ -327,6 +328,7 @@ function huddleSpec(state: Game, flip: boolean): HuddleSpec {
 async function callPlay(userPlay: OffensivePlay | DefensivePlay) {
   if (busy || game.over || dueKick()) return;
   busy = true;
+  setFlip(false);
   hideSheet();
   const onOffense = game.offense === user;
   const offPlay = (onOffense ? userPlay : pick(pb().offense)) as OffensivePlay;
@@ -489,13 +491,33 @@ function hideSheet() {
   sheet.hidden = true;
 }
 
+/** Flip toggle: mirrors every play card (and the play that gets run) to the other side of the field. */
+let flipped = false;
+let lastSets: CallSet[] = [];
+function setFlip(on: boolean) {
+  flipped = on;
+  const b = $('cs-flip');
+  b.setAttribute('aria-pressed', String(on));
+  b.textContent = on ? '↔ Flipped' : '↔ Flip play';
+}
+$('cs-flip').onclick = () => {
+  setFlip(!flipped);
+  const keep = sheetPage;
+  buildPages(lastSets);
+  sheetPage = keep;
+  track.scrollLeft = keep * track.clientWidth;
+};
+
 function buildPages(sets: CallSet[]) {
+  lastSets = sets;
+  const width = fieldFor(game.mode).width;
   track.innerHTML = '';
   sheetPages = sets.length;
   sets.forEach((set) => {
     const page = document.createElement('div');
     page.className = 'cs-page';
-    for (const { play, tag, tagClass } of set.plays) {
+    for (const { play: base, tag, tagClass } of set.plays) {
+      const play = flipped ? flipPlay(base, width) : base;
       const btn = document.createElement('button');
       btn.className = 'cs-card';
       const cv = document.createElement('canvas');

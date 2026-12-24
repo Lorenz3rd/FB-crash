@@ -10,3 +10,4 @@ export * from './plays11';
 export * from './defdesigner';
 export * from './kick';
 export * from './ratings';
+export * from './flip';

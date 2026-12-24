@@ -3,7 +3,7 @@
  * call the coin toss and call (or draw) plays. Bundled into site/phone.html. Every screen is
  * drawn from the PhoneView the PC sends after each change (web/h2h.ts runs the game).
  */
-import { DefensivePlay, OffensivePlay, STAT_KEYS, toDiagram } from '../src/sim';
+import { DefensivePlay, fieldFor, flipPlay, OffensivePlay, STAT_KEYS, toDiagram } from '../src/sim';
 import { playbookFor } from '../src/game/playbook';
 import { callSets, drawDefense, drawOffense } from './playcards';
 import { face, STAT_SHORT } from './charselect';
@@ -344,8 +344,24 @@ function renderGame(v: PhoneView, prev: PhoneView | null) {
   show('ph-game');
 }
 
+/** Flip toggle: mirrors every play card (and the play that gets called) to the other side of the field. */
+let flipped = false;
+function setFlip(on: boolean) {
+  flipped = on;
+  const b = $('ph-flip');
+  b.setAttribute('aria-pressed', String(on));
+  b.textContent = on ? '↔ Flipped' : '↔ Flip play';
+}
+$('ph-flip').onclick = () => {
+  const keep = page;
+  setFlip(!flipped);
+  buildList(builtFor ?? true);
+  goToPage(keep);
+};
+
 function buildList(onOffense: boolean) {
   builtFor = onOffense;
+  const width = fieldFor('7v7').width;
   list.innerHTML = '';
   const book = onOffense ? pb.offense : pb.defense;
   const sets = callSets(onOffense);
@@ -353,7 +369,8 @@ function buildList(onOffense: boolean) {
   sets.forEach((set) => {
     const pg = document.createElement('div');
     pg.className = 'ph-page';
-    for (const { play, tag, tagClass } of set.plays) {
+    for (const { play: base, tag, tagClass } of set.plays) {
+      const play = flipped ? flipPlay(base, width) : base;
       const btn = document.createElement('button');
       btn.className = 'cs-card ph-card';
       btn.dataset.name = play.name;
@@ -370,8 +387,8 @@ function buildList(onOffense: boolean) {
       i.textContent = tag;
       info.querySelector('b')!.textContent = play.name;
       btn.append(cv, info);
-      const index = (book as (OffensivePlay | DefensivePlay)[]).indexOf(play);
-      btn.onclick = () => call({ book: index });
+      const index = (book as (OffensivePlay | DefensivePlay)[]).indexOf(base);
+      btn.onclick = () => call(flipped ? { custom: play } : { book: index });
       pg.append(btn);
     }
     list.append(pg);
@@ -384,6 +401,10 @@ function buildList(onOffense: boolean) {
 function call(choice: CallChoice) {
   if (!view || view.phase !== 'call') return;
   send({ k: 'call', play: choice });
+  if (flipped) {
+    setFlip(false);
+    buildList(builtFor ?? true);
+  }
 }
 
 function goToPage(i: number) {
