@@ -3,8 +3,7 @@
  * (web/charselect.ts). Flat cartoon SVG on a 100 x 100 canvas; the tile supplies the background.
  * Characters with a Blender model (web/models) can use a picture of that model's head instead: a
  * square PNG with a clear background in web/faces.
- * Lil Shawty and Levon are stand-ins until there are pictures to draw them from, and Samus is a
- * plain football helmet until there is art for the character.
+ * Samus is a plain football helmet until there is art for the character.
  */
 const INK = '#1b2340';
 const P = (d: string, fill: string, sw = 2.5) => `<path d="${d}" fill="${fill}" stroke="${INK}" stroke-width="${sw}" stroke-linejoin="round" stroke-linecap="round"/>`;
@@ -33,8 +32,30 @@ const gown = (hair: string, iris: string, gem: string) =>
 
 const DRAWINGS: Record<string, () => string> = {
   human: () => ears('#f2c49b') + head('#f2c49b') + P('M22 52 Q18 22 50 22 Q82 22 78 52 Q68 36 50 37 Q32 36 22 52 Z', '#6b4326') + eyes(55, '#3a2a1a') + smile(72),
-  'lil-shawty': () => ears('#e8b48c') + head('#e8b48c') + P('M20 54 Q16 18 50 20 Q84 18 80 54 Q70 34 50 36 Q30 34 20 54 Z', '#2a1c14') + eyes(55, '#3a2a1a') + smile(72),
-  levon: () => ears('#c68a5e') + head('#c68a5e') + P('M23 48 Q24 24 50 24 Q76 24 77 48 Q66 38 50 38 Q34 38 23 48 Z', '#1d1410') + eyes(55, '#3a2a1a') + smile(72),
+  'lil-shawty': () =>
+    // Short blond hair pushed up in front; white collar and a black coat.
+    P('M12 99 Q16 82 50 82 Q84 82 88 99 Z', '#26262c') +
+    P('M36 84 L64 84 L58 99 L42 99 Z', '#fff') +
+    ears('#f0c4a0') +
+    head('#f0c4a0') +
+    P('M22 52 Q18 34 24 24 L30 26 L33 13 L41 19 L48 8 L55 18 L65 10 L68 22 L77 21 Q83 34 78 52 Q74 42 70 38 Q50 32 30 38 Q26 42 22 52 Z', '#f0cf6a') +
+    both(L('M39 33 L37 23', '#c99a34', 2.5)) +
+    L('M51 32 L51 20', '#c99a34', 2.5) +
+    eyes(56, '#3a2a1a') +
+    smile(72),
+  levon: () =>
+    // Wispy red-blond hair; checked shirt collar and a gold chain.
+    P('M14 99 Q18 83 50 83 Q82 83 86 99 Z', '#fff') +
+    ['24 91 #8fd98a', '32 94 #1f3a7a', '66 94 #1f3a7a', '74 91 #8fd98a'].map((q) => q.split(' ')).map(([x, y, c]) => `<rect x="${x}" y="${y}" width="4" height="4" fill="${c}"/>`).join('') +
+    ears('#ffe4d4') +
+    head('#ffe4d4') +
+    L('M34 84 Q50 101 66 84', INK, 6) +
+    L('M34 84 Q50 101 66 84', '#f2b920', 3) +
+    P('M22 52 Q20 25 50 23 Q80 25 78 52 Q74 42 69 38 L64 43 L59 36 L52 42 L46 36 L40 43 L35 37 Q26 42 22 52 Z', '#e0935a') +
+    both(L('M40 24 Q37 18 32 17 M31 29 Q26 25 21 26', '#e0935a', 2.5)) +
+    L('M50 23 Q51 16 56 14', '#e0935a', 2.5) +
+    eyes(56, '#4a7ab0') +
+    smile(72),
   mario: () => picture('mario.png'),
   luigi: () => plumber('#27a843', 'L', '#ffcc99', '#3b2314'),
   wario: () => both(P('M22 52 L6 40 L24 68 Z', '#f0b48a')) + head('#f0b48a', 29, 28) + cap('#ffd21f', 'W', '#7b2fb0') + eyes(48, '#3a7a2a', 10, 4.5, 6) + P('M12 62 L32 66 L50 60 L68 66 L88 62 L72 76 L60 72 L50 78 L40 72 L28 76 Z', '#2a1c14') + E(50, 60, 11, 9, '#e98a94') + L('M38 82 Q50 87 62 82'),
@@ -56,6 +77,22 @@ const DRAWINGS: Record<string, () => string> = {
   ganondorf: () => pointed('#a89a5e') + head('#a89a5e', 27, 31) + P('M22 50 Q16 16 40 18 L50 26 L60 18 Q84 16 78 50 Q70 30 50 34 Q30 30 22 50 Z', '#d8521c') + C(50, 41, 4.5, '#ffd23a') + both(L('M30 48 L46 53', '#8a2c10', 5)) + eyes(57, '#d8a01c', 11, 4.5, 3.5) + P('M24 62 Q32 80 50 70 Q68 80 76 62 Q80 90 50 94 Q20 90 24 62 Z', '#d8521c') + L('M41 74 L59 74'),
   cloud: () => head('#ffd9b8', 25, 27, 60) + P('M22 62 L6 54 L18 46 L4 28 L24 32 L22 8 L40 22 L52 2 L62 22 L82 8 L78 32 L98 30 L82 46 L94 58 L76 60 L72 42 L62 54 L58 38 L46 52 L42 38 L30 52 L28 44 Z', '#f4d35a') + eyes(61, '#2fc0e8', 10, 4.5, 6) + L('M43 78 L57 78'),
   bayonetta: () => head('#f2c9ae', 23, 28, 60) + C(50, 18, 15, '#17131c') + P('M24 62 Q18 26 50 28 Q82 26 76 62 Q72 42 52 40 Q34 42 24 62 Z', '#17131c') + eyes(58, '#8a8f9c', 10, 4, 5) + both(P('M29 51 L49 51 L47 64 Q39 70 31 64 Z', 'none', 3)) + L('M49 54 L51 54') + P('M41 76 Q45 72 50 75 Q55 72 59 76 Q50 85 41 76 Z', '#c4283c', 1.5) + C(61, 71, 1.5, INK, 0) + both(C(27, 74, 3.5, '#ffd23a', 1.5)),
+  rodrae: () => {
+    // Locs: an inked strand with the hair color on top.
+    const loc = (d: string) => L(d, INK, 10) + L(d, '#2a1c14', 6);
+    return (
+      both(loc('M30 34 Q14 56 20 90') + loc('M24 36 Q6 54 10 82')) +
+      P('M24 98 Q26 84 50 84 Q74 84 76 98 Z', '#d22630') +
+      ears('#7a4a2c', 60, 32) +
+      E(50, 60, 32, 29, '#7a4a2c') +
+      P('M19 54 Q12 12 50 12 Q88 12 81 54 Q72 34 50 35 Q28 34 19 54 Z', '#2a1c14') +
+      both(loc('M42 18 Q28 26 24 48') + loc('M47 17 Q38 26 37 40')) +
+      both(E(29, 69, 7, 5, '#8f5a38', 0)) +
+      eyes(57, '#2a1a10', 11) +
+      E(50, 67, 5, 3.5, '#693d23', 0) +
+      smile(76, 10)
+    );
+  },
   samus: () =>
     P('M14 58 Q12 12 50 12 Q88 12 86 58 L80 82 Q50 94 20 82 Z', '#eef1f6') +
     P('M45 12 Q50 11 55 12 L55 36 L45 36 Z', '#8a94a6') +

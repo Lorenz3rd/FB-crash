@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { STAT_KEYS } from '../src/sim';
-import { CHARACTER_KINDS, HUMAN, HUMAN_HEIGHT, heightText, initials, kindOf, statsFor } from '../src/game/characters';
+import { CATEGORIES, categoryOf, CHARACTER_KINDS, HUMAN, HUMAN_HEIGHT, heightText, initials, kindOf, statsFor } from '../src/game/characters';
 import { DEFAULT_CHARACTERS, DEFAULT_CHARACTERS_11, defaultTeam, lineups, setKind } from '../src/game/team';
 
 describe('characters', () => {
@@ -19,6 +19,15 @@ describe('characters', () => {
       }
       expect(k.height).toBeGreaterThan(24);
     }
+  });
+
+  it('characters in a category have a best position on both sides of the ball', () => {
+    const sorted = CHARACTER_KINDS.filter((k) => k.category);
+    for (const c of CATEGORIES) expect(sorted.some((k) => k.category === c.id), c.label).toBe(true);
+    for (const k of CHARACTER_KINDS) expect(!!k.best, k.name).toBe(!!k.category);
+    expect(kindOf('peach')).toMatchObject({ category: 'intellect', best: { off: 'RB', def: 'CB' } });
+    expect(categoryOf(kindOf('bowser'))?.label).toBe('Power');
+    expect(categoryOf(kindOf(HUMAN))).toBeUndefined();
   });
 
   it('unknown ids fall back to Human', () => {
