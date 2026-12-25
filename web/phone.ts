@@ -7,8 +7,8 @@ import { DefensivePlay, fieldFor, flipPlay, OffensivePlay, STAT_KEYS, toDiagram 
 import { playbookFor } from '../src/game/playbook';
 import { callSets, drawDefense, drawOffense, setCardMode } from './playcards';
 import { QUARTER_MINUTES_CHOICES } from '../src/game/exhibition';
-import { face, STAT_SHORT } from './charselect';
-import { CHARACTER_KINDS, heightText, HUMAN, kindOf } from '../src/game/characters';
+import { face, fillPickGrid, STAT_SHORT } from './charselect';
+import { categoryOf, CHARACTER_KINDS, heightText, HUMAN, kindOf } from '../src/game/characters';
 import { CallChoice, GameConfig, PhoneToHost, PhoneView, TEAM_PALETTE } from './h2h-protocol';
 import { openRelay } from './relay';
 import { makePicker, renderPositions } from './positions-ui';
@@ -209,14 +209,7 @@ function renderSelect(v: PhoneView) {
   // Characters (right)
   const grid = $('ph-sel-grid');
   if (!grid.childElementCount) {
-    for (const kind of CHARACTER_KINDS) {
-      const b = document.createElement('button');
-      b.className = 'chs-pick';
-      b.dataset.kind = kind.id;
-      b.append(face(kind, 'big'), Object.assign(document.createElement('span'), { className: 'chs-pick-name', textContent: kind.name }));
-      b.onclick = () => !view?.picksReady && pickKind(kind.id);
-      grid.append(b);
-    }
+    fillPickGrid(grid, (id) => !view?.picksReady && pickKind(id));
   }
   if (previewColor !== v.color) closePreview();
   if (!selKind) pickKind(v.roster[0]?.kind ?? HUMAN, false);
@@ -224,11 +217,13 @@ function renderSelect(v: PhoneView) {
   const btn = $<HTMLButtonElement>('ph-picks-ready');
   btn.textContent = ready ? '✏️ Change picks' : '✔ Ready';
   btn.classList.toggle('primary', !ready);
+  // Only shown once your picks are in: whether the other player is ready too.
+  $('ph-sel-hint').hidden = !ready;
   $('ph-sel-hint').textContent = ready
     ? v.oppPicksReady
       ? 'Both teams are ready!'
       : `Waiting for ${v.opponent?.name ?? 'the other player'}…`
-    : 'Tap a character, then tap a spot on your roster.';
+    : '';
   show('ph-select');
 }
 
@@ -238,7 +233,7 @@ function pickKind(id: string, chosen = true) {
   const kind = kindOf(id);
   syncPicked();
   $('ph-sel-name').textContent = kind.name;
-  $('ph-sel-height').textContent = `Height ${heightText(kind.height)}`;
+  $('ph-sel-height').textContent = [`Height ${heightText(kind.height)}`, categoryOf(kind)?.label].filter(Boolean).join(' · ');
   const chips = $('ph-sel-chips');
   chips.innerHTML = '';
   if (!kind.stats) chips.append(Object.assign(document.createElement('span'), { className: 'ph-sel-blurb', textContent: "Plays with each spot's default stats." }));

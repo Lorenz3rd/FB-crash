@@ -3,12 +3,13 @@
  * Head-To-Head (web/h2h.ts).
  *
  * Home roster on the left, away roster on the right, every character's face in the
- * middle. Click a face, then click spots on either roster to put that character there.
+ * middle, grouped by category (All-Around, Speed, Power, Skill, Intellect), with their best
+ * position on offense and defense on a badge. Click a face, then click spots on either roster to put that character there.
  * Right-click a spot to put a Human (the default) back.
  * Characters have fixed stats; Human plays with each spot's default stats.
  */
 import { GameMode, STAT_KEYS, StatKey } from '../src/sim';
-import { CHARACTER_KINDS, CharacterKind, heightText, HUMAN, initials, kindOf } from '../src/game/characters';
+import { CATEGORIES, categoryOf, CHARACTER_KINDS, CharacterKind, heightText, HUMAN, initials, kindOf } from '../src/game/characters';
 import { portraitSvg } from './portraits';
 import { setKind, Team } from '../src/game/team';
 
@@ -45,7 +46,40 @@ export function face(kind: CharacterKind, size: 'big' | 'small') {
   f.style.background = kind.color;
   const svg = portraitSvg(kind.id);
   if (svg) f.innerHTML = svg;
+  const cat = categoryOf(kind);
+  if (cat) f.style.setProperty('--cat', cat.color);
   return f;
+}
+
+/** One character to pick: face, best positions overlapping its bottom edge, and name. */
+function pickTile(kind: CharacterKind, onPick: (id: string) => void) {
+  const b = el('button', 'chs-pick');
+  b.type = 'button';
+  b.dataset.kind = kind.id;
+  const pic = el('span', 'chs-pic');
+  pic.append(face(kind, 'big'));
+  if (kind.best) {
+    const badge = el('span', 'chs-best');
+    badge.append(el('span', 'off', kind.best.off.toUpperCase()), el('span', 'def', kind.best.def.toUpperCase()));
+    pic.append(badge);
+  }
+  b.append(pic, el('span', 'chs-pick-name', kind.name));
+  b.onclick = () => onPick(kind.id);
+  return b;
+}
+
+/** Fill `grid` with every character in rows by category, then a plain row for those without one. */
+export function fillPickGrid(grid: HTMLElement, onPick: (id: string) => void) {
+  for (const cat of [...CATEGORIES, undefined]) {
+    const kinds = CHARACTER_KINDS.filter((k) => k.category === cat?.id);
+    if (!kinds.length) continue;
+    const box = el('div', `chs-cat ${cat ? `cat-${cat.id}` : 'cat-other'}`);
+    if (cat) box.style.setProperty('--cat', cat.color);
+    const picks = el('div', 'chs-cat-picks');
+    picks.append(...kinds.map((k) => pickTile(k, onPick)));
+    box.append(el('div', 'chs-cat-head', cat?.label ?? 'More'), picks);
+    grid.append(box);
+  }
 }
 
 /** Draw the character select screen into `root`. Call again to redraw with new teams. */
@@ -102,19 +136,12 @@ export function renderCharacterSelect(
   const hint = el('p', 'chs-hint', 'Pick a character, then click spots on either roster. Right-click a spot to put a Human back.');
   const grid = el('div', 'chs-grid');
   const info = el('div', 'chs-info');
-  for (const kind of CHARACTER_KINDS) {
-    const b = el('button', 'chs-pick');
-    b.type = 'button';
-    b.dataset.kind = kind.id;
-    b.append(face(kind, 'big'), el('span', 'chs-pick-name', kind.name));
-    b.onclick = () => {
-      picked = picked === kind.id ? null : kind.id;
-      for (const p of grid.querySelectorAll<HTMLElement>('.chs-pick')) p.classList.toggle('picked', p.dataset.kind === picked);
-      root.classList.toggle('placing', !!picked);
-      drawInfo();
-    };
-    grid.append(b);
-  }
+  fillPickGrid(grid, (id) => {
+    picked = picked === id ? null : id;
+    for (const p of grid.querySelectorAll<HTMLElement>('.chs-pick')) p.classList.toggle('picked', p.dataset.kind === picked);
+    root.classList.toggle('placing', !!picked);
+    drawInfo();
+  });
   middle.append(hint, grid, info);
 
   function drawInfo() {
@@ -128,6 +155,12 @@ export function renderCharacterSelect(
     const text = el('div');
     text.append(el('h3', '', kind.name), el('div', 'chs-world', `Height ${heightText(kind.height)}`));
     head.append(face(kind, 'small'), text);
+    const cat = categoryOf(kind);
+    if (cat) {
+      const tag = el('span', `chs-cat-tag cat-${cat.id}`, cat.label);
+      tag.style.setProperty('--cat', cat.color);
+      head.append(tag);
+    }
     const chips = el('div', 'chs-chips');
     if (!kind.stats) {
       info.append(head, el('p', 'chs-blurb', "Plays with each spot's default stats."));
