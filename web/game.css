@@ -221,6 +221,7 @@ body.game .page h3 { font-size: 20px; color: #fff; -webkit-text-stroke: 5px var(
 .cs-coach { display: flex; flex-wrap: wrap; gap: 8px 14px; justify-content: center; padding: 6px 0 0; }
 .cs-coach-btn { font-size: 16px; font-weight: 700; padding: 6px 18px; border-radius: 999px !important; color: var(--ink) !important; background: linear-gradient(#fff, #ffe680) !important; border: 3px solid #fff !important;
   box-shadow: 0 0 0 2px var(--ink), 0 4px 0 2px rgba(23, 51, 107, .2); cursor: pointer; font-family: var(--font); }
+.cs-coach-btn[aria-pressed="true"] { background: linear-gradient(#fff, #8fd8ff) !important; box-shadow: 0 0 0 3px var(--rim); }
 .cs-coach-btn:hover { transform: translateY(-2px) scale(1.04); }
 dialog.cc { width: 96vw; max-width: 96vw; height: 94vh; max-height: 94vh; box-sizing: border-box; overflow: auto; padding: 16px 20px 20px; border: 4px solid #fff; border-radius: 28px; background: #f4fbff; color: var(--ink);
   box-shadow: 0 0 0 4px var(--rim), 0 10px 0 4px var(--rim-dark), 0 24px 60px rgba(23, 51, 107, .45); font-family: var(--font); }
