@@ -9,13 +9,18 @@
  *
  * Player 1 (first to join) is the home team and calls the coin toss.
  */
-import { ALL_DEF_SLOTS, ALL_OFF_SLOTS, DefensivePlay, OffensivePlay, PlayResult, simulatePlay } from '../src/sim';
+import { ALL_DEF_SLOTS, ALL_OFF_SLOTS, DefensivePlay, fieldGoalChance, KickResult, KickType, OffensivePlay, pickKicker, PlayResult, simulateKick, simulatePlay } from '../src/sim';
 import { applyPlay, downAndDistance, GameState, newGame, other, spotName, TeamId, teamDriveNumber, DRIVES_PER_TEAM, winner } from '../src/game/quickcrash';
+import * as ex from '../src/game/exhibition';
+import { addKick, addPlay, BoxScore, newBoxScore } from '../src/game/boxscore';
+import { renderBoxScore } from './boxscore-ui';
+import { setCardMode } from './playcards';
 import { playbookFor } from '../src/game/playbook';
 import { defaultTeam, lineups, setKind, swapPositions, Team } from '../src/game/team';
 import { HUMAN } from '../src/game/characters';
 import { describe } from './playcards';
-import { CallChoice, JoinStage, MAX_TEAM_NAME, PhoneToHost, PhoneView, RosterRow, TEAM_PALETTE } from './h2h-protocol';
+import type { Recorded } from './anim';
+import { CallChoice, GameConfig, JoinStage, MAX_TEAM_NAME, PhoneToHost, PhoneView, RosterRow, TEAM_PALETTE } from './h2h-protocol';
 import QRCode from 'qrcode';
 import { openRelay } from './relay';
 import { lookOf, renderCharacterSelect } from './charselect';
@@ -27,8 +32,18 @@ function show(screen: Screen) {
   for (const el of document.querySelectorAll<HTMLElement>('.screen')) el.hidden = el.id !== screen;
 }
 
-const MODE = '7v7' as const;
-const pb = playbookFor(MODE);
+/** What Player 1 picked on their phone: Exhibition or Quick Crash, 7 v 7 or 11 v 11. */
+let config: GameConfig = { kind: 'exhibition', mode: '7v7', quarterMinutes: ex.DEFAULT_QUARTER_MINUTES };
+const pb = () => playbookFor(config.mode);
+const QUARTER_CHOICES = ex.QUARTER_MINUTES_CHOICES;
+
+/** Check a config sent from a phone. */
+function cleanConfig(c: unknown): GameConfig | null {
+  const m = c as Partial<GameConfig> | undefined;
+  if (!m || (m.kind !== 'exhibition' && m.kind !== 'quick') || (m.mode !== '7v7' && m.mode !== '11v11')) return null;
+  const minutes = QUARTER_CHOICES.includes(Number(m.quarterMinutes)) ? Number(m.quarterMinutes) : ex.DEFAULT_QUARTER_MINUTES;
+  return { kind: m.kind, mode: m.mode, quarterMinutes: minutes };
+}
 
 // ---------------------------------------------------------------- players
 
@@ -65,7 +80,13 @@ interface Toss {
 }
 let toss: Toss = {};
 
-let game: GameState = newGame('home', MODE);
+type Game = GameState | ex.ExState;
+const isEx = (g: Game): g is ex.ExState => 'quarter' in g;
+let game: Game = newGame('home', config.mode);
+/** Per-character stats for the game in progress. */
+let box: BoxScore = newBoxScore();
+/** The last big thing that happened (score, kick, turnover, end of a quarter), shown in the 3D view's score pill. */
+let note = '';
 /** Plays called for the next snap, by team. */
 let calls: Partial<Record<TeamId, OffensivePlay | DefensivePlay>> = {};
 let running = false;
@@ -136,7 +157,7 @@ function onPhone(clientId: string) {
     const team: TeamId = players.some((q) => q.team === 'home') ? 'away' : 'home';
     const taken = players.map((q) => q.color);
     const color = TEAM_PALETTE.findIndex((_, i) => !taken.includes(i));
-    p = { clientId, team, name: team === 'home' ? 'Player 1' : 'Player 2', color: Math.max(0, color), stage: 'setup', roster: defaultTeam(team.toUpperCase(), MODE), picksReady: false, connected: true };
+    p = { clientId, team, name: team === 'home' ? 'Player 1' : 'Player 2', color: Math.max(0, color), stage: 'setup', roster: defaultTeam(team.toUpperCase(), config.mode), picksReady: false, connected: true };
     players.push(p);
   }
   p.connected = true;
@@ -170,6 +191,13 @@ function onPhoneMessage(clientId: string, msg: PhoneToHost) {
       if (!(color >= 0 && color < TEAM_PALETTE.length) || (opp && opp.stage !== 'setup' && opp.color === color)) return;
       p.name = name || (p.team === 'home' ? 'Player 1' : 'Player 2');
       p.color = color;
+      // Player 1's phone also picks the game. A different field size means new default rosters for both teams.
+      const cfg = p.team === 'home' ? cleanConfig(msg.config) : null;
+      if (cfg) {
+        const modeChanged = cfg.mode !== config.mode;
+        config = cfg;
+        if (modeChanged) for (const q of players) q.roster = defaultTeam(q.team.toUpperCase(), config.mode);
+      }
       p.stage = 'ready';
       if (players.length === 2 && players.every((q) => q.stage === 'ready')) setTimeout(startSelect, 1200);
       break;
@@ -177,7 +205,7 @@ function onPhoneMessage(clientId: string, msg: PhoneToHost) {
     case 'kind': {
       const i = Number(msg.index);
       if (phase !== 'select' || p.picksReady || !(i >= 0 && i < p.roster.length) || typeof msg.kind !== 'string') return;
-      setKind(p.roster, i, msg.kind, MODE);
+      setKind(p.roster, i, msg.kind, config.mode);
       select?.refresh();
       break;
     }
@@ -208,7 +236,7 @@ function onPhoneMessage(clientId: string, msg: PhoneToHost) {
 // ---------------------------------------------------------------- what each phone sees
 
 function fullView(): PhoneView {
-  return { k: 'state', phase: 'full', stage: 'setup', seat: 2, name: '', color: 0, taken: [], roster: [], picksReady: false, oppPicksReady: false, opponent: null };
+  return { k: 'state', phase: 'full', stage: 'setup', seat: 2, name: '', color: 0, taken: [], roster: [], picksReady: false, oppPicksReady: false, config, opponent: null };
 }
 
 function viewFor(p: Player): PhoneView {
@@ -224,6 +252,7 @@ function viewFor(p: Player): PhoneView {
     roster: asRows(p.roster),
     picksReady: p.picksReady,
     oppPicksReady: !!opp?.picksReady,
+    config,
     opponent: opp ? { name: opp.name, color: opp.color, stage: opp.stage, connected: opp.connected } : null,
   };
   if (phase === 'toss') {
@@ -231,19 +260,26 @@ function viewFor(p: Player): PhoneView {
   }
   if (phase === 'game' || phase === 'over') {
     const them = other(p.team);
+    const mine = game.offense === p.team;
+    const kickoffNext = isEx(game) && game.phase === 'kickoff' && !game.over;
     v.game = {
-      onOffense: game.offense === p.team,
+      onOffense: mine,
       you: game.score[p.team],
       them: game.score[them],
-      situation: `${downAndDistance(game)} at ${spotFor(game.ballOn, game.offense, p.team)}`,
-      drive: `${game.offense === p.team ? 'Your' : 'Their'} drive ${teamDriveNumber(game)} of ${DRIVES_PER_TEAM}`,
+      situation: kickoffNext ? 'Kickoff' : `${downAndDistance(game)} at ${spotFor(game.ballOn, game.offense, p.team)}`,
+      drive: isEx(game) ? ex.clockLine(game) : `${mine ? 'Your' : 'Their'} drive ${teamDriveNumber(game)} of ${DRIVES_PER_TEAM}`,
       last: lastText,
       called: calls[p.team]?.name,
       oppCalled: !!calls[them],
     };
+    if (kickoffNext) v.game.kickoff = mine ? 'kick' : 'receive';
+    else if (isEx(game) && mine && !game.over) {
+      const fg = kickInfo(game, 'fieldgoal');
+      v.game.kicks = { punt: game.down >= 4, fieldGoal: fg.chance >= 0.05 ? { yards: fg.yards, chance: fg.chance } : undefined };
+    }
   }
   if (phase === 'over') {
-    const w = winner(game);
+    const w = isEx(game) ? ex.winner(game) : winner(game);
     v.final = { you: game.score[p.team], them: game.score[other(p.team)], result: w === 'tie' ? 'tie' : w === p.team ? 'win' : 'loss' };
   }
   return v;
@@ -297,7 +333,7 @@ function startSelect() {
   };
   for (const p of players) p.picksReady = false;
   // Picks made on the TV go to the phones; picks made on a phone redraw the TV (select.refresh()).
-  select = renderCharacterSelect($('chs-select'), { home: side('home'), away: side('away'), mode: MODE, onChange: broadcast });
+  select = renderCharacterSelect($('chs-select'), { home: side('home'), away: side('away'), mode: config.mode, onChange: broadcast });
   show('characters');
   broadcast();
 }
@@ -342,11 +378,17 @@ function chooseToss(choice: 'receive' | 'defer') {
 // ---------------------------------------------------------------- game
 
 function startGame(first: TeamId) {
-  game = newGame(first, MODE);
+  // `first` receives the opening kickoff (Exhibition) or gets the ball first (Quick Crash).
+  game = config.kind === 'exhibition' ? ex.newGame(first, config.mode, config.quarterMinutes) : newGame(first, config.mode);
+  box = newBoxScore();
+  note = '';
   calls = {};
   running = false;
   lastText = undefined;
   phase = 'game';
+  setCardMode(config.mode);
+  // A 3D view left open for the other field size can't be reused.
+  if (view && viewMode !== config.mode) view.close();
   show('game');
   openView()
     .then((v) => v.huddle(huddleSpec(game, false), true))
@@ -368,7 +410,7 @@ function spotFor(ballOn: number, offense: TeamId, viewer?: TeamId) {
 function resolveCall(p: Player, choice: CallChoice): OffensivePlay | DefensivePlay | null {
   const onOffense = game.offense === p.team;
   if (choice && 'book' in choice) {
-    const list = onOffense ? pb.offense : pb.defense;
+    const list = onOffense ? pb().offense : pb().defense;
     return list[Number(choice.book)] ?? null;
   }
   const play = choice && 'custom' in choice ? choice.custom : null;
@@ -379,6 +421,8 @@ function resolveCall(p: Player, choice: CallChoice): OffensivePlay | DefensivePl
 }
 
 function takeCall(p: Player, choice: CallChoice) {
+  if (game.over || (isEx(game) && game.phase === 'kickoff' && !(choice && 'kick' in choice))) return;
+  if (choice && 'kick' in choice) return takeKick(p, choice.kick);
   const play = resolveCall(p, choice);
   if (!play) return;
   calls[p.team] = play;
@@ -386,6 +430,7 @@ function takeCall(p: Player, choice: CallChoice) {
 }
 
 let view: GameView | null = null;
+let viewMode: GameConfig['mode'] = '7v7';
 let viewLoading: Promise<GameView> | null = null;
 
 function openView(): Promise<GameView> {
@@ -394,12 +439,14 @@ function openView(): Promise<GameView> {
   $('busy').hidden = false;
   viewLoading = import('./replay3d')
     .then(({ openGameView }) => {
+      viewMode = config.mode;
       view = openGameView({
         closeLabel: '✕ Quit game',
         confirmClose: () => confirm('Quit this game? Both phones go back to the join screen.'),
         closeOnEsc: false,
         onClose: onViewClosed,
-        mode: MODE,
+        onPause: () => openBox(),
+        mode: config.mode,
         looks: (id) => lookOf(players.map((p) => p.roster), id),
       });
       return view;
@@ -413,6 +460,7 @@ function openView(): Promise<GameView> {
 
 function onViewClosed() {
   view = null;
+  boxEl.hidden = true;
   if (phase === 'game') resetToLobby(true);
 }
 
@@ -429,7 +477,7 @@ function resetToLobby(keepPlayers = false) {
   if (keepPlayers && players.length === 2) startSelect();
 }
 
-const lineupFor = (state: GameState) => {
+const lineupFor = (state: Game) => {
   const off = lineups(byTeam(state.offense).roster).off;
   const def = lineups(byTeam(other(state.offense)).roster).def;
   return [
@@ -438,22 +486,66 @@ const lineupFor = (state: GameState) => {
   ];
 };
 
-const scoreLine = (s: GameState) => `${byTeam('home').name.toUpperCase()} ${s.score.home}  ·  ${byTeam('away').name.toUpperCase()} ${s.score.away}`;
-const sideColors = (s: GameState) => ({ off: colorsOf(byTeam(s.offense)), def: colorsOf(byTeam(other(s.offense))) });
+const scoreLine = (s: Game) => `${isEx(s) ? `${ex.clockLine(s)}  ·  ` : ''}${byTeam('home').name.toUpperCase()} ${s.score.home}  ·  ${byTeam('away').name.toUpperCase()} ${s.score.away}`;
+const sideColors = (s: Game) => ({ off: colorsOf(byTeam(s.offense)), def: colorsOf(byTeam(other(s.offense))) });
 
-function huddleSpec(state: GameState, flip: boolean): HuddleSpec {
+const kickoffDue = (s: Game) => isEx(s) && s.phase === 'kickoff' && !s.over;
+
+function huddleSpec(state: Game, flip: boolean): HuddleSpec {
   return {
     ballX: state.ballOn,
     players: lineupFor(state),
     colors: sideColors(state),
     flip,
-    firstDownX: state.lineToGain,
-    hud: `${scoreLine(state)}   ·   ${downAndDistance(state)} at ${spotFor(state.ballOn, state.offense)}`,
+    firstDownX: kickoffDue(state) ? undefined : state.lineToGain,
+    hud: `${note ? `${note}   ·   ` : ''}${scoreLine(state)}   ·   ${kickoffDue(state) ? 'Kickoff' : `${downAndDistance(state)} at ${spotFor(state.ballOn, state.offense)}`}`,
   };
 }
 
+// ---- kicks (Exhibition only)
+
+/** Who would kick for the team with the ball, how long a field goal is and its chance. */
+function kickInfo(state: ex.ExState, type: KickType) {
+  const off = lineups(byTeam(state.offense).roster).off;
+  const yards = ex.fieldGoalLength(state);
+  const slot = pickKicker(type, off, yards);
+  const { strength, agility } = off[slot]!.stats;
+  return { yards, chance: fieldGoalChance({ strength, agility }, yards) };
+}
+
+/** The kicking team's phone asked for a kickoff, punt or field goal. */
+function takeKick(p: Player, type: KickType) {
+  if (!isEx(game) || game.over || running || game.offense !== p.team) return;
+  if (type === 'kickoff' ? game.phase !== 'kickoff' : game.phase !== 'scrimmage') return;
+  if (type === 'punt' && game.down < 4) return;
+  if (type === 'fieldgoal' && kickInfo(game, 'fieldgoal').chance < 0.05) return;
+  calls = {};
+  void runKick(type);
+}
+
+async function runKick(type: KickType) {
+  if (running || phase !== 'game' || !isEx(game)) return;
+  running = true;
+  const before = game;
+  const kicker = byTeam(before.offense);
+  const receiver = byTeam(other(before.offense));
+  let result: KickResult;
+  try {
+    result = simulateKick(type, lineups(kicker.roster).off, lineups(receiver.roster).def, { seed: 1 + Math.floor(Math.random() * 999999), record: true, lineOfScrimmage: before.ballOn, mode: before.mode });
+  } catch (err) {
+    console.error(err);
+    running = false;
+    lastText = "That kick couldn't be run. Try again.";
+    broadcast();
+    return;
+  }
+  broadcast();
+  const verb = { kickoff: 'kicks off', punt: 'punts', fieldgoal: `tries a ${result.distance}-yard field goal` }[type];
+  await showSnap(result, before, `${kicker.name} ${verb}`);
+}
+
 async function runSnap() {
-  if (running || phase !== 'game' || !calls.home || !calls.away) return;
+  if (running || phase !== 'game' || !calls.home || !calls.away || game.over || (isEx(game) && game.phase === 'kickoff')) return;
   running = true;
   const before = game;
   const offTeam = byTeam(before.offense);
@@ -475,21 +567,50 @@ async function runSnap() {
   }
   calls = {};
   broadcast();
-  const v = await openView();
+  await showSnap(result, before, `${offTeam.name}: ${offPlay.name}  vs  ${defTeam.name}: ${defPlay.name}   ·   ${downAndDistance(before)}`);
+}
+
+/** Run a finished play or kick in the 3D view, then count it. */
+async function showSnap(result: Recorded, before: Game, hud: string) {
+  let v: GameView;
+  try {
+    v = await openView();
+  } catch (err) {
+    alert(`Could not open the 3D view: ${(err as Error).message}`);
+    running = false;
+    broadcast();
+    return;
+  }
+  const kick = 'kickT' in result;
   v.run(result, describe, {
     colors: sideColors(before),
-    firstDownX: before.lineToGain,
-    hud: `${offTeam.name}: ${offPlay.name}  vs  ${defTeam.name}: ${defPlay.name}   ·   ${downAndDistance(before)}`,
+    firstDownX: kick ? undefined : before.lineToGain,
+    hud,
     onDone: () => afterSnap(before, result),
   });
 }
 
-function afterSnap(before: GameState, result: PlayResult) {
+const QUARTER_END = ['', 'End of the 1st quarter.', 'Halftime.', 'End of the 3rd quarter.', 'Final.'];
+
+function afterSnap(before: Game, result: Recorded) {
   if (phase !== 'game') return;
-  const { state, outcome } = applyPlay(before, result);
-  game = state;
+  const off = lineups(byTeam(before.offense).roster).off;
+  const def = lineups(byTeam(other(before.offense)).roster).def;
+  note = '';
+  if (isEx(before)) {
+    const kick = 'kickT' in result;
+    const { state, outcome } = kick ? ex.applyKick(before, result as KickResult) : ex.applyPlay(before, result as PlayResult);
+    box = kick ? addKick(box, before.offense, off, def, result as KickResult) : addPlay(box, before.offense, off, def, result as PlayResult);
+    game = state;
+    lastText = outcome.text;
+    note = [outcome.change ? outcome.text : '', outcome.quarterEnded ? QUARTER_END[outcome.quarterEnded] : ''].filter(Boolean).join(' ');
+  } else {
+    const { state, outcome } = applyPlay(before, result as PlayResult);
+    box = addPlay(box, before.offense, off, def, result as PlayResult);
+    game = state;
+    lastText = outcome.text;
+  }
   running = false;
-  lastText = outcome.text;
   if (game.over) {
     phase = 'over';
     setTimeout(() => {
@@ -503,18 +624,76 @@ function afterSnap(before: GameState, result: PlayResult) {
 }
 
 function showFinal() {
-  const w = winner(game);
+  const w = isEx(game) ? ex.winner(game) : winner(game);
   $('final-title').textContent = w === 'tie' ? "It's a tie!" : `${byTeam(w as TeamId).name} wins! 🏆`;
   $('final-score').textContent = `${byTeam('home').name} ${game.score.home}  ·  ${byTeam('away').name} ${game.score.away}`;
   const t = $<HTMLTableElement>('final-drives');
+  if (isEx(game)) {
+    t.innerHTML = '<tr><th>Quarter</th><th>Team</th><th>Score</th><th>Points</th></tr>';
+    for (const sp of game.scoring) {
+      const r = t.insertRow();
+      for (const val of [`Q${sp.quarter}`, byTeam(sp.team).name, sp.text, String(sp.points)]) r.insertCell().textContent = val;
+    }
+    show('final');
+    return;
+  }
   t.innerHTML = '<tr><th>Drive</th><th>Team</th><th>Plays</th><th>Yards</th><th>Result</th><th>Points</th></tr>';
   const how = { touchdown: 'Touchdown', interception: 'Interception', fumble: 'Fumble', downs: 'Turnover on downs', safety: 'Safety' };
-  game.drives.forEach((d, i) => {
+  (game as GameState).drives.forEach((d, i) => {
     const r = t.insertRow();
     for (const val of [String(i + 1), byTeam(d.offense).name, String(d.plays), String(Math.round(d.yards)), how[d.end], String(d.points)]) r.insertCell().textContent = val;
   });
   show('final');
 }
+
+// ---------------------------------------------------------------- box score
+// The pause menu in the 3D view (top-left button) and a viewer on the final screen.
+
+const boxEl = $('boxscore');
+let boxTeam: TeamId = 'home';
+let boxFinal = false;
+
+function renderBox() {
+  $('bx-home').textContent = byTeam('home').name;
+  $('bx-away').textContent = byTeam('away').name;
+  $('bx-home').classList.toggle('active', boxTeam === 'home');
+  $('bx-away').classList.toggle('active', boxTeam === 'away');
+  $('bx-score').textContent = scoreLine(game);
+  renderBoxScore($('bx-body'), box, boxTeam, byTeam(boxTeam).roster);
+}
+function openBox(final = false) {
+  boxFinal = final;
+  $('bx-title').textContent = final ? 'Final box score' : 'Paused · Box score';
+  $('bx-close').textContent = final ? '✕ Close' : '▶ Resume';
+  $('bx-quit').hidden = final;
+  $('bx-crowd').hidden = final || !view;
+  renderCrowd();
+  boxEl.hidden = false;
+  renderBox();
+}
+function renderCrowd() {
+  $('bx-crowd').textContent = (view?.crowdOn ?? true) ? '🔊 Crowd: On' : '🔇 Crowd: Off';
+}
+$('bx-crowd').onclick = () => {
+  view?.setCrowd(!view.crowdOn);
+  renderCrowd();
+};
+function closeBox() {
+  boxEl.hidden = true;
+  if (!boxFinal) view?.setPaused(false);
+}
+$('bx-home').onclick = () => ((boxTeam = 'home'), renderBox());
+$('bx-away').onclick = () => ((boxTeam = 'away'), renderBox());
+$('bx-close').onclick = closeBox;
+$('bx-quit').onclick = () => {
+  if (!confirm('Quit this game? Both phones go back to character select.')) return;
+  boxEl.hidden = true;
+  view?.close();
+};
+$('final-box').onclick = () => openBox(true);
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !boxEl.hidden) closeBox();
+});
 
 // Rematch: same teams and rosters, new coin toss.
 $('again').onclick = () => {
