@@ -24,6 +24,29 @@ export const PRE_SNAP = 2;
 /** How fast players pull up after the whistle (1/s). */
 export const COAST = 2.2;
 
+/** Gravity in yards per second squared. */
+const G_YARDS = 10.73;
+
+/**
+ * Length of one full running stride (two steps, left foot to left foot) in yards, for a
+ * character with legs `legLen` yards long (hip to sole) running at `speed` yd/s.
+ * Animals and people of any size run with about the same stride for the same Froude number
+ * (speed squared over gravity times leg length): stride = 2.3 x leg x Froude^0.3 (R. McN.
+ * Alexander). Short legs take quick short steps, long legs slower long ones. Capped at about
+ * what an elite sprinter manages for his leg length.
+ */
+export function strideLength(speed: number, legLen: number): number {
+  if (speed <= 0 || legLen <= 0) return 0;
+  const froude = (speed * speed) / (G_YARDS * legLen);
+  return legLen * Math.min(5.2, 2.3 * froude ** 0.3);
+}
+
+/** Run-cycle angle (radians, 2 pi per stride) gained in `dt` seconds at `speed`. */
+export function strideAdvance(speed: number, legLen: number, dt: number): number {
+  const stride = strideLength(speed, legLen);
+  return stride > 0 ? (2 * Math.PI * speed * dt) / stride : 0;
+}
+
 /** Where a player coasting to a stop after the whistle is, `post` seconds after it. */
 export function coastAt(end: { x: number; y: number }, v: { vx: number; vy: number }, post: number) {
   const decay = Math.exp(-COAST * Math.max(0, post));

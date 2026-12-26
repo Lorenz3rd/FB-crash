@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFENSIVE_PLAYS, makeDefense, makeOffense, OFFENSIVE_PLAYS, simulatePlay } from '../src/sim';
-import { choreograph, ragdollAt } from '../web/anim';
+import { choreograph, ragdollAt, strideLength } from '../web/anim';
 
 const plays = [1, 2, 3].flatMap((seed) =>
   OFFENSIVE_PLAYS.map((off, i) => simulatePlay(makeOffense('HOME'), makeDefense('AWAY'), off, DEFENSIVE_PLAYS[(i + seed) % DEFENSIVE_PLAYS.length], { seed, record: true })),
@@ -78,5 +78,18 @@ describe('3D choreography', () => {
     }
     expect(sacks).toBeGreaterThan(0);
     expect(picks).toBeGreaterThan(0);
+  });
+
+  it('gives short legs quick short steps and long legs slower long ones', () => {
+    const cadence = (speed: number, leg: number) => speed / strideLength(speed, leg);
+    // Same speed: the shorter-legged runner takes more steps a second and covers less per stride.
+    expect(cadence(9, 0.7)).toBeGreaterThan(cadence(9, 1.0));
+    expect(strideLength(9, 0.7)).toBeLessThan(strideLength(9, 1.0));
+    // Faster means a longer stride and quicker steps.
+    expect(strideLength(10, 0.85)).toBeGreaterThan(strideLength(5, 0.85));
+    expect(cadence(10, 0.85)).toBeGreaterThan(cadence(5, 0.85));
+    // A sprint stride is a few leg lengths, never absurd.
+    expect(strideLength(12, 0.7) / 0.7).toBeLessThanOrEqual(5.2);
+    expect(strideLength(0, 0.8)).toBe(0);
   });
 });

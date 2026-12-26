@@ -18,7 +18,7 @@ import { BODY, fieldFor, FieldSpec, GameMode } from '../src/sim';
 /** The field being drawn: 7v7 by default, set by each open*() call from its `mode` option. */
 let F: FieldSpec = fieldFor('7v7');
 import { buildCues, createAudio } from './audio';
-import { Action, choreograph, Choreography, coastAt, isKick, looseBallAt, PRE_SNAP, Ragdoll, ragdollAt, Recorded } from './anim';
+import { Action, choreograph, Choreography, coastAt, strideAdvance, strideLength, isKick, looseBallAt, PRE_SNAP, Ragdoll, ragdollAt, Recorded } from './anim';
 import { hasModel, instantiateModel, preloadModels } from './models';
 import { buildOf, widthOf } from '../src/game/characters';
 import { HUMAN, kindOf } from '../src/game/characters';
@@ -174,6 +174,13 @@ interface Character {
   contact: number;
   /** How much of each leg movement the outfit leaves room for: 1, or less under a long gown. */
   stride: number;
+  /** Hip to sole in yards, measured off the built model (see legLength). */
+  legLen?: number;
+}
+
+/** How long a character's legs are: hip pivot to the sole of the shoe, standing straight, in yards. */
+function legLength(c: Character) {
+  return (c.legLen ??= Math.max(0.25, c.legL.position.y * c.body.scale.y));
 }
 
 /**
@@ -1669,37 +1676,47 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   /**
    * Running (or jogging) at `speed`, at the character's point in the stride. `backwards` (0-1)
    * shortens the stride and sinks the hips for backpedalling.
-   * The leg coming forward folds at the knee and unfolds before it lands; the arms swing
-   * opposite with the elbows bent. Slowing down settles into the ready stance.
+   * The stride comes from the character's own leg length (strideLength), and the legs swing
+   * just far enough that the planted foot moves back under the body as fast as the body moves
+   * over the ground, so it doesn't skate: short legs patter, long legs lope. The planted knee
+   * gives as it takes the weight; the leg coming forward folds at the knee (heel up high at a
+   * sprint) and unfolds before it lands. The arms swing opposite with the elbows bent.
+   * Slowing down settles into the ready stance.
    */
   function runPose(c: Character, speed: number, backwards = 0): Pose {
     const pace = Math.min(1, speed / 7) * (1 - 0.35 * backwards);
     const s = Math.sin(c.phase);
-    const swing = pace * 0.9;
+    const L = legLength(c);
+    // Foot speed under the hip at mid-stance is leg x swing x (2 pi / stride) x speed; make it the ground speed.
+    const swing = Math.min(1.05, strideLength(speed, L) / (2 * Math.PI * L)) * (1 - 0.35 * backwards);
     // 1 in the middle of a leg's forward swing, 0 while it's on the ground.
     const fold = (ph: number) => Math.max(0, Math.cos(ph + 0.35)) ** 1.3;
+    // 1 in the middle of a leg's time on the ground, when it carries the weight.
+    const load = (ph: number) => Math.max(0, -Math.cos(ph + 0.35)) ** 1.5;
     const foldL = fold(c.phase);
     const foldR = fold(c.phase + Math.PI);
     const crouch = 0.35 * backwards;
     const elbow = 0.3 + 1.25 * Math.min(1, speed / 5);
+    const knee = (f: number, l: number) => 0.2 + (0.15 + 0.3 * pace) * l + (0.5 + 1.5 * pace) * f + crouch * 1.4;
     const run: Pose = {
       bend: lerp(-0.1 * pace, -0.3, backwards),
       lean: -Math.min(0.25, speed * 0.025) * (1 - backwards),
       roll: 0,
       twist: 0,
       lift: 0,
-      armL: -s * swing * 0.85 - 0.1 * pace,
-      armR: s * swing * 0.85 - 0.1 * pace,
+      armL: -s * swing * 0.9 - 0.1 * pace,
+      armR: s * swing * 0.9 - 0.1 * pace,
       armLx: 0.12,
       armRx: 0.12,
       turnL: 0.3,
       turnR: 0.3,
       elbowL: elbow - s * 0.3 * pace,
       elbowR: elbow + s * 0.3 * pace,
-      legL: s * swing + 0.12 + 0.3 * pace * foldL + crouch,
-      legR: -s * swing + 0.12 + 0.3 * pace * foldR + crouch,
-      kneeL: 0.25 + 1.7 * pace * foldL + crouch * 1.4,
-      kneeR: 0.25 + 1.7 * pace * foldR + crouch * 1.4,
+      // Knee drive: the thigh comes up as the leg swings through.
+      legL: s * swing + 0.12 + 0.35 * pace * foldL + crouch,
+      legR: -s * swing + 0.12 + 0.35 * pace * foldR + crouch,
+      kneeL: knee(foldL, load(c.phase)),
+      kneeR: knee(foldR, load(c.phase + Math.PI)),
     };
     // Between steps a runner is off the ground: the hips dip a little, not all the way down to
     // where a stretched-out leg would reach the turf.
@@ -1823,7 +1840,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
 
       // ---- base pose: run cycle, blocking stance, carrying the ball
       const backing = speed > 0.8 && Math.cos(Math.atan2(-vy, vx) - c.heading) < -0.3;
-      c.phase += realDt * (4 + speed * 1.1) * (speed > 0.4 ? 1 : 0) * (backing ? -1 : 1);
+      c.phase += strideAdvance(speed, legLength(c), realDt) * (speed > 0.4 ? 1 : 0) * (backing ? -1 : 1);
       c.stance.back = settle(c.stance.back, backing, realDt);
       c.pace = realDt === 0 ? speed : c.pace + Math.max(-realDt * 30, Math.min(realDt * 30, speed - c.pace));
       let pose = runPose(c, c.pace, c.stance.back);
@@ -1994,7 +2011,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
       if (moving && dist > 0.2) c.heading = Math.atan2(-(m.tz - m.sz), m.tx - m.sx);
       else if (u >= 1) c.heading = m.face;
       c.root.rotation.y = angleLerp(c.root.rotation.y, c.heading, Math.min(1, realDt * 8));
-      c.phase += realDt * (4 + speed * 1.1) * (speed > 0.4 ? 1 : 0);
+      c.phase += strideAdvance(speed, legLength(c), realDt) * (speed > 0.4 ? 1 : 0);
       let pose = runPose(c, speed);
       if (el < m.getUp + 0.25 && m.getUp > 0) pose = blend(STAND, pose, (el - m.getUp) / 0.25);
       if (u >= 1) {
@@ -2347,7 +2364,9 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
           break;
       }
     }
-    const k = snap || !camInit ? 1 : Math.min(1, realDt * (mode === 'free' ? 1.8 : 3));
+    // Test hook: `overlay.lockCamera = true` keeps the camera fixed on its target (for recording clips).
+    const locked = (overlay as unknown as { lockCamera?: boolean }).lockCamera;
+    const k = snap || !camInit || locked ? 1 : Math.min(1, realDt * (mode === 'free' ? 1.8 : 3));
     camPos.lerp(pos, k);
     camLook.lerp(look, k);
     if (!camInit) {
@@ -2635,6 +2654,8 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   raf = requestAnimationFrame(loop);
   // Exposed for automated checks: body capsules after spacing, as [id, segment] pairs.
   (overlay as unknown as { bodies: () => unknown }).bodies = () => [...segs.entries()];
+  // Leg length (hip to sole, yards) each character's run cycle is scaled to.
+  (overlay as unknown as { legs: () => unknown }).legs = () => [...chars].map(([id, c]) => [id, Math.round(legLength(c) * 1000) / 1000]);
   // Exposed for automated screenshots: jump to a time and draw once.
   (overlay as unknown as { seek: (s: number) => void }).seek = (s: number) => {
     if (mode === 'free') {
