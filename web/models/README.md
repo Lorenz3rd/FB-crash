@@ -38,6 +38,7 @@ keep their built-in model, so you can switch over one at a time.
   | `ForearmL`, `ForearmR` (optional) | Left and right forearm with the hand, parented to `ArmL` / `ArmR`. The ball is held at the bottom of the right one | At the elbow |
   | `Head` | The head. The team helmet is fitted around it | Anywhere |
   | `Helmet` (optional) | An empty where the helmet goes. Scale 1 = standard size | Helmet center |
+  | `Mouth` (optional) | A mouth or muzzle that sticks out. With a `Helmet` empty too, the face mask goes around it | Anywhere |
   | `Hips…` (optional) | Anything that stays with the hips when the body bends, like a skirt or a tail (`HipsTail`, `HipsSkirt`) | Anywhere |
 
   Left is the character's own left (+Y in Blender when facing +X). Everything else, such as the
