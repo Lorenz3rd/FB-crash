@@ -39,7 +39,6 @@ keep their built-in model, so you can switch over one at a time.
   | `HandL`, `HandR`, `FootL`, `FootR` (optional) | Separate hands and feet. They move with the forearm and shin, parented or not | Anywhere |
   | `Head` | The head. The team helmet is fitted around it | Anywhere |
   | `Helmet` (optional) | An empty where the helmet goes. Scale 1 = standard size | Helmet center |
-  | `Mouth` (optional) | A mouth or muzzle that sticks out. With a `Helmet` empty too, the face mask goes around it | Anywhere |
   | `Hips…` (optional) | Anything that stays with the hips when the body bends, like a skirt or a tail (`HipsTail`, `HipsSkirt`) | Anywhere |
 
   Left is the character's own left (+Y in Blender when facing +X). Everything else, such as the
@@ -48,6 +47,8 @@ keep their built-in model, so you can switch over one at a time.
   joint. Round off both ends where they meet and let them overlap a little, so no gap opens when
   the joint bends. If you leave out the shins or forearms, the whole leg or arm goes in `LegL`,
   `ArmL` and so on, and swings in one piece.
+- **Face mask:** the helmet comes with a face mask. If its bars would touch or go inside the model
+  (a big nose or muzzle, say), the game leaves the mask off and keeps the helmet.
 - **Origins matter:** the game turns each of these parts around its object's origin. In Blender, set
   it with **Object > Set Origin > Origin to 3D Cursor** after snapping the cursor to the joint.
 - **Rigid parts only:** the game moves whole objects, so use separate objects, not an armature or

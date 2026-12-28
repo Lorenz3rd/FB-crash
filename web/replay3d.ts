@@ -312,38 +312,60 @@ function squaresCloth([a, b]: [string, string], across: number, up: number) {
 /** A helmet is slightly long front to back, like a real shell. */
 const HELMET_SHAPE = new THREE.Vector3(1.08, 1, 0.98);
 
+/** The bars and chin cup of a helmet, as one group so they can be taken off together. */
+const FACE_MASK = 'FaceMask';
+
+/** Whether each character's model file clips its face mask, so it's worked out once per file. */
+const maskClips = new Map<string, boolean>();
+
 /**
- * A face mask for a character whose mouth sticks out past a normal one: a cage of bars that
- * starts at the sides of the shell and goes around the front of the mouth, down to the chin.
- * `muzzle` is the mouth's box in the helmet group's own coordinates.
+ * Takes the face mask off `helmet` if any of its bars would touch or sit inside `model`'s face.
+ * `skip` lists parts to ignore, such as the arms and legs.
  */
-function addMuzzleMask(g: THREE.Group, r: number, muzzle: THREE.Box3, mat: THREE.Material) {
-  const gap = r * 0.12;
-  const back = r * 0.3; // where the bars meet the shell, beside the cheeks
-  const reach = Math.max(r * 1.08, muzzle.max.x + gap) - back;
-  const half = Math.max(r * 0.93, muzzle.max.z + gap, -muzzle.min.z + gap);
-  const top = -r * 0.12;
-  const bottom = Math.min(-r * 0.42, muzzle.min.y + r * 0.2);
-  /** A point on the cage: `a` runs from the left side (-PI/2) round the front (0) to the right side. */
-  const at = (a: number, y: number) =>
-    new THREE.Vector3(back + reach * Math.cos(a) ** 0.75, y, half * Math.sign(a) * Math.abs(Math.sin(a)) ** 0.75);
-  const tube = (points: THREE.Vector3[], segments: number) => {
-    const m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), segments, r * 0.045, 6), mat);
-    m.castShadow = true;
-    g.add(m);
+function removeClippingMask(kind: string, helmet: THREE.Group, model: THREE.Object3D, skip: THREE.Object3D[]) {
+  const mask = helmet.getObjectByName(FACE_MASK);
+  if (!mask) return;
+  const known = maskClips.get(kind);
+  const clips = known ?? faceMaskClips(mask, helmet, model, skip);
+  maskClips.set(kind, clips);
+  if (clips) mask.removeFromParent();
+}
+
+function faceMaskClips(mask: THREE.Object3D, helmet: THREE.Group, model: THREE.Object3D, skip: THREE.Object3D[]): boolean {
+  model.updateMatrixWorld(true);
+  const solid: THREE.Mesh[] = [];
+  const collect = (o: THREE.Object3D) => {
+    if (o === helmet || skip.includes(o)) return;
+    if (o instanceof THREE.Mesh) solid.push(o);
+    o.children.forEach(collect);
   };
-  const bars = Math.max(2, Math.round((top - bottom) / (r * 0.34)) + 1);
-  for (let i = 0; i < bars; i++) {
-    const y = top + ((bottom - top) * i) / (bars - 1);
-    // Round the front, then back along the cheeks and in to the shell on each side.
-    const front = Array.from({ length: 17 }, (_, k) => at(((k - 8) / 8) * (Math.PI / 2 - 0.001), y));
-    const anchorX = -r * 0.2;
-    const anchorZ = Math.sqrt(r * r - y * y - anchorX * anchorX);
-    const anchor = (side: number) => new THREE.Vector3(anchorX, y, side * anchorZ);
-    tube([anchor(-1), ...front, anchor(1)], 56);
+  collect(model);
+
+  // From each point on the bars, look straight out from the helmet's middle: hitting the model
+  // means part of the face is level with or in front of that bar.
+  const middle = helmet.getWorldPosition(new THREE.Vector3());
+  const reach = helmet.getWorldScale(new THREE.Vector3()).x * BODY.width * 0.33;
+  const ray = new THREE.Raycaster();
+  ray.far = reach;
+  const point = new THREE.Vector3();
+  const sides = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
+  for (const m of solid) {
+    sides.set(m, m.material);
+    m.material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }); // so rays from inside hit too
   }
-  // Uprights: one down the middle and one at each side.
-  for (const a of [-1.35, 0, 1.35]) tube([at(a, top), at(a, bottom)], 1);
+  const clips = mask.children.some((bar) => {
+    if (!(bar instanceof THREE.Mesh) || bar.userData.touchesFace) return false;
+    const at = bar.geometry.getAttribute('position');
+    for (let i = 0; i < at.count; i++) {
+      point.fromBufferAttribute(at, i).applyMatrix4(bar.matrixWorld);
+      const out = new THREE.Vector3(point.x - middle.x, 0, point.z - middle.z).normalize();
+      ray.set(point, out);
+      if (ray.intersectObjects(solid, false).length) return true;
+    }
+    return false;
+  });
+  for (const [m, material] of sides) m.material = material;
+  return clips;
 }
 
 /**
@@ -351,7 +373,7 @@ function addMuzzleMask(g: THREE.Group, r: number, muzzle: THREE.Box3, mat: THREE
  * a center stripe, ear holes, a gray cage face mask (two bars across, one down the middle,
  * side mounts) and a white chin cup.
  */
-function buildHelmet(r: number, color: number, muzzle?: THREE.Box3): THREE.Group {
+function buildHelmet(r: number, color: number): THREE.Group {
   const g = new THREE.Group();
   const shellMat = new THREE.MeshPhongMaterial({ color, shininess: 90, specular: 0x666666, side: THREE.DoubleSide });
   const shell = (geo: THREE.BufferGeometry) => {
@@ -389,34 +411,34 @@ function buildHelmet(r: number, color: number, muzzle?: THREE.Box3): THREE.Group
   }
 
   // Face mask: two curved bars across the front and a center bar down to the chin.
+  const mask = new THREE.Group();
+  mask.name = FACE_MASK;
+  g.add(mask);
   const barMat = new THREE.MeshPhongMaterial({ color: 0xb8bcc2, shininess: 60 });
   const bar = (y: number, radius: number, arc: number) => {
     const m = new THREE.Mesh(new THREE.TorusGeometry(radius, r * 0.045, 6, 20, arc), barMat);
     m.position.y = y;
     m.rotation.set(Math.PI / 2, 0, -arc / 2);
     m.castShadow = true;
-    g.add(m);
+    mask.add(m);
   };
-  if (muzzle) {
-    addMuzzleMask(g, r, muzzle, barMat);
-    return g;
-  }
   bar(-r * 0.12, r * 1.08, 1.9);
   bar(-r * 0.42, r * 1.02, 1.7);
   const center = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.045, r * 0.045, r * 0.42, 6), barMat);
   center.position.set(r * 1.06, -r * 0.3, 0);
-  g.add(center);
+  mask.add(center);
   // Mounts where the bars meet the shell, beside the cheeks.
   for (const sz of [-1, 1]) {
     const mount = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.045, r * 0.045, r * 0.4, 6), barMat);
     mount.position.set(r * 0.62, -r * 0.27, sz * r * 0.84);
-    g.add(mount);
+    mask.add(mount);
   }
   // Chin cup and strap.
   const cup = new THREE.Mesh(new THREE.SphereGeometry(r * 0.2, 10, 8), toon(0xffffff));
   cup.position.set(r * 0.62, -r * 0.72, 0);
   cup.scale.set(0.7, 0.55, 1);
-  g.add(cup);
+  cup.userData.touchesFace = true; // it's meant to rest on the chin
+  mask.add(cup);
   return g;
 }
 
@@ -437,16 +459,10 @@ function buildModelCharacter(p: FramePlayer, index: number, team: TeamColors, lo
   const helmetR = W * 0.33;
   if (m.helmet) {
     const size = 1 / m.scale; // the empty's own size in the file sets the helmet's
-    // A model with a "Mouth" part gets a face mask that goes around it.
-    let muzzle: THREE.Box3 | undefined;
-    if (m.mouth) {
-      body.updateMatrixWorld(true);
-      const toHelmet = new THREE.Matrix4().makeScale(HELMET_SHAPE.x * size, HELMET_SHAPE.y * size, HELMET_SHAPE.z * size).premultiply(m.helmet.matrixWorld).invert();
-      muzzle = new THREE.Box3().setFromObject(m.mouth).applyMatrix4(toHelmet);
-    }
-    const helmet = buildHelmet(helmetR, team.helmet, muzzle);
+    const helmet = buildHelmet(helmetR, team.helmet);
     helmet.scale.multiplyScalar(size);
     m.helmet.add(helmet);
+    removeClippingMask(look.kind!, helmet, body, [legL, legR, armL, armR]);
   } else if (m.head) {
     body.updateMatrixWorld(true);
     const hb = new THREE.Box3().setFromObject(m.head);
@@ -456,6 +472,7 @@ function buildModelCharacter(p: FramePlayer, index: number, team: TeamColors, lo
     helmet.position.copy(c);
     helmet.scale.setScalar((Math.max(size.y, size.z) * 0.55) / helmetR);
     body.add(helmet);
+    removeClippingMask(look.kind!, helmet, body, [legL, legR, armL, armR]);
   }
 
   // Ball sits at the bottom of the right arm.

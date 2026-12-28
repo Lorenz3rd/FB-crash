@@ -59,8 +59,6 @@ export interface ModelParts {
   foreR?: THREE.Object3D;
   /** The head, if the model has one named "Head". */
   head?: THREE.Object3D;
-  /** The mouth, if the model has one named "Mouth": the face mask goes around it. */
-  mouth?: THREE.Object3D;
   /** Where the team helmet goes: an empty named "Helmet", if the model has one. */
   helmet?: THREE.Object3D;
   /** How much the file was scaled up to fit (1 when the model is already the standard size). */
@@ -153,5 +151,5 @@ export function instantiateModel(kind: string, height: number): ModelParts | und
   model.traverse((o) => {
     if (/^Hips/.test(o.name)) hips.push(o);
   });
-  return { body, scale: s, legL, legR, armL, armR, shinL, shinR, foreL, foreR, head: part(model, 'Head'), mouth: part(model, 'Mouth'), helmet: part(model, 'Helmet'), hips };
+  return { body, scale: s, legL, legR, armL, armR, shinL, shinR, foreL, foreR, head: part(model, 'Head'), helmet: part(model, 'Helmet'), hips };
 }
