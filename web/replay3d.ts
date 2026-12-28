@@ -169,7 +169,7 @@ interface Character {
   /** Speed the run cycle is drawn at (yd/s), eased so a sudden stop or start doesn't jerk the legs. */
   pace: number;
   /** How they were last drawn on their feet, so a hit takes over from there. */
-  upright?: { pose: Pose; tilt: THREE.Quaternion };
+  upright?: { pose: Pose; tilt: THREE.Quaternion; yaw: number; x: number; z: number; vx: number; vz: number; t: number };
   /** Waist bend of the block they're in (or were just in). */
   contact: number;
   /** How much of each leg movement the outfit leaves room for: 1, or less under a long gown. */
@@ -1681,7 +1681,9 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     if (a.kind === 'sackDance' || a.kind === 'mob' || a.kind === 'dejected') return smooth(0, Math.min(1, 0.3 / Math.max(0.01, a.t1 - a.t0)), u);
     if (a.kind === 'tackle') return smooth(0, 0.5, u); // runs straight into the dive
     if (SHED_KINDS.has(a.kind)) return smooth(0, 0.1, u) * (1 - smooth(0.85, 1, u));
-    return smooth(0, 0.18, u) * (1 - smooth(0.78, 1, u));
+    // Ease in over about 0.14 s and back out to the run over about 0.24 s, whatever the move's length.
+    const len = Math.max(0.05, a.t1 - a.t0);
+    return smooth(0, Math.min(0.35, 0.14 / len), u) * (1 - smooth(1 - Math.min(0.45, 0.24 / len), 1, u));
   }
 
   // Bend that brings the front of the shoulder pads to the midpoint between two blockers.
@@ -1804,7 +1806,6 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     const post = Math.max(0, time - duration); // seconds after the whistle
     const ma = frameMaps[i];
     const mb = frameMaps[Math.min(i + 1, lastIdx)];
-    const ahead = frameMaps[Math.min(i + 3, lastIdx)];
     const behind = frameMaps[Math.max(i - 1, 0)];
     const carrierId = post > 0 ? plan.carriers[lastIdx] : plan.carriers[f < 0.5 ? i : Math.min(i + 1, lastIdx)];
 
@@ -1817,8 +1818,19 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
       // ---- tackled / diving: the pre-computed fall takes over completely
       if (rag && time >= rag.t0) {
         const r = ragdollAt(rag, time);
-        c.root.position.set(r.x, 0, r.y);
-        c.root.rotation.y = rag.heading + (r.yaw ?? 0);
+        // Playing (not scrubbing): the limbs, the tip of the body, his facing and where he's
+        // drawn all flow out of the last stride over a quarter second instead of snapping.
+        const hit = realDt > 0 && c.upright ? smooth(0, 0.25, time - rag.t0) : 1;
+        const start = ragdollAt(rag, rag.t0);
+        const fade = 1 - hit;
+        // Where his last stride would have carried him at the moment of contact.
+        const u = c.upright;
+        const lag = u ? Math.max(0, rag.t0 - u.t) : 0;
+        const ox = u && fade > 0 ? (u.x + u.vx * lag - start.x) * fade : 0;
+        const oz = u && fade > 0 ? (u.z + u.vz * lag - start.y) * fade : 0;
+        c.root.position.set(r.x + ox, 0, r.y + oz);
+        const yaw = rag.heading + (r.yaw ?? 0);
+        c.root.rotation.y = hit < 1 ? angleLerp(c.upright!.yaw, yaw, hit) : yaw;
         c.heading = rag.heading;
         const fallen: Pose = {
           ...STAND,
@@ -1836,8 +1848,6 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
           kneeR: r.kneeR,
           bend: r.bend ?? 0,
         };
-        // Playing (not scrubbing): the limbs and the tip of the body flow out of the last stride.
-        const hit = realDt > 0 && c.upright ? Math.min(1, (time - rag.t0) / 0.12) : 1;
         applyPose(c, hit < 1 ? blend(c.upright!.pose, fallen, hit) : fallen);
         // Buckled knees lower him at first; once he's over, his body lies on the turf.
         c.body.position.y = c.body.position.y * Math.max(0, Math.cos(r.tilt)) + Math.sin(r.tilt) * 0.3 + (r.hop ?? 0);
@@ -1880,13 +1890,18 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
         vx = 0;
         vy = 0;
       } else {
-        x = lerp(pa.x, pb.x, f);
-        y = lerp(pa.y, pb.y, f);
-        const pn = ahead.get(id) ?? pb;
-        const pp = behind.get(id) ?? pa;
-        const span = Math.max(dt, (Math.min(i + 3, lastIdx) - Math.max(i - 1, 0)) * dt);
-        vx = (pn.x - pp.x) / span;
-        vy = (pn.y - pp.y) / span;
+        // A smooth curve through the recorded spots (Catmull-Rom), so a change of direction is a
+        // curve rather than a corner, and speed and facing change smoothly too.
+        const p0 = behind.get(id) ?? pa;
+        const p3 = frameMaps[Math.min(i + 2, lastIdx)].get(id) ?? pb;
+        const cr = (a0: number, a1: number, a2: number, a3: number) => {
+          const c1 = a2 - a0;
+          const c2 = 2 * a0 - 5 * a1 + 4 * a2 - a3;
+          const c3 = -a0 + 3 * a1 - 3 * a2 + a3;
+          return [a1 + 0.5 * f * (c1 + f * (c2 + f * c3)), (0.5 * (c1 + f * (2 * c2 + 3 * f * c3))) / dt] as const;
+        };
+        [x, vx] = cr(p0.x, pa.x, pb.x, p3.x);
+        [y, vy] = cr(p0.y, pa.y, pb.y, p3.y);
       }
       c.root.position.set(x, 0, y);
       const engaged = pa.engaged && post < 0.5;
@@ -1901,8 +1916,9 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
       if (aiming) c.heading = aiming.aim!;
       // A route cut holds the old line until the outside foot plants, then snaps round.
       const cut = mine.find((act) => act.kind === 'cut' && time >= act.t0 && time <= act.t1);
-      if (cut) c.heading = (time - cut.t0) / (cut.t1 - cut.t0) < 0.42 ? cut.aim! : cut.turnTo!;
-      c.root.rotation.y = realDt === 0 ? c.heading : angleLerp(c.root.rotation.y, c.heading, Math.min(1, realDt * (cut ? 20 : 12)));
+      // A route cut swings round from the old line to the new one as the outside foot plants.
+      if (cut) c.heading = angleLerp(cut.aim!, cut.turnTo!, smooth(0.25, 0.62, (time - cut.t0) / (cut.t1 - cut.t0)));
+      c.root.rotation.y = realDt === 0 ? c.heading : angleLerp(c.root.rotation.y, c.heading, 1 - Math.exp(-realDt * (cut ? 16 : 10)));
 
       // ---- base pose: run cycle, blocking stance, carrying the ball
       const backing = speed > 0.8 && Math.cos(Math.atan2(-vy, vx) - c.heading) < -0.3;
@@ -1967,7 +1983,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
       const set = 1 - smooth(0, 0.25, time);
       if (set > 0 && LINEMEN.test(pa.slot)) pose = blend(pose, THREE_POINT, set);
       applyPose(c, pose);
-      c.upright = { pose, tilt: c.body.quaternion.clone() };
+      c.upright = { pose, tilt: c.body.quaternion.clone(), yaw: c.root.rotation.y, x: c.root.position.x, z: c.root.position.z, vx, vz: vy, t: time };
       const ringMat = c.ring.material as THREE.MeshBasicMaterial;
       const move = (actionsFor.get(id) ?? []).find((act) => time >= act.t0 && time <= act.t1 && (act.kind === 'swimStuffed' || act.kind === 'bullStuffed' || act.kind === 'swim' || act.kind === 'bull'));
       ringMat.color.copy(!move ? RING_PLAIN : move.kind.endsWith('Stuffed') ? RING_STUFFED : RING_WON);
@@ -2720,6 +2736,12 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   raf = requestAnimationFrame(loop);
   // Exposed for automated checks: body capsules after spacing, as [id, segment] pairs.
   (overlay as unknown as { bodies: () => unknown }).bodies = () => [...segs.entries()];
+  // Facing and body angles of one player as drawn right now (yaw, then the body's tip and twist).
+  (overlay as unknown as { angles: (id: string) => unknown }).angles = (want: string) => {
+    const id = ids.find((i) => i === want || i.endsWith('-' + want));
+    const c = id ? chars.get(id) : undefined;
+    return c && { yaw: c.root.rotation.y, heading: c.heading, roll: c.body.rotation.x, twist: c.body.rotation.y, lean: c.body.rotation.z, x: c.root.position.x, z: c.root.position.z };
+  };
   // Leg length (hip to sole, yards) each character's run cycle is scaled to.
   (overlay as unknown as { legs: () => unknown }).legs = () => [...chars].map(([id, c]) => [id, Math.round(legLength(c) * 1000) / 1000]);
   // Exposed for automated screenshots: jump to a time and draw once.
