@@ -335,7 +335,12 @@ function addMuzzleMask(g: THREE.Group, r: number, muzzle: THREE.Box3, mat: THREE
   const bars = Math.max(2, Math.round((top - bottom) / (r * 0.34)) + 1);
   for (let i = 0; i < bars; i++) {
     const y = top + ((bottom - top) * i) / (bars - 1);
-    tube(Array.from({ length: 17 }, (_, k) => at(((k - 8) / 8) * (Math.PI / 2 - 0.001), y)), 40);
+    // Round the front, then back along the cheeks and in to the shell on each side.
+    const front = Array.from({ length: 17 }, (_, k) => at(((k - 8) / 8) * (Math.PI / 2 - 0.001), y));
+    const anchorX = -r * 0.2;
+    const anchorZ = Math.sqrt(r * r - y * y - anchorX * anchorX);
+    const anchor = (side: number) => new THREE.Vector3(anchorX, y, side * anchorZ);
+    tube([anchor(-1), ...front, anchor(1)], 56);
   }
   // Uprights: one down the middle and one at each side.
   for (const a of [-1.35, 0, 1.35]) tube([at(a, top), at(a, bottom)], 1);
