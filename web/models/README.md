@@ -36,6 +36,7 @@ keep their built-in model, so you can switch over one at a time.
   | `ShinL`, `ShinR` (optional) | Left and right shin with the foot, parented to `LegL` / `LegR` | At the knee |
   | `ArmL`, `ArmR` | Left and right upper arm (or the whole arm, see below) | At the shoulder |
   | `ForearmL`, `ForearmR` (optional) | Left and right forearm with the hand, parented to `ArmL` / `ArmR`. The ball is held at the bottom of the right one | At the elbow |
+  | `HandL`, `HandR`, `FootL`, `FootR` (optional) | Separate hands and feet. They move with the forearm and shin, parented or not | Anywhere |
   | `Head` | The head. The team helmet is fitted around it | Anywhere |
   | `Helmet` (optional) | An empty where the helmet goes. Scale 1 = standard size | Helmet center |
   | `Mouth` (optional) | A mouth or muzzle that sticks out. With a `Helmet` empty too, the face mask goes around it | Anywhere |

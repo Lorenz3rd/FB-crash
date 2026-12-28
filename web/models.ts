@@ -139,6 +139,16 @@ export function instantiateModel(kind: string, height: number): ModelParts | und
   const foreL = jointFor('ForearmL', armL);
   const foreR = jointFor('ForearmR', armR);
 
+  // Hands and feet move with the forearm and shin, even if they were left as loose objects.
+  const follow = (name: string, limb: THREE.Object3D) => {
+    const node = part(body, name);
+    if (node) limb.attach(node);
+  };
+  follow('HandL', foreL ?? armL);
+  follow('HandR', foreR ?? armR);
+  follow('FootL', shinL ?? legL);
+  follow('FootR', shinR ?? legR);
+
   const hips: THREE.Object3D[] = [];
   model.traverse((o) => {
     if (/^Hips/.test(o.name)) hips.push(o);
