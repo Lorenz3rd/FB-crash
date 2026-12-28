@@ -1122,11 +1122,14 @@ interface Pose {
   legR: number;
   kneeL: number;
   kneeR: number;
+  /** Each leg swung out to its own side (side-steps). */
+  legLx?: number;
+  legRx?: number;
 }
 
 const blend = (a: Pose, b: Pose, k: number): Pose => {
   const out = { ...a };
-  for (const key of Object.keys(a) as (keyof Pose)[]) out[key] = lerp(a[key] ?? 0, b[key] ?? 0, k);
+  for (const key of new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof Pose>) out[key] = lerp(a[key] ?? 0, b[key] ?? 0, k);
   return out;
 };
 
@@ -1445,18 +1448,20 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
         ]);
       }
       case 'juke':
-        // Jab step: stab the far foot out and sell it with the head and shoulders (u = 0.22),
-        // push off that foot hard the other way with the free knee driving across (u = 0.42),
-        // and gather. The ball stays tucked; the free arm flings out for balance.
+        // Side-step, body kept upright and square downfield: sink the hips and stab the near
+        // foot out wide to one side (u = 0.22), sell it with the head and shoulders, push off
+        // that foot as the other one steps out wide the other way (u = 0.45), land on it and
+        // bring the push-off leg back under (u = 0.7). Written for a jab to the left and a
+        // step to the right. The ball stays tucked; the free arm goes out for balance.
         return sided(
           u,
           a.dir,
           [
-            [0, { bend: -0.15, roll: 0, twist: 0, bendSide: 0, legL: 0.3, kneeL: 0.6, legR: 0.1, kneeR: 0.6, armL: 0.2, armLx: 0.15, turnL: 0.3, elbowL: 1.3 }],
-            [0.22, { bend: -0.42, roll: -0.42, twist: 0.5, bendSide: -0.32, legL: 0.65, kneeL: 1.4, legR: -0.15, kneeR: 0.8, armL: 0.5, armLx: 1.05, turnL: 0, elbowL: 0.6 }],
-            [0.42, { bend: -0.35, roll: 0.52, twist: -0.6, bendSide: 0.38, legL: -0.5, kneeL: 0.3, legR: 1.05, kneeR: 1.65, armL: 1.3, armLx: 0.3, turnL: 0.6, elbowL: 1.3 }],
-            [0.7, { bend: -0.25, roll: 0.25, twist: -0.2, bendSide: 0.15, legL: 0.8, kneeL: 1.3, legR: -0.3, kneeR: 0.6, armL: 0.5, armLx: 0.6, turnL: 0.3, elbowL: 1.1 }],
-            [1, { bend: -0.12, roll: 0, twist: 0, bendSide: 0, legL: 0.2, kneeL: 0.6, legR: 0.2, kneeR: 0.6, armL: 0.2, armLx: 0.15, turnL: 0.3, elbowL: 1.3 }],
+            [0, { bend: -0.15, roll: 0, twist: 0, bendSide: 0, legL: 0.3, kneeL: 0.6, legR: 0.1, kneeR: 0.6, legLx: 0, legRx: 0, armL: 0.2, armLx: 0.15, turnL: 0.3, elbowL: 1.3 }],
+            [0.22, { bend: -0.3, roll: -0.06, twist: 0.25, bendSide: -0.06, legL: 0.05, kneeL: 0.75, legR: 0.05, kneeR: 1.0, legLx: 0.5, legRx: 0.05, armL: 0.4, armLx: 0.85, turnL: 0, elbowL: 0.8 }],
+            [0.45, { bend: -0.28, roll: 0.07, twist: -0.2, bendSide: 0.05, legL: -0.05, kneeL: 0.2, legR: 0.15, kneeR: 1.1, legLx: 0.3, legRx: 0.5, armL: 0.6, armLx: 0.7, turnL: 0.2, elbowL: 1.0 }],
+            [0.7, { bend: -0.22, roll: 0.04, twist: -0.1, bendSide: 0.03, legL: 0.5, kneeL: 1.3, legR: 0, kneeR: 0.8, legLx: 0.08, legRx: 0.3, armL: 0.4, armLx: 0.4, turnL: 0.3, elbowL: 1.2 }],
+            [1, { bend: -0.12, roll: 0, twist: 0, bendSide: 0, legL: 0.2, kneeL: 0.6, legR: 0.2, kneeR: 0.6, legLx: 0, legRx: 0, armL: 0.2, armLx: 0.15, turnL: 0.3, elbowL: 1.3 }],
           ],
           false,
         );
@@ -1704,7 +1709,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
    */
   function plantOffset(c: Character, p: Pose) {
     let low = Infinity;
-    for (const [leg, shin, swing, knee] of [[c.legL, c.shinL, p.legL, p.kneeL], [c.legR, c.shinR, p.legR, p.kneeR]] as const) {
+    for (const [leg, shin, swing, knee, out] of [[c.legL, c.shinL, p.legL, p.kneeL, p.legLx ?? 0], [c.legR, c.shinR, p.legR, p.kneeR, -(p.legRx ?? 0)]] as const) {
       const hip = leg.position.y;
       const thigh = shin ? -shin.position.y : hip;
       const hang = (shin ? swing : swing - knee / 2) * c.stride;
@@ -1712,7 +1717,8 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
       const S = hip - thigh; // knee to sole
       for (const fx of [-0.09, 0.2]) {
         // Heel and toe of the shoe.
-        sole.set(thigh * Math.sin(hang) + S * Math.sin(a) + fx * Math.cos(a), hip - thigh * Math.cos(hang) - S * Math.cos(a) + fx * Math.sin(a), leg.position.z).applyEuler(c.body.rotation);
+        const dy = -thigh * Math.cos(hang) - S * Math.cos(a) + fx * Math.sin(a);
+        sole.set(thigh * Math.sin(hang) + S * Math.sin(a) + fx * Math.cos(a), hip + dy * Math.cos(out), leg.position.z + dy * Math.sin(out)).applyEuler(c.body.rotation);
         low = Math.min(low, sole.y);
       }
     }
@@ -1736,8 +1742,8 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     // XZY: the turn happens about the arm's own length, before it is raised.
     c.armL.rotation.set(p.armLx, -p.turnL, p.armL + elbow(c.foreL, p.elbowL), 'XZY');
     c.armR.rotation.set(-p.armRx, p.turnR, p.armR + elbow(c.foreR, p.elbowR), 'XZY');
-    c.legL.rotation.set(0, 0, (p.legL + knee(c.shinL, p.kneeL)) * c.stride);
-    c.legR.rotation.set(0, 0, (p.legR + knee(c.shinR, p.kneeR)) * c.stride);
+    c.legL.rotation.set(p.legLx ?? 0, 0, (p.legL + knee(c.shinL, p.kneeL)) * c.stride);
+    c.legR.rotation.set(-(p.legRx ?? 0), 0, (p.legR + knee(c.shinR, p.kneeR)) * c.stride);
     c.body.position.y = p.lift + (planted ? plantOffset(c, p) : 0);
   }
 
@@ -1912,8 +1918,11 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
       if (speed > 0.8) c.heading = backwards && speed < 6.5 ? natural + Math.atan2(-vy, Math.abs(vx)) * (pa.side === 'off' ? 0.3 : -0.3) : Math.atan2(-vy, vx);
       else if (engaged) c.heading = natural;
       const mine = actionsFor.get(id) ?? [];
-      const aiming = mine.find((act) => act.aim !== undefined && act.kind !== 'cut' && time >= act.t0 && time <= act.t1);
+      const aiming = mine.find((act) => act.aim !== undefined && act.kind !== 'cut' && act.kind !== 'juke' && time >= act.t0 && time <= act.t1);
       if (aiming) c.heading = aiming.aim!;
+      // A juke is a step to the side: he keeps facing the way he was running while his feet go sideways.
+      const juke = mine.find((act) => act.kind === 'juke' && act.aim !== undefined && time >= act.t0 && time <= act.t1);
+      if (juke) c.heading = angleLerp(c.heading, juke.aim!, 0.9 * envelope(juke, (time - juke.t0) / (juke.t1 - juke.t0)));
       // A route cut holds the old line until the outside foot plants, then snaps round.
       const cut = mine.find((act) => act.kind === 'cut' && time >= act.t0 && time <= act.t1);
       // A route cut swings round from the old line to the new one as the outside foot plants.
@@ -2740,7 +2749,11 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   (overlay as unknown as { angles: (id: string) => unknown }).angles = (want: string) => {
     const id = ids.find((i) => i === want || i.endsWith('-' + want));
     const c = id ? chars.get(id) : undefined;
-    return c && { yaw: c.root.rotation.y, heading: c.heading, roll: c.body.rotation.x, twist: c.body.rotation.y, lean: c.body.rotation.z, x: c.root.position.x, z: c.root.position.z };
+    if (!c) return undefined;
+    const foot = (leg: THREE.Object3D) => new THREE.Box3().setFromObject(leg).getCenter(new THREE.Vector3());
+    const fl = foot(c.legL);
+    const fr = foot(c.legR);
+    return { yaw: c.root.rotation.y, heading: c.heading, roll: c.body.rotation.x, twist: c.body.rotation.y, lean: c.body.rotation.z, x: c.root.position.x, z: c.root.position.z, lx: fl.x, lz: fl.z, rx: fr.x, rz: fr.z };
   };
   // Leg length (hip to sole, yards) each character's run cycle is scaled to.
   (overlay as unknown as { legs: () => unknown }).legs = () => [...chars].map(([id, c]) => [id, Math.round(legLength(c) * 1000) / 1000]);

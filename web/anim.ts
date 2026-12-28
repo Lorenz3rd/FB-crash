@@ -400,9 +400,14 @@ export function choreograph(result: Recorded): Choreography {
     let m: RegExpExecArray | null;
     if ((m = EVENT_PATTERNS.juke.exec(e.text))) {
       // Jab one way, push off that foot and go the other; the defender bites on the jab.
-      const dir = hash(`${e.t}${m[1]}`) & 1 ? 1 : -1;
       const ri = idOf(m[1]);
-      add(ri, 'juke', e.t - 0.3, e.t + 0.45, dir);
+      // Jab away from the way he ends up going (dir > 0: jab left, step right); he faces his old line.
+      const before = ri ? velAt(ri, frameAt(e.t - 0.3)) : undefined;
+      const after = ri ? velAt(ri, frameAt(e.t + 0.45)) : undefined;
+      const cross = before && after ? before.vx * after.vy - before.vy * after.vx : 0;
+      const dir = cross !== 0 ? (cross > 0 ? 1 : -1) : hash(`${e.t}${m[1]}`) & 1 ? 1 : -1;
+      const aim = before && Math.hypot(before.vx, before.vy) > 1 ? Math.atan2(-before.vy, before.vx) : undefined;
+      add(ri, 'juke', e.t - 0.3, e.t + 0.45, dir, aim === undefined ? {} : { aim });
       add(idOf(m[2]), 'whiff', e.t - 0.15, e.t + 0.85, dir);
       puff(ri, e.t - 0.12);
       puff(ri, e.t + 0.05);
