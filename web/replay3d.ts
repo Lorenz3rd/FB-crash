@@ -1437,14 +1437,17 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
         };
       }
       case 'cut': {
-        // Route break: gather, plant the outside foot with the hips sunk and the body leaning
-        // into the turn, then drive out of it with the inside knee up and the arms pumping.
-        // (Facing snaps to the new direction at the plant; see updatePlay.)
+        // Change of direction: reach the outside foot out to the side (u = 0.3), plant it with
+        // the hips sunk as the body comes over it (u = 0.45), then push off it and drive the
+        // inside knee out along the new line (u = 0.65). The body stays mostly upright; only
+        // a small lean into the turn. Written for a cut to the right (plant the left foot).
+        // (Facing swings to the new direction through the plant; see updatePlay.)
         return sided(u, a.dir, [
-          [0, { bend: -0.12, roll: 0, twist: 0, bendSide: 0, legL: 0.3, kneeL: 0.6, legR: -0.2, kneeR: 0.9, armL: -0.3, armLx: 0.12, elbowL: 1.4, armR: 0.4, armRx: 0.12, elbowR: 1.4 }],
-          [0.42, { bend: -0.5, roll: 0.32, twist: -0.3, bendSide: 0.22, legL: 0.5, kneeL: 1.45, legR: -0.2, kneeR: 1.05, armL: 0.95, armLx: 0.3, elbowL: 1.55, armR: -0.65, armRx: 0.25, elbowR: 1.2 }],
-          [0.68, { bend: -0.32, roll: 0.18, twist: -0.08, bendSide: 0.1, legL: -0.5, kneeL: 0.35, legR: 1.15, kneeR: 1.75, armL: 1.0, armLx: 0.15, elbowL: 1.45, armR: -0.75, armRx: 0.15, elbowR: 1.1 }],
-          [1, { bend: -0.12, roll: 0, twist: 0, bendSide: 0, legL: 0.2, kneeL: 0.7, legR: 0.2, kneeR: 0.7, armL: 0.1, armLx: 0.12, elbowL: 1.3, armR: 0.1, armRx: 0.12, elbowR: 1.3 }],
+          [0, { bend: -0.12, roll: 0, twist: 0, bendSide: 0, legL: 0.3, kneeL: 0.6, legR: -0.2, kneeR: 0.9, legLx: 0, legRx: 0, armL: -0.3, armLx: 0.12, elbowL: 1.4, armR: 0.4, armRx: 0.12, elbowR: 1.4 }],
+          [0.3, { bend: -0.28, roll: 0.04, twist: 0, bendSide: 0.03, legL: 0.35, kneeL: 0.45, legR: -0.1, kneeR: 1.0, legLx: 0.42, legRx: 0, armL: 0.5, armLx: 0.3, elbowL: 1.3, armR: -0.2, armRx: 0.2, elbowR: 1.3 }],
+          [0.45, { bend: -0.38, roll: 0.12, twist: -0.15, bendSide: 0.08, legL: 0.12, kneeL: 1.1, legR: 0, kneeR: 1.25, legLx: 0.5, legRx: 0, armL: 0.8, armLx: 0.35, elbowL: 1.5, armR: -0.5, armRx: 0.25, elbowR: 1.2 }],
+          [0.65, { bend: -0.3, roll: 0.08, twist: -0.08, bendSide: 0.05, legL: -0.35, kneeL: 0.3, legR: 0.95, kneeR: 1.6, legLx: 0.28, legRx: 0.1, armL: 0.9, armLx: 0.15, elbowL: 1.45, armR: -0.7, armRx: 0.15, elbowR: 1.1 }],
+          [1, { bend: -0.12, roll: 0, twist: 0, bendSide: 0, legL: 0.2, kneeL: 0.7, legR: 0.2, kneeR: 0.7, legLx: 0, legRx: 0, armL: 0.1, armLx: 0.12, elbowL: 1.3, armR: 0.1, armRx: 0.12, elbowR: 1.3 }],
         ]);
       }
       case 'juke':
