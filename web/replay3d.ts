@@ -480,8 +480,10 @@ function buildModelCharacter(p: FramePlayer, index: number, team: TeamColors, lo
   const armBox = new THREE.Box3().setFromObject(armR);
   const ballAnchor = new THREE.Object3D();
   const hand = foreR ?? armR;
-  const handY = hand.getWorldPosition(new THREE.Vector3()).y;
-  ballAnchor.position.set(W * 0.12, armBox.isEmpty() ? -BODY.height * 0.25 : armBox.min.y - handY + W * 0.08, -W * 0.08);
+  const { x: handX, y: handY } = hand.getWorldPosition(new THREE.Vector3());
+  // Arms that reach forward instead of hanging straight down carry it that much further forward.
+  const forward = armBox.isEmpty() ? 0 : (armBox.min.x + armBox.max.x) / 2 - handX;
+  ballAnchor.position.set(W * 0.12 + forward, armBox.isEmpty() ? -BODY.height * 0.25 : armBox.min.y - handY + W * 0.08, -W * 0.08);
   hand.add(ballAnchor);
 
   // Hip pieces stay with the legs; everything else bends at the waist.
