@@ -49,6 +49,8 @@ keep their built-in model, so you can switch over one at a time.
   `ArmL` and so on, and swings in one piece.
 - **Face mask:** the helmet comes with a face mask. If its bars would touch or go inside the model
   (a big nose or muzzle, say), the game leaves the mask off and keeps the helmet.
+- **Modifiers:** in the export settings, open **Data > Mesh** and tick **Apply Modifiers**. Without it, a shape made with
+  a Subdivision Surface modifier arrives as a plain box.
 - **Origins matter:** the game turns each of these parts around its object's origin. In Blender, set
   it with **Object > Set Origin > Origin to 3D Cursor** after snapping the cursor to the joint.
 - **Rigid parts only:** the game moves whole objects, so use separate objects, not an armature or

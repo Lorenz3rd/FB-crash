@@ -91,7 +91,7 @@ export const BUILDS: Readonly<Record<string, number>> = {
   'bowser-jr': 1.1,
   'king-k-rool': 1.6,
   'king-dedede': 1.6,
-  kirby: 1.25,
+  kirby: 1.7,
   'meta-knight': 1.15,
   link: 0.95,
   zelda: 0.72,
