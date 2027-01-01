@@ -18,10 +18,23 @@ Open **https://lorenz3rd.github.io/FB-crash/**. The home screen has two options:
 - **Exhibition:** a normal timed game. Pick the quarter length (1 to 10 minutes, default 2) on the menu, then four quarters. The clock only runs during a play and stops after every play, pass or run; one simulated second is one game second. The toss winner receives the opening kickoff, the other team the second-half kickoff, and every score is followed by a kickoff. You can punt on 4th down and try a field goal (3 points) on any down in range; the button shows the length and your kicker's odds. The CPU kicks on its own. Interceptions, fumbles, punts and turnovers on downs give the other team the ball where the play ended. There is no overtime yet (a tie stays a tie) and the extra point is automatic.
   - **Kicking** (`src/sim/kick.ts`): Strength sets the distance and Agility the accuracy. Each team's best kicker for the job is sent out, and its best returner. Returns are simulated from the usual stats: Speed and Agility to run, Block for the return team, Tackle for the coverage. Field goals can be blocked. There are no onside kicks, fakes, muffed catches or blocked punts yet. `npm run kicks` prints averages by Strength and Agility.
 - **Quick Crash** (the original short game): **Play game** starts right away with default stats; **Customize rosters** opens a table of every position's nine stats for your team and the CPU team, then **Confirm rosters and start**. You call the coin toss; the winner chooses to receive (offense first) or defer. Each team gets two drives, alternating, and every drive starts at the offense's own 20. Four downs to gain 10 yards. A touchdown is 7 points (no kicking yet, so the extra point is automatic), a safety is 2 for the defense, and an interception, fumble or failed 4th down ends the drive. Before each snap you pick one of 12 offensive plays or 12 defensive calls (every formation with every coverage); the CPU picks at random. Each play is shown in 3D, then the scoreboard updates. Most points after four drives wins (a tie is possible for now).
+- **Couch:** Xbox controllers on the PC, no phones (see below).
 - **Head-To-Head:** two players call plays from their phones (see below).
 - **Developer:** the sim test page below (`dev.html`).
 
 The rules are in `src/game/quickcrash.ts` and `src/game/exhibition.ts` (no UI, tested in `tests/quickcrash.test.ts` and `tests/exhibition.test.ts`), the game's 12 + 12 plays in `src/game/playbook.ts`, and the screens in `web/index.html` and `web/game.ts`. The three extra offensive plays (Jet Sweep, QB Power, Verticals) and the Cover 2 coverage live only in the game playbook, so the developer page's lists are unchanged.
+
+## Couch (Xbox controllers)
+
+Plug in or pair Xbox controllers (USB or Bluetooth; any controller the browser reports with the standard layout works), open **Couch** on the home screen and press a button on each controller to join. Choose **1 Player vs CPU** or **2 Players**, 7 v 7 or 11 v 11 and the quarter length. It plays the Exhibition rules, with the same 3D view, kicks and box score.
+
+- **Menus:** D-pad or left stick moves the yellow highlight, **A** picks, **B** goes back (or closes the box score), **Start** pauses during a game.
+- **Play calling:** left and right pick one of the three plays on the sheet, up and down (or **LB** and **RB**) show more plays, **A** calls the highlighted play, **Y** flips it, **X** punts and **B** tries a field goal when those are on offer. Coach's Call (drawing a play) is left out because it needs a mouse.
+- **Two players:** Player 1 is the home team, Player 2 the away team. Each call comes from that player's own controller. The offense calls first and its pick is hidden while the defense calls. The toss winner chooses receive or defer.
+- The character select and roster editor are skipped in Couch mode for now (default teams).
+- The plays themselves are still simulated once both calls are in; controlling individual characters during a play is not built yet.
+
+Code: `web/gamepad.ts` (reads controllers), `web/padnav.ts` (menu highlight), and the Couch parts of `web/game.ts`. Tests: `tests/gamepad.test.ts`.
 
 ## Head-To-Head (phone play calling)
 
