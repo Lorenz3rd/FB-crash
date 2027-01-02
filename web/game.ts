@@ -13,11 +13,16 @@ import {
   GameMode,
   KickResult,
   KickType,
+  LiveInfo,
+  LivePlay,
+  LiveSide,
   OffensivePlay,
   pickKicker,
   PlayResult,
   simulateKick,
   simulatePlay,
+  startLiveKick,
+  startLivePlay,
   STAT_KEYS,
   toDiagram,
   StatKey,
@@ -36,9 +41,10 @@ import type { Recorded } from './anim';
 import { HUMAN, kindOf, statsFor } from '../src/game/characters';
 import { GAME_THEME, initDesigner } from './designer';
 import { initDefDesigner } from './defdesigner';
-import type { GameView, HuddleSpec, TeamColors } from './replay3d';
+import type { GameView, HuddleSpec, LiveSession, TeamColors } from './replay3d';
 import { GamepadInput, PadButton, startGamepads } from './gamepad';
-import { clearFocus, padNavigate } from './padnav';
+import { clearFocus, focusOn, padNavigate } from './padnav';
+import { HINTS, PadPlayer, passButtons, PassButton, PRESNAP_HINTS } from './padplay';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -179,9 +185,16 @@ $('play-game').onclick = showCharacters;
 
 const cssColor = (n: number) => `#${n.toString(16).padStart(6, '0')}`;
 function showCharacters() {
-  const side = (t: TeamId) => ({ label: TEAM_NAME[t] === 'You' ? 'Your team' : 'CPU team', team: teams[t], color: cssColor(TEAM_COLORS[t].jersey), ink: cssColor(TEAM_COLORS[t].helmet) });
+  const side = (t: TeamId) => ({ label: twoPlayer() ? TEAM_NAME[t] : TEAM_NAME[t] === 'You' ? 'Your team' : 'CPU team', team: teams[t], color: cssColor(TEAM_COLORS[t].jersey), ink: cssColor(TEAM_COLORS[t].helmet) });
   renderCharacterSelect($('chs-select'), { home: side('home'), away: side('away'), mode });
+  // Couch mode skips the game menu, so Back goes to its own setup screen.
+  $('chs-back').dataset.go = couchPlayers ? 'couch' : 'gamemenu';
   show('characters');
+  const first = document.querySelector<HTMLElement>('#chs-select .chs-pick');
+  if (padSeen && first) {
+    focusOn(first);
+    window.scrollTo(0, 0);
+  }
 }
 $('chs-continue').onclick = startToss;
 
@@ -367,16 +380,18 @@ async function callPlay(userPlay: OffensivePlay | DefensivePlay) {
   const off = rosters[game.offense].off;
   const def = rosters[other(game.offense)].def;
   const seed = 1 + Math.floor(Math.random() * 999999);
-  const result = simulatePlay(off, def, offPlay, defPlay, { seed, record: true, lineOfScrimmage: game.ballOn, mode: game.mode });
+  const opts = { seed, record: true, lineOfScrimmage: game.ballOn, mode: game.mode };
+  const result = couchPlayers ? startLivePlay(off, def, offPlay, defPlay, { ...opts, live: steeredSides() }) : simulatePlay(off, def, offPlay, defPlay, opts);
   const offName = TEAM_NAME[game.offense];
   const defName = TEAM_NAME[other(game.offense)];
   await showPlay(result, `${offName}: ${offPlay.name}  vs  ${defName}: ${defPlay.name}   ·   ${downAndDistance(game)}`);
 }
 
-/** Run a finished play or kick in the 3D view, then count it. */
-async function showPlay(result: Recorded, hud: string) {
+/** Run a play or kick in the 3D view (already finished, or in Couch mode live with people steering), then count it. */
+async function showPlay(source: Recorded | LivePlay<Recorded>, hud: string) {
   const before = game;
-  const snap: Snap = { result, before };
+  const live = 'tick' in source ? source : null;
+  const snap: Snap = { result: live ? live.snapshot() : (source as Recorded), before };
   pending = snap;
   let v: GameView;
   try {
@@ -390,13 +405,15 @@ async function showPlay(result: Recorded, hud: string) {
     show('home');
     return;
   }
-  const kick = 'kickT' in result;
-  v.run(result, describe, {
+  const kick = 'kickT' in snap.result;
+  const opts = {
     colors: { off: TEAM_COLORS[before.offense], def: TEAM_COLORS[other(before.offense)] },
     firstDownX: kick ? undefined : before.lineToGain,
     hud,
     onDone: () => afterPlay(snap),
-  });
+  };
+  if (live) v.runLive(couchSession(live, before, snap), describe, opts);
+  else v.run(snap.result, describe, opts);
 }
 
 // ---- kicks (Exhibition only)
@@ -427,8 +444,13 @@ async function runKick(type: KickType) {
   if (busy || !isEx(game) || game.over || (type === 'kickoff') !== (game.phase === 'kickoff')) return;
   busy = true;
   hideSheet();
-  const result: KickResult = simulateKick(type, rosters[game.offense].off, rosters[other(game.offense)].def, { seed: seedNow(), record: true, lineOfScrimmage: game.ballOn, mode: game.mode });
-  const verb = { kickoff: 'kick off', punt: 'punt', fieldgoal: `try a ${result.distance}-yard field goal` }[type];
+  const off = rosters[game.offense].off;
+  const def = rosters[other(game.offense)].def;
+  const opts = { seed: seedNow(), record: true, lineOfScrimmage: game.ballOn, mode: game.mode };
+  // (Nobody steers the defense on a field goal, so the CPU's are just shown.)
+  const live = couchPlayers > 0 && (type !== 'fieldgoal' || isHuman(game.offense));
+  const result: KickResult | LivePlay<KickResult> = live ? startLiveKick(type, off, def, { ...opts, live: steeredSides() }) : simulateKick(type, off, def, opts);
+  const verb = { kickoff: 'kick off', punt: 'punt', fieldgoal: `try a ${ex.fieldGoalLength(game)}-yard field goal` }[type];
   await showPlay(result, `${TEAM_NAME[game.offense]}: ${verb}`);
 }
 $('cs-punt').onclick = () => runKick('punt');
@@ -817,12 +839,12 @@ for (const b of document.querySelectorAll<HTMLElement>('#couch-mode [data-mode]'
 }
 document.querySelector<HTMLElement>('[data-go=couch]')!.addEventListener('click', renderCouch);
 $('couch-start').onclick = () => {
-  if (couchChoice === 2 && seatPads.some((p) => p === null)) return renderCouch();
+  if (padsMissing()) return renderCouch();
   setKind('exhibition');
   quarterMinutes = Number(couchQlen.value);
   qlen.value = couchQlen.value;
   setCouch(couchChoice);
-  startToss();
+  showCharacters();
 };
 
 /** Controller index in each seat: seat 0 is Player 1 (home), seat 1 is Player 2 (away). */
@@ -842,16 +864,77 @@ function renderCouch() {
   };
   seat('couch-p1', couchChoice === 2 ? 'Player 1' : 'Player', 0);
   seat('couch-p2', 'Player 2', 1);
-  $('couch-warn').textContent = couchChoice === 2 && seatPads.some((p) => p === null) ? 'Two players need two controllers. Press a button on each one.' : '';
+  $('couch-warn').textContent = !padsMissing() ? '' : couchChoice === 2 ? 'Two players need two controllers. Press a button on each one.' : 'You steer the players, so you need a controller. Press a button on it.';
 }
+const padsMissing = () => seatPads.slice(0, couchChoice).some((p) => p === null);
 
 /** A controller was unplugged: its seat is free for it (or another one) to take again. */
 function padsChanged() {
   const live = pads?.connected() ?? [];
   seatPads.forEach((p, i) => {
-    if (p !== null && !live.includes(p)) seatPads[i] = null;
+    if (p === null || live.includes(p)) return;
+    seatPads[i] = null;
+    // Somebody lost their controller in the middle of a game: wait for them.
+    if (i < couchPlayers) padPause();
   });
   renderCouch();
+}
+
+// ---- steering players during a play (web/padplay.ts has the buttons, src/sim/live.ts the moves)
+
+const PAD_COLOR: Record<PassButton, string> = { a: '#2e9e3e', b: '#d32f2f', x: '#1976d2', y: '#d99a00', rb: '#4a5568' };
+const SEAT_COLOR = ['#1565c0', '#c2185b'];
+/** Pulled-back camera, switched with D-pad down during a play. */
+let zoomedOut = false;
+/** Which sides of this snap a person plays. */
+const steeredSides = (): Record<LiveSide, boolean> => ({ off: isHuman(game.offense), def: isHuman(other(game.offense)) });
+
+/** Hooks the controllers up to one live play. */
+function couchSession(play: LivePlay<Recorded>, before: Game, snap: Snap): LiveSession {
+  const people = (['off', 'def'] as const)
+    .map((side) => ({ side, team: side === 'off' ? before.offense : other(before.offense) }))
+    .filter(({ team }) => isHuman(team))
+    .map(({ side, team }) => {
+      const seat = team === 'home' ? 0 : 1;
+      const player = new PadPlayer(side);
+      const sticks = () => (seatPads[seat] === null ? null : (pads?.sticks(seatPads[seat]!) ?? null));
+      player.prime(sticks());
+      return { side, seat, player, sticks, label: twoPlayer() ? `P${seat + 1}` : 'YOU', color: SEAT_COLOR[seat], zoom: true };
+    })
+    .sort((a, b) => a.seat - b.seat);
+  const offense = people.find((p) => p.side === 'off');
+  return {
+    play,
+    badges: Object.fromEntries(people.map((p) => [p.side, { label: p.label, color: p.color }])),
+    poll(info, facing) {
+      for (const p of people) {
+        const s = p.sticks();
+        p.player.poll(s, info.control[p.side]?.context, info.receivers.map((r) => r.slot), performance.now() / 1000, facing);
+        const zoom = !!s?.held.has('down');
+        if (zoom && !p.zoom) zoomedOut = !zoomedOut;
+        p.zoom = zoom;
+      }
+    },
+    inputs: (info, facing) => Object.fromEntries(people.map((p) => [p.side, p.player.take(info.control[p.side]?.context, facing)])),
+    buttons(info) {
+      const context = info.control.off?.context;
+      // Before the snap only with the play art up when two people share the screen, so the offense can keep it quiet.
+      if (!offense || !(context === 'passer' || (context === 'presnap' && (!twoPlayer() || offense.player.showArt)))) return [];
+      return passButtons(info.receivers).map(({ receiver, button }) => ({ id: receiver.id, label: button.toUpperCase(), color: PAD_COLOR[button] }));
+    },
+    hints: (info: LiveInfo) =>
+      people.flatMap((p) => {
+        const context = info.control[p.side]?.context;
+        const items = !context ? [] : context === 'presnap' ? PRESNAP_HINTS[p.side] : HINTS[context];
+        return items.length ? [{ label: p.label, color: p.color, items }] : [];
+      }),
+    showArt: () => !!offense?.player.showArt,
+    wide: () => zoomedOut,
+    onResult(result) {
+      // (The wait for the snap isn't part of the play: it doesn't come off the game clock.)
+      snap.result = 'snapT' in result ? { ...result, snapT: 0 } : result;
+    },
+  };
 }
 
 function padPause() {
@@ -920,6 +1003,12 @@ function onPad(pad: number, btn: PadButton) {
   if (view) return btn === 'start' ? padPause() : undefined; // a play is running
   const scope = document.querySelector<HTMLElement>('.screen:not([hidden])');
   if (!scope) return;
+  if (scope.id === 'characters' && (btn === 'start' || btn === 'x')) {
+    // Start moves on; X puts a Human back on the highlighted spot.
+    if (btn === 'start') $('chs-continue').click();
+    else scope.querySelector('.chs-spot.pad-focus')?.dispatchEvent(new MouseEvent('contextmenu', { cancelable: true }));
+    return;
+  }
   if (btn === 'b') scope.querySelector<HTMLElement>('.back')?.click();
   else padNavigate(scope, btn);
 }

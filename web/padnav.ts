@@ -56,11 +56,17 @@ function setFocus(el: HTMLElement) {
   el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
+/** Put the highlight on a button, for a screen that shouldn't start on its main one. */
+export const focusOn = setFocus;
+
 /** Handle one press inside `scope`. Returns true if it did something. */
 export function padNavigate(scope: HTMLElement, button: PadButton): boolean {
   const list = candidates(scope);
   if (!list.length) return false;
-  let cur = current && list.includes(current) ? current : null;
+  // (A screen that redraws its buttons can carry the highlight over by keeping the class.)
+  const marked = !current || !list.includes(current) ? list.find((el) => el.classList.contains('pad-focus')) : undefined;
+  if (marked) setFocus(marked);
+  const cur = current && list.includes(current) ? current : null;
   if (button === 'a' && cur) {
     if (cur instanceof HTMLSelectElement) {
       cur.selectedIndex = (cur.selectedIndex + 1) % cur.options.length;

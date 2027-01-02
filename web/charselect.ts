@@ -102,6 +102,8 @@ export function renderCharacterSelect(
     const list = el('div', 'chs-spots');
     panel.append(head, list);
     const draw = () => {
+      // Keep a controller's highlight on the same spot (web/padnav.ts).
+      const marked = [...list.children].findIndex((s) => s.classList.contains('pad-focus'));
       list.innerHTML = '';
       side.team.forEach((c, i) => {
         const kind = kindOf(c.kind);
@@ -125,6 +127,7 @@ export function renderCharacterSelect(
         };
         list.append(spot);
       });
+      list.children[marked]?.classList.add('pad-focus');
     };
     draw();
     redraws.push(draw);

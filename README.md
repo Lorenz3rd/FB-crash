@@ -26,15 +26,29 @@ The rules are in `src/game/quickcrash.ts` and `src/game/exhibition.ts` (no UI, t
 
 ## Couch (Xbox controllers)
 
-Plug in or pair Xbox controllers (USB or Bluetooth; any controller the browser reports with the standard layout works), open **Couch** on the home screen and press a button on each controller to join. Choose **1 Player vs CPU** or **2 Players**, 7 v 7 or 11 v 11 and the quarter length. It plays the Exhibition rules, with the same 3D view, kicks and box score.
+Plug in or pair Xbox controllers (USB or Bluetooth; any controller the browser reports with the standard layout works), open **Couch** on the home screen and press a button on each controller to join. Choose **1 Player vs CPU** or **2 Players**, 7 v 7 or 11 v 11 and the quarter length. It plays the Exhibition rules, with the same field, kicks and box score.
 
 - **Menus:** D-pad or left stick moves the yellow highlight, **A** picks, **B** goes back (or closes the box score), **Start** pauses during a game.
 - **Play calling:** left and right pick one of the three plays on the sheet, up and down (or **LB** and **RB**) show more plays, **A** calls the highlighted play, **Y** flips it, **X** punts and **B** tries a field goal when those are on offer. Coach's Call (drawing a play) is left out because it needs a mouse.
 - **Two players:** Player 1 is the home team, Player 2 the away team. Each call comes from that player's own controller. The offense calls first and its pick is hidden while the defense calls. The toss winner chooses receive or defer.
-- The character select and roster editor are skipped in Couch mode for now (default teams).
-- The plays themselves are still simulated once both calls are in; controlling individual characters during a play is not built yet.
+- **Characters:** the same character select as the other modes, before the coin toss. **A** picks a character and **A** on a spot puts them there, **X** puts a Human back, **Start** goes on. Either controller can change either team. (The roster stat editor is left out.)
 
-Code: `web/gamepad.ts` (reads controllers), `web/padnav.ts` (menu highlight), and the Couch parts of `web/game.ts`. Tests: `tests/gamepad.test.ts`.
+Plays are played, not watched: each person steers one player at a time with Madden's Xbox layout. The marker and ring show who you have, and the strip along the bottom shows what the buttons do right now.
+
+| When | Controls |
+| --- | --- |
+| Before the snap | **A** snap, hold **LT** to see the routes, **B** switch defender, D-pad down zooms the camera out or in |
+| Passing | The button over a receiver throws to him (tap for a lob, hold for a bullet, left stick leads him), **RT** scramble, click **RS** to throw it away |
+| Running | **RT** sprint, **RS** left/right juke, **RS** up truck, **RS** down dead leg, **B** spin, **A** stiff arm, **Y** hurdle, **X** slide (hold to dive), **LB** pitch, **RB** protect the ball |
+| Ball in the air | Offense: **A** possession catch, **X** catch and run, **Y** aggressive catch. Defense: **Y** intercept, **X** swat, **A** play the receiver |
+| Defense | **RT** sprint, **LT** strafe, **B** switch player, **A** wrap up, **X** dive, **RS** up hit stick, **RS** down cut stick, **RB** strip, hold **LB** to let him play on his own |
+| Blocked | **RS** left/right swim, up rip, down bull rush, **Y** hands up |
+| Kicking | Left stick aims; **A** starts the meter, **A** sets the power, **A** on the green mark for accuracy |
+| Returning | Left stick, **Y** fair catch; the returner fields it himself until you move the stick |
+
+If nobody snaps it, the ball is snapped when the 25-second play clock runs out. Not built: audibles and hot routes, pump fakes, steering blockers, running back interceptions, and blocking field goals.
+
+Code: `web/gamepad.ts` (reads controllers), `web/padnav.ts` (menu highlight), `web/padplay.ts` (which button does what), `src/sim/live.ts` (what a person can tell a player to do), the live sections of `src/sim/engine.ts` and `src/sim/kick.ts` (`startLivePlay`, `startLiveKick`: the normal seeded sim, one tick at a time), `runLive` in `web/replay3d.ts` (draws a play while it's simulated, through an object `web/game.ts` hands it) and the Couch parts of `web/game.ts`. Plays without a person in them are unchanged for the same seed. Tests: `tests/gamepad.test.ts`, `tests/padplay.test.ts`, `tests/live.test.ts`.
 
 ## Head-To-Head (phone play calling)
 

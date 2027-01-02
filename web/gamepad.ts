@@ -29,7 +29,7 @@ export const STICK_THRESHOLD = 0.6;
 
 /** The parts of a Gamepad this file reads (so tests can pass plain objects). */
 export interface PadState {
-  buttons: ReadonlyArray<{ pressed: boolean }>;
+  buttons: ReadonlyArray<{ pressed: boolean; value?: number }>;
   axes: ReadonlyArray<number>;
 }
 
@@ -65,7 +65,29 @@ export function newPresses(held: Set<PadButton>, previous: Set<PadButton>, now: 
   return out;
 }
 
+/** A controller's raw state, for steering a player (web/padplay.ts). Sticks are -1 to 1, right and down positive. */
+export interface PadSticks {
+  lx: number;
+  ly: number;
+  rx: number;
+  ry: number;
+  /** Everything held down, including the triggers and stick clicks the menus don't use. */
+  held: Set<PlayButton>;
+}
+export type PlayButton = 'a' | 'b' | 'x' | 'y' | 'lb' | 'rb' | 'lt' | 'rt' | 'rs' | 'start' | 'down';
+const PLAY_INDEX: Record<PlayButton, number> = { a: 0, b: 1, x: 2, y: 3, lb: 4, rb: 5, lt: 6, rt: 7, rs: 11, start: 9, down: 13 };
+
+export function readSticks(pad: PadState): PadSticks {
+  const held = new Set<PlayButton>();
+  // (Triggers are analog: a light pull counts.)
+  for (const [name, i] of Object.entries(PLAY_INDEX) as [PlayButton, number][]) if (pad.buttons[i]?.pressed || (pad.buttons[i]?.value ?? 0) > 0.3) held.add(name);
+  const [lx = 0, ly = 0, rx = 0, ry = 0] = pad.axes;
+  return { lx, ly, rx, ry, held };
+}
+
 export interface GamepadInput {
+  /** Raw sticks and buttons of one controller right now, or null if it's gone. */
+  sticks(index: number): PadSticks | null;
   /** Indexes (as the browser numbers them) of the controllers connected now. */
   connected(): number[];
   stop(): void;
@@ -104,6 +126,10 @@ export function startGamepads(onPress: (pad: number, button: PadButton) => void,
   window.addEventListener('gamepaddisconnected', disconnected);
   raf = requestAnimationFrame(poll);
   return {
+    sticks(index) {
+      const pad = [...(navigator.getGamepads?.() ?? [])].find((p) => p?.index === index);
+      return pad?.connected ? readSticks(pad) : null;
+    },
     connected: () => [...(navigator.getGamepads?.() ?? [])].filter((p): p is Gamepad => !!p && p.connected).map((p) => p.index),
     stop() {
       cancelAnimationFrame(raf);

@@ -78,6 +78,10 @@ export type ActionKind =
   | 'sackDrive' // the sacker wraps the QB up and rides him down, staying on his feet
   | 'sackDance' // the sacker stands over the QB: flexes, then a stomping dance
   | 'mob' // a teammate jumping around the interceptor
+  | 'windup' // a QB steered by a person has started his throw, not released yet (same motion as 'throw')
+  | 'spin' // ball carrier spins all the way round
+  | 'hurdle' // ball carrier jumps over a tackler
+  | 'stiffArm' // free arm straight out into the tackler
   | 'dejected'; // hands on the helmet after throwing a pick
 
 export interface Action {
@@ -230,6 +234,9 @@ const EVENT_PATTERNS = {
   bull: /^(\w+) bull-rushes through (\w+)/,
   slip: /^(\w+) slips past (\w+) on the (left|right)/,
   swat: /^(?:Pass broken up by (\w+)|(\w+) bats the pass down)/,
+  // Live plays (src/sim/live.ts): other ways past a tackler, and going down without being tackled.
+  evade: /^(\w+) (?:spins away from|stiff-arms|hurdles) (\w+)/,
+  givesUp: /^(\w+) (dives forward|slides)$/,
   touchdown: /^TOUCHDOWN/,
   outOfBounds: /pushed out of bounds/,
   fumble: /FUMBLES/,
@@ -244,6 +251,8 @@ export function carrierOf(fr: Frame): FramePlayer | undefined {
 const hash = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 7);
 
 export function choreograph(result: Recorded): Choreography {
+  /** Moves made by players a person is steering; null for a normal play. */
+  const cues = result.cues ?? null;
   const kick = isKick(result) ? result : null;
   const frames = result.frames ?? [];
   const last = frames.length - 1;
@@ -315,6 +324,24 @@ export function choreograph(result: Recorded): Choreography {
     const tk = frames[k].t;
     add(interceptor, 'catch', tk - 0.45, tk + 0.15, 1, { ballZ: Math.max(0.8, frames[k - 1].ball.z) });
   }
+
+  // ---- moves made by players a person is steering
+  const CUE_TIME: Record<string, number> = { juke: 0.55, spin: 0.5, deadLeg: 0.5, truck: 0.6, stiffArm: 0.65, hurdle: 0.6, lunge: 0.4, whiff: 0.9 };
+  for (const c of cues ?? []) {
+    const id = idOf(c.slot);
+    if (c.kind === 'windup') {
+      // Until the ball is out. Then the throw itself takes over at the same point of the motion.
+      const thrown = actions.some((a) => a.kind === 'throw' && a.id === id && a.t1 > c.t && a.t0 < c.t + 0.6);
+      if (!thrown) add(id, 'windup', c.t - 0.1, c.t + 0.55);
+      continue;
+    }
+    const t1 = c.t + CUE_TIME[c.kind];
+    if (c.kind === 'lunge') add(id, 'tackle', c.t, t1, c.dir, { style: 'dive' });
+    else if (c.kind === 'deadLeg') add(id, 'juke', c.t, t1, c.dir);
+    else add(id, c.kind, c.t, t1, c.dir);
+  }
+  /** He already has an animation from a cue at about this time. */
+  const cued = (id: string | undefined, t: number) => !!cues?.some((c) => idOf(c.slot) === id && c.kind !== 'windup' && t > c.t - 0.3 && t < c.t + 0.9);
 
   // ---- block sheds
   // Newer sims mark every shed attempt on the frame it happens (FramePlayer.shed), win or
@@ -404,10 +431,10 @@ export function choreograph(result: Recorded): Choreography {
       // Jab away from the way he ends up going (dir > 0: jab left, step right); he faces his old line.
       const before = ri ? velAt(ri, frameAt(e.t - 0.3)) : undefined;
       const after = ri ? velAt(ri, frameAt(e.t + 0.45)) : undefined;
-      const cross = before && after ? before.vx * after.vy - before.vy * after.vx : 0;
+      const cross = before && after && !cues ? before.vx * after.vy - before.vy * after.vx : 0;
       const dir = cross !== 0 ? (cross > 0 ? 1 : -1) : hash(`${e.t}${m[1]}`) & 1 ? 1 : -1;
       const aim = before && Math.hypot(before.vx, before.vy) > 1 ? Math.atan2(-before.vy, before.vx) : undefined;
-      add(ri, 'juke', e.t - 0.3, e.t + 0.45, dir, aim === undefined ? {} : { aim });
+      if (!cued(ri, e.t)) add(ri, 'juke', e.t - 0.3, e.t + 0.45, dir, aim === undefined ? {} : { aim });
       add(idOf(m[2]), 'whiff', e.t - 0.15, e.t + 0.85, dir);
       puff(ri, e.t - 0.12);
       puff(ri, e.t + 0.05);
@@ -422,7 +449,7 @@ export function choreograph(result: Recorded): Choreography {
       const dpos = maps[fe].get(idOf(m[2]) ?? '');
       const rvel = ri ? velAt(ri, fe) : { vx: 1, vy: 0 };
       const side = rp && dpos ? Math.sign(rvel.vx * (dpos.y - rp.y) - rvel.vy * (dpos.x - rp.x)) || -1 : -1;
-      add(ri, 'truck', e.t - 0.35, e.t + 0.45, side);
+      if (!cued(ri, e.t)) add(ri, 'truck', e.t - 0.35, e.t + 0.45, side);
       if (ri) clashes.push({ t: e.t, defender: idOf(m[2]) ?? ri, blocker: ri, won: true, big: true });
       puff(ri, e.t);
       if (ri) moves.push({ id: ri, t: e.t });
@@ -436,6 +463,8 @@ export function choreograph(result: Recorded): Choreography {
         const blast = 4 + Math.min(4, rs * 0.5);
         knocked.push(fall(dp, velAt(di, fi), { vx: (rv.vx / rs) * blast, vy: (rv.vy / rs) * blast }, 'knocked', e.t, hash(di + e.t), { until: duration + POST_PLAY }));
       } else add(di, 'trucked', e.t, e.t + 0.85);
+    } else if ((m = EVENT_PATTERNS.evade.exec(e.text))) {
+      add(idOf(m[2]), 'whiff', e.t - 0.1, e.t + 0.85, hash(`${e.t}${m[1]}`) & 1 ? 1 : -1);
     } else if ((m = EVENT_PATTERNS.swat.exec(e.text))) {
       const fi = Math.max(0, Math.min(last, Math.round(e.t / dt) - 1));
       add(idOf(m[1] ?? m[2]), 'swat', e.t - 0.3, e.t + 0.25, 1, { ballZ: frames[fi].ball.z });
@@ -445,7 +474,8 @@ export function choreograph(result: Recorded): Choreography {
   // ---- route cuts (from the frames): a sharp change of direction at speed
   const CUT_SPAN = 4; // frames either side used for the before and after directions
   const CUT_ANGLE = 0.8; // radians, about 45 degrees
-  for (const p0 of frames[0].players) {
+  // (A person's steering is twitchier than a route: no planted cuts for live plays.)
+  for (const p0 of cues ? [] : frames[0].players) {
     const id = p0.id;
     const downAt = knocked.find((k) => k.id === id)?.t0 ?? Infinity;
     let lastCut = -Infinity;
@@ -498,7 +528,8 @@ export function choreograph(result: Recorded): Choreography {
   const outOfBounds = texts.some((t) => EVENT_PATTERNS.outOfBounds.test(t));
   const tackleText = [...texts].reverse().find((t) => EVENT_PATTERNS.tackle.test(t) || EVENT_PATTERNS.sack.test(t));
   const fumble = texts.some((t) => EVENT_PATTERNS.fumble.test(t));
-  const sack = result.kind === 'sack' && !!lastCarrier;
+  const gaveUp = cues ? texts.map((t) => EVENT_PATTERNS.givesUp.exec(t)).find(Boolean) : undefined;
+  const sack = result.kind === 'sack' && !!lastCarrier && !gaveUp;
   // A sack or a pick gets more time after the whistle so the celebration can be seen.
   let post = sack ? 4.4 : POST_PLAY;
   const paths = new Map<string, PostPath>();
@@ -507,6 +538,14 @@ export function choreograph(result: Recorded): Choreography {
   if (kick?.outcome === 'good') add(kickerId, 'celebrate', duration + 0.1, duration + POST_PLAY);
   if (lastCarrier && touchdown) {
     add(lastCarrier, 'celebrate', duration + 0.15, duration + POST_PLAY);
+  } else if (lastCarrier && gaveUp) {
+    // Nobody brought him down: he lays out for the extra yard, or slides feet first.
+    const c = maps[last].get(lastCarrier)!;
+    const v = endVel.get(lastCarrier)!;
+    const sp = Math.hypot(v.vx, v.vy);
+    const dir = sp > 0.5 ? { x: v.vx / sp, y: v.vy / sp } : { x: c.side === 'off' ? 1 : -1, y: 0 };
+    const slide = gaveUp[2] === 'slides';
+    ragdolls.set(lastCarrier, fall(c, v, { vx: dir.x * Math.max(3, sp * 0.8), vy: dir.y * Math.max(3, sp * 0.8) }, 'down', duration, hash(c.id + result.seed), slide ? { style: 'driven', tip: { x: -dir.x, y: -dir.y }, until: duration + post } : { style: 'stretch', until: duration + post }));
   } else if (lastCarrier && !outOfBounds && (tackleText || fumble)) {
     const c = maps[last].get(lastCarrier)!;
     const tm = tackleText ? EVENT_PATTERNS.tackle.exec(tackleText) ?? EVENT_PATTERNS.sack.exec(tackleText) : null;
