@@ -4,6 +4,7 @@ import { ALL_DEF_SLOTS, ALL_OFF_SLOTS, AnyDefSlot, AnyOffSlot, BODY, DEF_MIN_DX,
 
 type OffSlot = AnyOffSlot;
 type DefSlot = AnyDefSlot;
+import { ActiveMove, BallPlay, idleInput, LiveCommand, LiveContext, LiveCue, LiveInfo, LiveInput, LivePlay, LiveSide, RunMove, TackleMove } from './live';
 import { deriveAttributes } from './attributes';
 import { DEF_POSITIONS } from './roster';
 import { add, clamp, clampLen, dist, dot, distToSegment, fromAngle, len, lerp, norm, scale, sub, Vec, vec } from './vec';
@@ -27,6 +28,8 @@ export interface SimOptions {
   record?: boolean;
   dt?: number;
   maxTime?: number;
+  /** Sides with a player steered by a person (see live.ts). Drive the play with startLivePlay(). */
+  live?: Partial<Record<LiveSide, boolean>>;
 }
 
 export type ResultKind = 'run' | 'complete' | 'incomplete' | 'interception' | 'sack' | 'fumble';
@@ -94,6 +97,8 @@ export interface PlayResult {
   events: PlayEvent[];
   credits: PlayCredits;
   frames?: Frame[];
+  /** Live plays only: moves made by the controlled players, for the 3D view. */
+  cues?: LiveCue[];
 }
 
 type Side = 'off' | 'def';
@@ -372,9 +377,54 @@ const SEEK_TAKEN = 8;
  */
 const shedInterval = (d: Attributes, b: Attributes, run: boolean) =>
   clamp(1.25 + ((run ? b.blocking * RUN_HOLD_SIDE + b.strength * (1 - RUN_HOLD_SIDE) : b.blocking * 0.6 + b.strength * 0.4) - (d.blockShedding * 0.6 + d.agility * 0.4) - 10) / 40, SHED_FASTEST, 2);
+
+// ---- Live control (a person steering a player) ----
+/** Share of top speed without the sprint button, and squared up. */
+const JOG = 0.82;
+const STRAFE = 0.55;
+/** Seconds of holding a receiver button that make a touch pass and a bullet. Quicker is a lob. */
+const TOUCH_HOLD = 0.12;
+const BULLET_HOLD = 0.3;
+/** Shortest wind-up before the ball leaves his hand. */
+const WINDUP = 0.2;
+/** Ball speed and height of the arc for each kind of pass. */
+const PASS_KIND = { lob: { pace: 0.74, arc: 1.9 }, touch: { pace: 0.9, arc: 1.2 }, bullet: { pace: 1.15, arc: 0.45 } } as const;
+/** Seconds each ball carrier move stays "on" (contact in that window uses it), and the wait before the next. */
+const MOVE_TIME: Record<RunMove, number> = { juke: 0.45, spin: 0.5, deadLeg: 0.4, truck: 0.55, stiffArm: 0.7, hurdle: 0.55 };
+const MOVE_GAP = 0.45;
+/** Seconds each tackle move lasts, how much faster he lunges, extra reach (yards), and how long he's out of it if he misses. */
+const TACKLE_TIME: Record<TackleMove, { time: number; boost: number; reach: number; miss: number }> = {
+  wrap: { time: 0.5, boost: 0.85, reach: 0.1, miss: 0 },
+  strip: { time: 0.4, boost: 1, reach: 0, miss: 0.2 },
+  hit: { time: 0.3, boost: 1.2, reach: 0.3, miss: 0.55 },
+  cut: { time: 0.3, boost: 1.15, reach: 0.7, miss: 0.75 },
+  dive: { time: 0.35, boost: 1.3, reach: 1, miss: 0.9 },
+};
+/** How close a defender has to get to a runner steered by a person (a bit tighter, so a well-timed move can beat him). */
+const LIVE_TACKLE_RANGE = 1.45;
+/** Seconds to get the ball snapped before it goes on its own. */
+export const PLAY_CLOCK = 25;
+
+/** One side's controlled player and what he's in the middle of. */
+interface Controlled {
+  side: LiveSide;
+  player: SimPlayer;
+  /** When he got control of this player. */
+  since: number;
+  /** The stick has been used since then (until it is, the player does his normal job). */
+  touched: boolean;
+  input: LiveInput;
+  run: ActiveMove<RunMove> | null;
+  tackle: (ActiveMove<TackleMove> & { aim: Vec }) | null;
+  readyAt: number;
+  ballPlay: BallPlay | null;
+  pass: { slot: OffSlot; from: number; released: number | null } | null;
+  dive: { dir: Vec; until: number } | null;
+}
+
 const blitzRecognition = (insight: number) => 0.03 + 0.95 * Math.pow(insight / 100, 1.8);
 
-export class PlaySim {
+export class PlaySim implements LivePlay<PlayResult> {
   readonly dt: number;
   readonly maxTime: number;
   readonly los: number;
@@ -386,7 +436,14 @@ export class PlaySim {
   private ball: Ball;
   private events: PlayEvent[] = [];
   private frames: Frame[] = [];
-  private result: PlayResult | null = null;
+  result: PlayResult | null = null;
+  private cues: LiveCue[] = [];
+  /** Players steered by a person. Empty for normal plays, which never look at any of this. */
+  private live: Partial<Record<LiveSide, Controlled>> = {};
+  private livePhase: 'set' | 'motion' | 'play' = 'set';
+  private motionRun: Generator<void> | null = null;
+  /** When an offense nobody controls snaps it. */
+  private autoSnapAt = PLAY_CLOCK;
   private passAttempted = false;
   private passCompleted = false;
   private brokenTackles = 0;
@@ -425,13 +482,14 @@ export class PlaySim {
     readonly opts: SimOptions,
   ) {
     this.dt = opts.dt ?? 0.05;
-    this.maxTime = opts.maxTime ?? 12;
+    this.maxTime = opts.maxTime ?? (opts.live ? 40 : 12);
     this.los = opts.lineOfScrimmage ?? 25;
     this.field = fieldFor(opts.mode);
     this.rng = new Rng(opts.seed);
     this.setup();
     const qb = this.p('QB');
     this.ball = { state: 'held', carrier: qb, from: qb.pos, to: qb.pos, launchT: 0, arriveT: 0, peak: 0, target: null };
+    if (opts.live) this.setupLive(opts.live);
   }
 
   // ------------------------------------------------------------------ setup
@@ -712,7 +770,7 @@ export class PlaySim {
    * Pre-snap motion: the motion man jogs through his spots and the ball is snapped as he
    * nears the last one. A man defender on him follows him across; everyone else holds.
    */
-  private preSnapMotion() {
+  private *preSnapMotion(): Generator<void> {
     const m = this.offPlay.motion;
     if (!m?.path.length) return;
     const mover = this.p(m.slot);
@@ -724,7 +782,7 @@ export class PlaySim {
       p.vel = clampLen(this.accelerate(p, p.vel, desired), cap);
       p.pos = add(p.pos, scale(p.vel, this.dt));
     };
-    this.record();
+    if (!this.opts.live) this.record(); // (a live play has been recording since everyone lined up)
     for (let n = 0; n < 160; n++) {
       while (idx < path.length - 1 && dist(mover.pos, path[idx]) < 0.8) idx++;
       if (idx === path.length - 1 && dist(mover.pos, path[idx]) < 1.2) break;
@@ -738,6 +796,7 @@ export class PlaySim {
       for (const p of this.players) if (p !== mover && p !== shadow) p.vel = vec(0, 0);
       this.snapT += this.dt;
       this.record();
+      yield;
     }
     // Already moving at the snap: no get-off delay, and his route starts from where he is.
     mover.getOff = 0;
@@ -754,7 +813,7 @@ export class PlaySim {
   }
 
   run(): PlayResult {
-    this.preSnapMotion();
+    for (const _ of this.preSnapMotion());
     this.log('Snap');
     this.record();
     while (!this.result) this.step();
@@ -763,6 +822,8 @@ export class PlaySim {
 
   private step() {
     const { dt } = this;
+    this.runCommands();
+    if (this.result) return;
     this.think();
     if (this.result) return;
 
@@ -777,6 +838,7 @@ export class PlaySim {
     this.updateBall();
     if (!this.result) this.checkTackles();
     if (!this.result) this.checkBoundaries();
+    if (!this.result) this.updateControlled();
 
     for (const p of this.players) p.history.push({ ...p.pos });
     this.historyTicks++;
@@ -904,7 +966,10 @@ export class PlaySim {
   }
 
   private isRusher(p: SimPlayer) {
-    return p.side === 'def' && p.assignment?.kind === 'rush';
+    if (p.side !== 'def') return false;
+    if (p.assignment?.kind === 'rush') return true;
+    // A defender a person is sending at the QB is a blitzer too, whatever his call was: the line can pick him up.
+    return this.live.def?.player === p && this.t > 0 && this.qbInPocket() && p.pos.x < this.los + (p.vel.x < -2 ? 7 : 2.5);
   }
 
   private pastAt(p: SimPlayer, seconds: number): Vec {
@@ -990,7 +1055,7 @@ export class PlaySim {
     p.vel = this.accelerate(p, p.vel, desired);
     // Carrying the ball costs a little top speed, so pursuers can run runners down.
     const ballFactor = p === this.carrier() ? 0.93 : 1;
-    const cap = (this.t < p.slowUntil ? p.maxSpeed * 0.55 : p.maxSpeed) * ballFactor;
+    const cap = (this.t < p.slowUntil ? p.maxSpeed * 0.55 : p.maxSpeed) * ballFactor * this.lungeBoost(p);
     p.vel = clampLen(p.vel, cap);
     p.pos = add(p.pos, scale(p.vel, this.dt));
   }
@@ -1125,6 +1190,7 @@ export class PlaySim {
   private thinkPass() {
     const qb = this.p('QB');
     if (this.ball.state !== 'held' || this.ball.carrier !== qb || this.qbRun) return;
+    if (this.live.off) return this.thinkLivePass(this.live.off, qb);
     // A QB who missed the blitz hesitates before starting his reads, the less Insight
     // the longer.
     const rattled = this.hotRead === false ? 1 - p01(qb.s.offensiveInsight) : 0;
@@ -1434,8 +1500,8 @@ export class PlaySim {
     return st.pos;
   }
 
-  private evaluateThrow(qb: SimPlayer, r: SimPlayer): ThrowOption {
-    const v = ballSpeed(qb.s);
+  private evaluateThrow(qb: SimPlayer, r: SimPlayer, pace = 1): ThrowOption {
+    const v = ballSpeed(qb.s) * pace;
     let aim = r.pos;
     let T = 0;
     for (let i = 0; i < 3; i++) {
@@ -1477,7 +1543,7 @@ export class PlaySim {
     return { receiver: r, aim, flightTime: T, airDist, separation: sep };
   }
 
-  private throwBall(qb: SimPlayer, o: ThrowOption, pressured: boolean, place = true) {
+  private throwBall(qb: SimPlayer, o: ThrowOption, pressured: boolean, place = true, arc = 1) {
     const acc = p01(qb.s.throwAccuracy);
     const sigma = (0.3 + o.airDist * 0.025) * (2.1 - 1.6 * acc) * (pressured ? 1.3 : 1);
     // Ball placement: an accurate QB throws to the side away from the nearest defender.
@@ -1494,7 +1560,7 @@ export class PlaySim {
       to: landing,
       launchT: this.t,
       arriveT: this.t + o.flightTime,
-      peak: 0.3 + o.airDist * 0.045,
+      peak: (0.3 + o.airDist * 0.045) * arc,
       miss: dist(landing, aim),
       target: o.receiver,
     };
@@ -1523,6 +1589,8 @@ export class PlaySim {
   // ------------------------------------------------------------- behaviors
 
   private behavior(p: SimPlayer): Vec {
+    const steered = this.liveBehavior(p);
+    if (steered) return steered;
     const c = this.carrier();
     if (p === c) return this.carrierBehavior(p);
     return p.side === 'off' ? this.offBehavior(p) : this.defBehavior(p);
@@ -1662,6 +1730,14 @@ export class PlaySim {
     let best = Infinity;
     const assigned = p.blockTarget;
     if (run && assigned && !assigned.down && !assigned.engagedWith && this.t >= assigned.shedImmuneUntil && dist(assigned.pos, p.pos) < 12) target = assigned;
+    // A defender a person sends through the line untouched: whoever isn't already needed steps over to him.
+    const blitz = this.live.def?.player;
+    const needed = !!assigned && this.isRusher(assigned) && !assigned.engagedWith && assigned !== blitz;
+    if (!run && blitz && !needed && free.includes(blitz) && this.isRusher(blitz) && dist(blitz.pos, p.pos) < 6 && blitz.pos.x >= qb.pos.x) {
+      // Cut him off on his way to the QB rather than chase him there.
+      const spot = add(blitz.pos, scale(blitz.vel, Math.min(0.6, (dist(blitz.pos, p.pos) / p.maxSpeed) * 1.5)));
+      return this.steer(p, add(spot, scale(norm(sub(qb.pos, spot)), 0.8)));
+    }
     if (!run && assigned && this.isRusher(assigned) && assigned.pos.x >= qb.pos.x) {
       if (!assigned.engagedWith) target = assigned;
       else {
@@ -2370,7 +2446,7 @@ export class PlaySim {
    * is rolled against the blocker's Block and Strength. A win puts the defender past the
    * blocker; a loss means he has to reset before trying again.
    */
-  private shedAttempt(d: SimPlayer, b: SimPlayer): boolean {
+  private shedAttempt(d: SimPlayer, b: SimPlayer, chosen?: 'left' | 'right' | 'bull'): boolean {
     const run = this.runMode();
     const c = this.carrier();
     const goal = run ? this.liveRunner() ?? this.p(this.runSlot) : c ?? this.p('QB');
@@ -2405,9 +2481,10 @@ export class PlaySim {
       m.p = first + (SHED_SURE - first) * ramp;
     }
     moves.sort((x, y) => y.p - x.p);
-    const move = this.rng.chance(optimalChance(d.s.defensiveInsight)) ? moves[0] : this.rng.pick(moves.slice(1));
+    const mine = chosen && moves.find((m) => m.name === chosen);
+    const move = mine || (this.rng.chance(optimalChance(d.s.defensiveInsight)) ? moves[0] : this.rng.pick(moves.slice(1)));
 
-    const won = this.rng.chance(move.p);
+    const won = this.rng.chance(mine ? Math.min(SHED_SURE, move.p * 1.5) : move.p);
     d.shedTry = { move: move.name, won };
     if (!won) {
       // Stuffed: reset hands before the next move. Agile defenders reset faster.
@@ -2535,11 +2612,12 @@ export class PlaySim {
     const ground = lerp(b.from, b.to, f);
     if (this.ballHeight(f) > 2.9) return;
     for (const d of this.defenders()) {
-      if (d.tipChecked || d.engagedWith || dist(d.pos, ground) > 0.9) continue;
+      const up = this.controlled(d)?.ballPlay;
+      if (d.tipChecked || (d.engagedWith && up !== 'swat') || dist(d.pos, ground) > (up === 'swat' || up === 'pick' ? 1.5 : 0.9)) continue;
       d.tipChecked = true;
       const roll = this.rng.next();
-      const pInt = 0.06 + p01(d.s.catching) * 0.14;
-      const pBat = 0.3 + p01(d.s.coverage) * 0.25;
+      const pInt = (0.06 + p01(d.s.catching) * 0.14) * (up === 'swat' ? 0 : up === 'pick' ? 2 : 1);
+      const pBat = up === 'swat' ? 0.85 : 0.3 + p01(d.s.coverage) * 0.25;
       if (roll < pInt) {
         this.credits.interceptor = d.slot as DefSlot;
         this.log(`${this.label(d)} jumps the lane: INTERCEPTION`);
@@ -2576,10 +2654,12 @@ export class PlaySim {
       return this.finish('incomplete', 0);
     }
 
-    const intR = d ? 1.4 + reachOf(d) : 0; // a wider defender gets his hands on more balls
+    const defPlay = d && this.controlled(d)?.ballPlay;
+    const recPlay = r && this.controlled(r)?.ballPlay;
+    const intR = d ? 1.4 + reachOf(d) + (defPlay === 'pick' ? 0.3 : 0) : 0; // a wider defender gets his hands on more balls
     if (d && dd < intR) {
       const position = (intR - dd) / intR;
-      const pInt = position * (0.06 + 0.3 * p01(d.s.catching)) * (dd < rd ? 1 : 0.35);
+      const pInt = position * (0.06 + 0.3 * p01(d.s.catching)) * (dd < rd ? 1 : 0.35) * (defPlay === 'pick' ? 2 : defPlay === 'swat' ? 0 : 1);
       if (this.rng.chance(pInt)) {
         this.credits.interceptor = d.slot as DefSlot;
         this.log(`${this.label(d)} INTERCEPTS the pass`);
@@ -2601,12 +2681,18 @@ export class PlaySim {
       pCatch -= Math.min(0.45, (Math.max(0, (this.ball.miss ?? 0) - 0.5) * 0.4 * unhurried) / (1 + flight));
       // A defender in tight contests the catch; the closer and better in coverage, the harder it is.
       if (d && dd < contest) pCatch -= ((contest - dd) / contest) * (0.05 + 0.6 * p01(d.s.coverage)) * (dd < rd ? 1.2 : 0.85);
+      const tight = !!d && dd < contest;
+      if (recPlay === 'aggressive') pCatch += tight ? 0.14 : -0.04;
+      else if (recPlay === 'possession') pCatch += 0.08;
+      else if (recPlay === 'rac') pCatch -= tight ? 0.12 : 0.03;
+      if (defPlay === 'swat' && tight) pCatch -= 0.3;
+      else if (defPlay === 'pick' && tight) pCatch += 0.08; // he went for the ball and missed it
       pCatch = clamp(pCatch, 0.03, 0.97);
       if (this.rng.chance(pCatch)) {
         r.pos = vec((r.pos.x + spot.x) / 2, (r.pos.y + spot.y) / 2);
         // Securing the catch costs speed, more so in traffic.
         const contested = !!d && dd < 2.5;
-        r.vel = scale(r.vel, contested ? 0.4 : 0.65);
+        r.vel = scale(r.vel, recPlay === 'rac' ? (contested ? 0.65 : 0.92) : recPlay === 'possession' ? 0.25 : recPlay === 'aggressive' ? 0.35 : contested ? 0.4 : 0.65);
         r.slowUntil = this.t + (contested ? 0.35 : 0.2);
         this.ball = { ...this.ball, state: 'held', carrier: r };
         this.passCompleted = true;
@@ -2643,7 +2729,7 @@ export class PlaySim {
         if (this.rng.chance(chance)) return this.tackled(c, d);
         continue;
       }
-      if (gap > TACKLE_RANGE + wider(d, c)) continue;
+      if (gap > this.tackleRange(d, c) + wider(d, c)) continue;
       this.contact(c, d, gap);
       if (this.result) return;
     }
@@ -2686,6 +2772,8 @@ export class PlaySim {
     const odds = (p: number) => clamp(p - help + reach + pocket, 0.02, 0.7);
     const breakOdds = clamp(pBreak + TRUCK_BONUS * truck - help * (1 - 0.5 * truck) + reach + pocket, 0.02, 0.7 + TRUCK_MAX * truck);
 
+    if (this.controlled(c) || this.controlled(d)) return this.liveContact(c, d, { juke: odds(pJuke), break: breakOdds, truck, front, closing });
+
     // Picking the right move is a decision: Offensive Insight sets how often it's the better one.
     const better = odds(pJuke) >= breakOdds ? 'juke' : 'break';
     // (Lowering his shoulder on a man he overpowers takes no great read.)
@@ -2693,7 +2781,11 @@ export class PlaySim {
     const move = this.rng.chance(better === 'break' ? read + (1 - read) * 0.6 * truck : read) ? better : better === 'juke' ? 'break' : 'juke';
     const pEscape = move === 'juke' ? odds(pJuke) : breakOdds;
     if (!this.rng.chance(pEscape)) return this.tackled(c, d, move);
+    this.escaped(c, d, move, truck);
+  }
 
+  /** The runner beat this tackler. */
+  private escaped(c: SimPlayer, d: SimPlayer, move: 'juke' | 'break', truck: number, text?: string) {
     this.brokenTackles++;
     if (c.slot === 'QB') this.pressureNoticed = true; // he definitely feels it now
     if (move === 'juke') {
@@ -2701,7 +2793,7 @@ export class PlaySim {
       d.stunnedUntil = this.t + 0.6;
       d.vel = scale(d.vel, 0.3);
       c.slowUntil = this.t + 0.12;
-      this.log(`${this.label(c)} jukes ${this.label(d)}`);
+      this.log(text ?? `${this.label(c)} jukes ${this.label(d)}`);
     } else {
       // Running through contact costs the runner some speed (less when he runs the man over), and
       // the tackler is knocked flat on his back: he's out of the rest of the play.
@@ -2714,10 +2806,10 @@ export class PlaySim {
     }
   }
 
-  private tackled(c: SimPlayer, d: SimPlayer, tried?: 'juke' | 'break') {
+  private tackled(c: SimPlayer, d: SimPlayer, tried?: 'juke' | 'break', looseness = 1) {
     const sack = this.sackable(c);
     if (!sack) {
-      const pFumble = 0.012 * (1.8 - p01(c.s.carrying)) * (0.5 + p01(d.s.strength));
+      const pFumble = 0.012 * (1.8 - p01(c.s.carrying)) * (0.5 + p01(d.s.strength)) * looseness;
       if (this.rng.chance(pFumble)) {
         const lost = this.rng.chance(0.5);
         this.credits.fumbler = c.slot as OffSlot;
@@ -2747,7 +2839,8 @@ export class PlaySim {
       this.log(`TOUCHDOWN ${this.label(c)}!`);
       return this.finish(this.passCompleted ? 'complete' : 'run', this.field.length - this.los);
     }
-    if (c.pos.y < 0 || c.pos.y > this.field.width) {
+    // (Only a person would run out the back of his own end zone.)
+    if (c.pos.y < 0 || c.pos.y > this.field.width || (this.controlled(c) && c.pos.x < -this.field.endZone)) {
       this.log(`${this.label(c)} pushed out of bounds`);
       const kind: ResultKind = this.sackable(c) ? 'sack' : this.passCompleted ? 'complete' : 'run';
       return this.finish(kind, c.pos.x - this.los);
@@ -2765,12 +2858,16 @@ export class PlaySim {
   private finish(kind: ResultKind, yards: number, spot?: Vec) {
     if (this.result) return;
     if (this.ball.state === 'air') this.ball = { ...this.ball, state: 'dead' };
-    const y = Math.round(yards * 10) / 10;
     const holder = this.carrier();
     if (holder) this.credits.carrier = holder.slot as OffSlot;
     else if (this.credits.fumbler) this.credits.carrier = this.credits.fumbler;
     this.record();
-    this.result = {
+    this.result = this.build(kind, yards, spot);
+  }
+
+  private build(kind: ResultKind, yards: number, spot?: Vec): PlayResult {
+    const y = Math.round(yards * 10) / 10;
+    return {
       offensePlay: this.offPlay.id,
       defensePlay: this.defPlay.id,
       seed: this.opts.seed,
@@ -2788,7 +2885,428 @@ export class PlaySim {
       events: this.events,
       credits: this.credits,
       frames: this.opts.record ? this.frames : undefined,
+      ...(this.opts.live ? { cues: this.cues } : {}),
     };
+  }
+
+  // ------------------------------------------------------------- live control
+
+  private setupLive(sides: Partial<Record<LiveSide, boolean>>) {
+    const start = (side: LiveSide, player: SimPlayer): Controlled => ({
+      side, player, since: 0, touched: false, input: idleInput(), run: null, tackle: null, readyAt: 0, ballPlay: null, pass: null, dive: null,
+    });
+    if (sides.off) this.live.off = start('off', this.p(this.offPlay.type === 'run' ? this.runSlot : 'QB'));
+    if (sides.def) this.live.def = start('def', this.p('LB1'));
+    if (!sides.off) this.autoSnapAt = this.rng.range(2, 4);
+    this.record();
+  }
+
+  /** The controller steering this player, if any. */
+  private controlled(p: SimPlayer): Controlled | undefined {
+    const h = this.live[p.side];
+    return h?.player === p ? h : undefined;
+  }
+
+  private cue(p: SimPlayer, kind: LiveCue['kind'], dir = 1) {
+    this.cues.push({ t: Math.round((this.t + this.snapT) * 1000) / 1000, slot: p.slot, kind, dir });
+  }
+
+  private giveControl(h: Controlled, p: SimPlayer) {
+    if (h.player === p) return;
+    Object.assign(h, { player: p, since: this.t, touched: false, run: null, tackle: null, ballPlay: null, dive: null, readyAt: this.t });
+  }
+
+  /** One tick of a live play: waiting for the snap, pre-snap motion, then the play itself. */
+  tick(inputs: Partial<Record<LiveSide, LiveInput>>): void {
+    if (this.result) return;
+    for (const side of ['off', 'def'] as const) {
+      const h = this.live[side];
+      if (!h) continue;
+      h.input = inputs[side] ?? idleInput();
+      if (len(h.input.move) > 0.2 && this.livePhase === 'play') h.touched = true;
+    }
+    if (this.livePhase === 'play') return this.step();
+    if (this.livePhase === 'motion') {
+      if (this.motionRun!.next().done) this.snapIt();
+      return;
+    }
+    const { off, def } = this.live;
+    if (def) {
+      if (def.input.commands.some((c) => c.k === 'switch')) this.cycleDefender(def);
+      // He can shift around on his side of the ball.
+      const p = def.player;
+      const want = scale(def.input.move, p.maxSpeed * 0.7);
+      p.vel = len(want) > 0.5 ? clampLen(this.accelerate(p, p.vel, want), p.maxSpeed * 0.7) : vec(0, 0);
+      p.pos = add(p.pos, scale(p.vel, this.dt));
+      p.pos = vec(Math.max(p.pos.x, this.los + DEF_MIN_DX + reachOf(p)), clamp(p.pos.y, 1, this.field.width - 1));
+      p.start = { ...p.pos };
+      this.separateBodies();
+      p.pos.x = Math.max(p.pos.x, this.los + DEF_MIN_DX + reachOf(p));
+    }
+    this.snapT += this.dt;
+    this.record();
+    if ((off && off.input.commands.some((c) => c.k === 'snap')) || this.snapT >= this.autoSnapAt) {
+      if (this.offPlay.motion?.path.length) {
+        this.livePhase = 'motion';
+        this.motionRun = this.preSnapMotion();
+      } else this.snapIt();
+    }
+  }
+
+  private snapIt() {
+    const moved = this.livePhase === 'motion';
+    this.livePhase = 'play';
+    this.log('Snap');
+    if (moved) this.record();
+    for (const h of [this.live.off, this.live.def]) if (h) h.since = 0;
+    if (this.live.def) this.live.def.player.getOff = 0;
+  }
+
+  /** Before the snap: the next defender across the field. */
+  private cycleDefender(h: Controlled) {
+    const list = this.defenders().sort((a, b) => a.pos.y - b.pos.y);
+    this.giveControl(h, list[(list.indexOf(h.player) + 1) % list.length]);
+  }
+
+  /** The defender best placed to make a play: nearest the ball, or nearest where it's coming down. */
+  private nearestDefender(except?: SimPlayer): SimPlayer | null {
+    const spot = this.ball.state === 'air' ? this.ball.to : (this.carrier() ?? this.p('QB')).pos;
+    let best: SimPlayer | null = null;
+    for (const d of this.defenders()) {
+      if (d === except || d.down) continue;
+      if (!best || dist(d.pos, spot) + (d.engagedWith ? 4 : 0) < dist(best.pos, spot) + (best.engagedWith ? 4 : 0)) best = d;
+    }
+    return best;
+  }
+
+  /** Who each person steers after this tick: on offense whoever has (or is getting) the ball. */
+  private updateControlled() {
+    const { off, def } = this.live;
+    if (off) {
+      const qb = this.p('QB');
+      const waiting = this.offPlay.type === 'run' && this.handoffT < 0;
+      const next = this.ball.state === 'air' ? this.ball.target : waiting ? this.p(this.runSlot) : this.ball.carrier;
+      this.giveControl(off, next ?? qb);
+      if (off.pass && this.ball.carrier !== qb) off.pass = null;
+    }
+    if (def) {
+      if (def.player.down) this.giveControl(def, this.nearestDefender(def.player) ?? def.player);
+      // A lunge that hit nothing leaves him on the ground (or off balance) for a moment.
+      if (def.tackle && this.t >= def.tackle.until) {
+        const miss = TACKLE_TIME[def.tackle.kind].miss;
+        if (miss > 0) {
+          def.player.stunnedUntil = this.t + miss;
+          def.player.vel = scale(def.player.vel, 0.4);
+          this.cue(def.player, 'whiff', def.tackle.dir);
+        }
+        def.tackle = null;
+      }
+    }
+  }
+
+  private runCommands() {
+    for (const h of [this.live.off, this.live.def]) if (h) for (const c of h.input.commands) if (!this.result) this.command(h, c);
+    const dive = this.live.off?.dive;
+    if (dive && this.t >= dive.until && !this.result) this.giveUp(this.live.off!.player, 'dives forward');
+  }
+
+  private command(h: Controlled, c: LiveCommand) {
+    const p = h.player;
+    const hasBall = this.carrier() === p;
+    const qbThrows = h.side === 'off' && p.slot === 'QB' && this.qbInPocket();
+    const running = h.side === 'off' && hasBall && !qbThrows && !(this.offPlay.type === 'run' && this.handoffT < 0) && !h.dive;
+    switch (c.k) {
+      case 'passDown': {
+        const r = this.bySlot.get(c.slot);
+        if (qbThrows && !h.pass && p.pos.x <= this.los && r && r.side === 'off' && this.isRouteRunner(r)) {
+          h.pass = { slot: c.slot as OffSlot, from: this.t, released: null };
+          this.cue(p, 'windup');
+        }
+        return;
+      }
+      case 'passUp':
+        if (h.pass && h.pass.released === null) h.pass.released = this.t;
+        return;
+      case 'throwAway':
+        if (qbThrows && p.pos.x <= this.los) this.throwAway(p);
+        return;
+      case 'pitch':
+        if (running) this.livePitch(h);
+        return;
+      case 'run':
+        if (running) this.startRunMove(h, c.move, c.dir ?? 1);
+        return;
+      case 'slide':
+        if (running) this.giveUp(p, 'slides');
+        return;
+      case 'dive':
+        if (running) {
+          const dir = len(h.input.move) > 0.3 ? norm(h.input.move) : len(p.vel) > 1 ? norm(p.vel) : vec(1, 0);
+          p.vel = scale(dir, Math.max(5, len(p.vel)));
+          h.dive = { dir, until: this.t + 0.3 };
+        }
+        return;
+      case 'switch':
+        if (h.side === 'def') {
+          const next = this.nearestDefender(p);
+          if (next) this.giveControl(h, next);
+          next!.getOff = 0;
+        }
+        return;
+      case 'tackle':
+        if (h.side === 'def') this.startTackle(h, c.move);
+        return;
+      case 'shed':
+        if (h.side === 'def' && p.engagedWith && this.t >= h.readyAt) {
+          h.readyAt = this.t + 0.45;
+          this.shedAttempt(p, p.engagedWith, c.move);
+        }
+        return;
+      case 'ball':
+        h.ballPlay = c.play;
+        return;
+    }
+  }
+
+  /** The play ends where he is, without a tackle. */
+  private giveUp(c: SimPlayer, how: string) {
+    this.log(`${this.label(c)} ${how}`);
+    const kind: ResultKind = this.sackable(c) ? 'sack' : this.passCompleted ? 'complete' : 'run';
+    if (c.pos.x >= this.field.length) return this.checkBoundaries();
+    this.finish(kind, c.pos.x - this.los);
+  }
+
+  private startRunMove(h: Controlled, move: RunMove, dir: number) {
+    const p = h.player;
+    if (this.t < h.readyAt || this.t < p.stunnedUntil) return;
+    h.run = { kind: move, dir, from: this.t, until: this.t + MOVE_TIME[move] };
+    h.readyAt = h.run.until + MOVE_GAP;
+    const speed = len(p.vel);
+    const fwd = speed > 1 ? scale(p.vel, 1 / speed) : vec(1, 0);
+    // To the side asked for, across the way he's running.
+    const across = Math.abs(fwd.x) > 0.3 ? vec(-fwd.y * Math.sign(fwd.x) * dir, Math.abs(fwd.x) * dir) : vec(0.4, dir);
+    const quick = 3.5 + 2.5 * p01(p.s.agility);
+    if (move === 'juke') p.vel = clampLen(add(scale(fwd, speed * 0.7), scale(norm(across), quick)), p.maxSpeed);
+    else if (move === 'spin') p.vel = clampLen(add(scale(fwd, speed * 0.72), scale(norm(across), quick * 0.45)), p.maxSpeed);
+    else if (move === 'deadLeg') p.vel = scale(p.vel, 0.3);
+    else if (move === 'truck') p.vel = scale(p.vel, 0.95);
+    else if (move === 'stiffArm') p.vel = scale(p.vel, 0.93);
+    this.cue(p, move, dir);
+  }
+
+  private startTackle(h: Controlled, move: TackleMove) {
+    const p = h.player;
+    const c = this.carrier();
+    if (!c || p.engagedWith || this.t < h.readyAt || this.t < p.stunnedUntil) return;
+    // He goes at the runner if he's close, otherwise where he's pointed.
+    const near = dist(c.pos, p.pos) < 5;
+    const at = norm(sub(add(c.pos, scale(c.vel, 0.2)), p.pos));
+    const aim = near ? at : len(h.input.move) > 0.3 ? norm(h.input.move) : len(p.vel) > 1 ? norm(p.vel) : at;
+    const { time, boost, miss } = TACKLE_TIME[move];
+    h.tackle = { kind: move, dir: Math.sign(aim.y) || 1, from: this.t, until: this.t + time, aim };
+    h.readyAt = this.t + time + 0.35;
+    if (boost > 1) p.vel = scale(aim, Math.max(len(p.vel), p.maxSpeed * 0.6) * boost);
+    if (miss > 0.5) this.cue(p, 'lunge', h.tackle.dir);
+  }
+
+  /** How much faster than his top speed a lunging player can go for a moment. */
+  private lungeBoost(p: SimPlayer) {
+    const h = this.controlled(p);
+    if (!h) return 1;
+    if (h.dive) return 1.1;
+    return h.tackle ? Math.max(1, TACKLE_TIME[h.tackle.kind].boost) : 1;
+  }
+
+  private tackleRange(d: SimPlayer, c: SimPlayer) {
+    const h = this.controlled(d);
+    if (h) return LIVE_TACKLE_RANGE + (h.tackle ? TACKLE_TIME[h.tackle.kind].reach : 0);
+    return this.controlled(c) && !this.sackable(c) ? LIVE_TACKLE_RANGE : TACKLE_RANGE;
+  }
+
+  /** Pitch it back to a teammate beside or behind him (the one the stick points at, if it does). */
+  private livePitch(h: Controlled) {
+    const c = h.player;
+    const score = (m: SimPlayer) => dist(m.pos, c.pos) - 4 * dot(norm(sub(m.pos, c.pos)), h.input.move);
+    const mates = this.offense_().filter((m) => m !== c && !m.down && !m.engagedWith && !isOffensiveLine(m.slot) && m.pos.x <= c.pos.x + 0.2 && dist(m.pos, c.pos) < 10);
+    if (!mates.length) return;
+    const to = mates.reduce((a, b) => (score(b) < score(a) ? b : a));
+    let aim = to.pos;
+    let T = 0;
+    for (let i = 0; i < 3; i++) {
+      T = dist(c.pos, aim) / PITCH_SPEED + 0.05;
+      aim = add(to.pos, scale(to.vel, T));
+    }
+    aim = vec(Math.min(aim.x, c.pos.x), aim.y);
+    this.ball = { state: 'air', carrier: null, from: { ...c.pos }, to: aim, launchT: this.t, arriveT: this.t + T, peak: 0.1, target: to, pitch: true };
+    for (const d of this.defenders()) d.reactAt = Math.min(d.reactAt, this.t + this.reaction(d));
+    this.log(`${this.label(c)} pitches to ${to.slot}`);
+  }
+
+  /** The person at quarterback decides everything: when to throw, to whom, how hard, or to run. */
+  private thinkLivePass(h: Controlled, qb: SimPlayer) {
+    // Across the line he's a runner.
+    if (qb.pos.x > this.los) {
+      h.pass = null;
+      return this.takeOff(qb);
+    }
+    // Out of the pocket: his receivers see it and come back to his side.
+    const out = qb.pos.y - qb.start.y;
+    if (Math.abs(out) > 5) this.scramble = { dir: out < 0 ? -1 : 1, spot: qb.pos, since: this.scramble?.since ?? this.t };
+    const pass = h.pass;
+    if (!pass) return;
+    const heldFor = (pass.released ?? this.t) - pass.from;
+    if (this.t < pass.from + WINDUP || (pass.released === null && heldFor < BULLET_HOLD - 1e-6)) return;
+    h.pass = null;
+    const r = this.p(pass.slot);
+    const kind = heldFor < TOUCH_HOLD ? 'lob' : heldFor < BULLET_HOLD - 1e-6 ? 'touch' : 'bullet';
+    const { pace, arc } = PASS_KIND[kind];
+    const o = this.evaluateThrow(qb, r, pace);
+    // Too far for his arm: it comes up short.
+    const far = maxThrow(qb.s);
+    if (o.airDist > far) o.aim = add(qb.pos, scale(norm(sub(o.aim, qb.pos)), far));
+    // The stick leads the receiver: throw it ahead of him, behind him or to one side.
+    const lead = len(h.input.move) > 0.3 ? scale(h.input.move, clamp(0.6 + o.airDist * 0.06, 0.8, 2.5)) : null;
+    if (lead) o.aim = add(o.aim, lead);
+    o.airDist = dist(qb.pos, o.aim);
+    o.flightTime = o.airDist / (ballSpeed(qb.s) * pace) + 0.15;
+    // A rusher in his face or throwing on the run costs accuracy.
+    const hurried = this.pressureOn(qb) < 0.3 || len(qb.vel) > 0.65 * qb.maxSpeed;
+    this.throwBall(qb, o, hurried, !lead, arc);
+  }
+
+  /** Where a steered player goes. Null: he does his normal job this tick. */
+  private liveBehavior(p: SimPlayer): Vec | null {
+    const h = this.controlled(p);
+    if (!h) return null;
+    const { move, sprint, strafe, assist } = h.input;
+    const idle = len(move) < 0.2;
+    const pace = p.maxSpeed * (sprint ? 1 : strafe ? STRAFE : JOG);
+    const steer = scale(clampLen(move, 1), pace);
+    if (p.side === 'off') {
+      if (this.carrier() !== p) return this.ball.state === 'air' && this.ball.target === p && !this.ball.pitch && !idle ? steer : null;
+      if (this.offPlay.type === 'run' && this.handoffT < 0) return null;
+      if (h.dive) return scale(h.dive.dir, p.maxSpeed * 1.1);
+      if (this.qbInPocket()) {
+        // Until he's steered he takes his normal drop, then stands in there.
+        if (!h.touched) return this.t < (this.offPlay.readStart ?? 1) * 0.9 && p.pos.x > this.los + (this.offPlay.dropDx ?? -5) + 0.3 ? null : vec(0, 0);
+        return h.pass ? scale(steer, 0.6) : steer;
+      }
+      // The first steps of a juke or spin carry him sideways whatever the stick says.
+      if (h.run && this.t < h.run.from + 0.2 && h.run.kind !== 'truck' && h.run.kind !== 'stiffArm') return p.vel;
+      // A beat to take over from a handoff or catch: he keeps going on his own.
+      if (!h.touched && this.t < h.since + 0.6) return null;
+      return steer;
+    }
+    if (p.shedMove || assist) return null;
+    if (this.t < p.stunnedUntil) return vec(0, 0);
+    if (h.tackle && TACKLE_TIME[h.tackle.kind].boost > 1) return scale(h.tackle.aim, p.maxSpeed * TACKLE_TIME[h.tackle.kind].boost);
+    if (!h.touched) return null;
+    return h.tackle ? scale(steer, TACKLE_TIME[h.tackle.kind].boost) : steer;
+  }
+
+  /**
+   * A tackler reaches the runner and at least one of them is steered by a person. The same stats
+   * as contact() set the odds; the move each person has going at that moment shifts them.
+   */
+  private liveContact(c: SimPlayer, d: SimPlayer, odds: { juke: number; break: number; truck: number; front: number; closing: number }) {
+    const hc = this.controlled(c);
+    const hd = this.controlled(d);
+    const tackle = hd?.tackle?.kind;
+    const low = tackle === 'dive' || tackle === 'cut';
+    let tried: 'juke' | 'break' = odds.juke >= odds.break ? 'juke' : 'break';
+    let p: number;
+    let loose = 1;
+    let text: string | undefined;
+    if (hc) {
+      const m = hc.run && this.t < hc.run.until ? hc.run : null;
+      const offset = d.pos.y - c.pos.y;
+      const into = m && Math.abs(offset) > 0.4 ? Math.sign(offset) * m.dir : 0; // +1: he moved right into the tackler
+      const who = `${this.label(c)}`;
+      tried = 'break';
+      p = odds.break * (this.sackable(c) ? 1 : 0.6);
+      if (m?.kind === 'juke') {
+        tried = 'juke';
+        p = odds.juke + (into < 0 ? 0.42 : into === 0 ? 0.3 : 0.02);
+      } else if (m?.kind === 'spin') {
+        tried = 'juke';
+        p = odds.juke + (into > 0 ? 0.08 : 0.28) + (odds.front < 0 ? 0.12 : 0);
+        text = `${who} spins away from ${this.label(d)}`;
+      } else if (m?.kind === 'deadLeg') {
+        tried = 'juke';
+        p = odds.juke + 0.08 + 0.3 * odds.closing;
+      } else if (m?.kind === 'truck') p = odds.break + (odds.front > 0.2 ? 0.22 : 0.04);
+      else if (m?.kind === 'stiffArm') {
+        tried = 'juke'; // he's pushed off, not run over
+        p = odds.break + (Math.abs(odds.front) < 0.8 ? 0.26 : 0.1);
+        text = `${who} stiff-arms ${this.label(d)}`;
+      } else if (m?.kind === 'hurdle') {
+        tried = 'juke';
+        p = low ? 0.8 : odds.juke * 0.5 + 0.12;
+        loose = 2;
+        text = `${who} hurdles ${this.label(d)}`;
+      }
+      if (hc.input.protect) {
+        p -= 0.1;
+        loose *= 0.25;
+      }
+      if (hc.input.sprint && m) p -= 0.04;
+    } else {
+      const read = optimalChance(c.s.offensiveInsight);
+      if (!this.rng.chance(read)) tried = tried === 'juke' ? 'break' : 'juke';
+      p = tried === 'juke' ? odds.juke : odds.break;
+    }
+    if (tackle === 'wrap') p -= 0.18;
+    else if (tackle === 'hit') {
+      const square = odds.closing > 0.4;
+      p += square ? -0.28 : 0.12;
+      if (square) loose *= 3;
+    } else if (tackle === 'cut') p -= 0.15;
+    else if (tackle === 'dive') p -= 0.05;
+    else if (tackle === 'strip') {
+      p += 0.12;
+      loose *= 7;
+    }
+    if (hd) hd.tackle = null;
+    if (!this.rng.chance(clamp(p, 0.02, 0.92))) return this.tackled(c, d, tried, loose);
+    this.escaped(c, d, tried, odds.truck, text);
+  }
+
+  private contextOf(h: Controlled): LiveContext {
+    const p = h.player;
+    if (this.livePhase !== 'play') return 'presnap';
+    if (h.side === 'off') {
+      if (this.ball.state === 'air') return this.ball.pitch ? 'wait' : 'target';
+      if (this.offPlay.type === 'run' && this.handoffT < 0) return 'wait';
+      return this.qbInPocket() ? 'passer' : 'runner';
+    }
+    if (p.engagedWith) return 'engaged';
+    return this.ball.state === 'air' && !this.ball.pitch ? 'ball' : 'pursuit';
+  }
+
+  info(): LiveInfo {
+    const control: LiveInfo['control'] = {};
+    for (const h of [this.live.off, this.live.def]) if (h) control[h.side] = { id: h.player.id, context: this.contextOf(h) };
+    const before = this.livePhase !== 'play';
+    const passing = this.offPlay.type === 'pass' && (before || this.qbInPocket());
+    const inward = (p: SimPlayer) => p.route.map((v) => ({ ...v }));
+    const run = this.offPlay.type === 'run' ? this.p(this.runSlot) : null;
+    return {
+      phase: this.result ? 'over' : before ? 'set' : 'play',
+      control,
+      receivers: passing ? this.offense_().filter((p) => this.isRouteRunner(p)).sort((a, b) => a.start.y - b.start.y).map((p) => ({ id: p.id, slot: p.slot })) : [],
+      routes: !before
+        ? []
+        : run
+          ? [{ id: run.id, points: [{ ...run.pos }, ...(this.offPlay.rbPath ?? []).map((s) => vec(this.los + s.dx, s.y)), vec(this.los + 3, this.offPlay.runLaneY ?? this.field.center)] }]
+          : this.offense_().filter((p) => this.isRouteRunner(p)).map((p) => ({ id: p.id, points: [{ ...p.pos }, ...inward(p)] })),
+      landing: this.ball.state === 'air' && !this.ball.pitch ? { ...this.ball.to } : undefined,
+      playClock: this.livePhase === 'set' && this.live.off ? Math.max(0, PLAY_CLOCK - this.snapT) : undefined,
+    };
+  }
+
+  /** The play so far. While it's going the kind and yards are only what they'd be if it stopped now. */
+  snapshot(): PlayResult {
+    return this.result ?? this.build(this.passCompleted ? 'complete' : 'run', (this.carrier()?.pos.x ?? this.los) - this.los);
   }
 }
 
@@ -2804,4 +3322,15 @@ export function simulatePlay(
   opts: SimOptions,
 ): PlayResult {
   return new PlaySim(offense, defense, offPlay, defPlay, opts).run();
+}
+
+/** Start a snap that is simulated as it's watched, with people steering a player on the `live` sides. */
+export function startLivePlay(
+  offense: OffenseLineup,
+  defense: DefenseLineup,
+  offPlay: OffensivePlay,
+  defPlay: DefensivePlay,
+  opts: SimOptions & { live: Partial<Record<LiveSide, boolean>> },
+): PlaySim {
+  return new PlaySim(offense, defense, offPlay, defPlay, { ...opts, record: true });
 }

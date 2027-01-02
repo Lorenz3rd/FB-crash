@@ -11,3 +11,5 @@ export * from './defdesigner';
 export * from './kick';
 export * from './ratings';
 export * from './flip';
+export * from './live';
+export type { Vec } from './vec';

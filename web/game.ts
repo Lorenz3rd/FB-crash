@@ -13,11 +13,15 @@ import {
   GameMode,
   KickResult,
   KickType,
+  LivePlay,
+  LiveSide,
   OffensivePlay,
   pickKicker,
   PlayResult,
   simulateKick,
   simulatePlay,
+  startLiveKick,
+  startLivePlay,
   STAT_KEYS,
   toDiagram,
   StatKey,
@@ -36,13 +40,16 @@ import type { Recorded } from './anim';
 import { HUMAN, kindOf, statsFor } from '../src/game/characters';
 import { GAME_THEME, initDesigner } from './designer';
 import { initDefDesigner } from './defdesigner';
-import type { GameView, HuddleSpec, TeamColors } from './replay3d';
+import type { GameView, HuddleSpec, LiveSession, TeamColors } from './replay3d';
+import { GamepadInput, PadButton, startGamepads } from './gamepad';
+import { clearFocus, focusOn, padNavigate } from './padnav';
+import { PadPlayer, passButtons, PassButton } from './padplay';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 // ---------------------------------------------------------------- screens
 
-type Screen = 'home' | 'gamemenu' | 'rosters' | 'characters' | 'toss' | 'game' | 'final';
+type Screen = 'home' | 'couch' | 'gamemenu' | 'rosters' | 'characters' | 'toss' | 'game' | 'final';
 function show(screen: Screen) {
   for (const el of document.querySelectorAll<HTMLElement>('.screen')) el.hidden = el.id !== screen;
   window.scrollTo(0, 0);
@@ -67,12 +74,20 @@ function setKind(k: Kind) {
       : 'Two drives each, every drive from your own 20. Most points wins.';
   $('qlen-row').hidden = k !== 'exhibition';
 }
-for (const b of document.querySelectorAll<HTMLElement>('[data-type]')) b.addEventListener('click', () => setKind(b.dataset.type as Kind));
+for (const b of document.querySelectorAll<HTMLElement>('[data-type]')) b.addEventListener('click', () => (setCouch(0), setKind(b.dataset.type as Kind)));
 setKind('exhibition');
 
 // ---------------------------------------------------------------- teams
 
 const TEAM_NAME: Record<TeamId, string> = { home: 'You', away: 'CPU' };
+/** Couch mode: 0 = not Couch mode, 1 = one player with a controller vs the CPU, 2 = two players with a controller each. */
+let couchPlayers: 0 | 1 | 2 = 0;
+/** Two people share the screen: no CPU, so both teams are called by a person. */
+const twoPlayer = () => couchPlayers === 2;
+/** Who is calling plays for `team` (the CPU calls for the away team unless it's a two-player game). */
+const isHuman = (team: TeamId) => team === user || twoPlayer();
+/** "your" / "the CPU's" in a one-player game, "Player 1's" / "Player 2's" in a two-player one. */
+const possessive = (team: TeamId) => (twoPlayer() ? `${TEAM_NAME[team]}'s` : team === user ? 'your' : "the CPU's");
 const TEAM_COLORS: Record<TeamId, TeamColors> = {
   home: { jersey: 0xffc928, trim: 0x2b5bd7, helmet: 0x2b5bd7 },
   away: { jersey: 0xe8413c, trim: 0xffffff, helmet: 0x8a1c1c },
@@ -169,15 +184,23 @@ $('play-game').onclick = showCharacters;
 
 const cssColor = (n: number) => `#${n.toString(16).padStart(6, '0')}`;
 function showCharacters() {
-  const side = (t: TeamId) => ({ label: TEAM_NAME[t] === 'You' ? 'Your team' : 'CPU team', team: teams[t], color: cssColor(TEAM_COLORS[t].jersey), ink: cssColor(TEAM_COLORS[t].helmet) });
+  const side = (t: TeamId) => ({ label: twoPlayer() ? TEAM_NAME[t] : TEAM_NAME[t] === 'You' ? 'Your team' : 'CPU team', team: teams[t], color: cssColor(TEAM_COLORS[t].jersey), ink: cssColor(TEAM_COLORS[t].helmet) });
   renderCharacterSelect($('chs-select'), { home: side('home'), away: side('away'), mode });
+  // Couch mode skips the game menu, so Back goes to its own setup screen.
+  $('chs-back').dataset.go = couchPlayers ? 'couch' : 'gamemenu';
   show('characters');
+  const first = document.querySelector<HTMLElement>('#chs-select .chs-pick');
+  if (padSeen && first) {
+    focusOn(first);
+    window.scrollTo(0, 0);
+  }
 }
 $('chs-continue').onclick = startToss;
 
 // ---------------------------------------------------------------- coin toss
 
 function startToss() {
+  tossWinner = 'home';
   $('coin').className = 'coin';
   $('toss-text').textContent = 'Call it in the air.';
   $('toss-call').hidden = false;
@@ -192,15 +215,17 @@ for (const b of document.querySelectorAll<HTMLElement>('[data-call]')) {
     const call = b.dataset.call as 'heads' | 'tails';
     const side: 'heads' | 'tails' = Math.random() < 0.5 ? 'heads' : 'tails';
     $('toss-call').hidden = true;
-    $('toss-text').textContent = `You called ${call}…`;
+    $('toss-text').textContent = `${twoPlayer() ? TEAM_NAME.home : 'You'} called ${call}…`;
     const coin = $('coin');
     coin.className = 'coin';
     void coin.offsetWidth; // restart the flip animation
     coin.classList.add(side === 'heads' ? 'flip-heads' : 'flip-tails');
     setTimeout(() => {
       const label = side[0].toUpperCase() + side.slice(1);
-      if (side === call) {
-        $('toss-text').textContent = `It's ${label}! You win the toss. What would you like to do?`;
+      if (side === call || twoPlayer()) {
+        // In a two-player game the winner picks on their own controller, whoever it is.
+        tossWinner = side === call ? 'home' : 'away';
+        $('toss-text').textContent = `It's ${label}! ${twoPlayer() ? TEAM_NAME[tossWinner] : 'You'} win${twoPlayer() ? 's' : ''} the toss. What would you like to do?`;
         $('toss-choose').hidden = false;
       } else {
         const receive = Math.random() < 0.5;
@@ -211,7 +236,8 @@ for (const b of document.querySelectorAll<HTMLElement>('[data-call]')) {
     }, 1700);
   };
 }
-for (const b of document.querySelectorAll<HTMLElement>('[data-choose]')) b.onclick = () => startGame(b.dataset.choose === 'receive' ? 'home' : 'away');
+let tossWinner: TeamId = 'home';
+for (const b of document.querySelectorAll<HTMLElement>('[data-choose]')) b.onclick = () => startGame(b.dataset.choose === 'receive' ? tossWinner : other(tossWinner));
 $('toss-start').onclick = () => startGame(cpuFirst);
 
 // ---------------------------------------------------------------- game
@@ -233,6 +259,7 @@ function startGame(first: TeamId) {
   box = newBoxScore();
   if (view && viewMode !== mode) view.close();
   pending = null;
+  held = null;
   busy = false;
   show('game');
   // The game is played in the 3D view: both teams start in their huddles with the play-call sheet up.
@@ -252,8 +279,7 @@ function spotFor(ballOn: number, offense: TeamId) {
   const n = spotName(ballOn, game.mode);
   if (n === 'Midfield') return 'midfield';
   const own = n.startsWith('Own');
-  const mine = own === (offense === user);
-  return `${mine ? 'your' : "the CPU's"} ${n.split(' ')[1]}`;
+  return `${possessive(own ? offense : other(offense))} ${n.split(' ')[1]}`;
 }
 
 // ---------------------------------------------------------------- running a play
@@ -298,7 +324,9 @@ function onViewClosed() {
   hideSheet();
   if (coachDialog.open) coachDialog.close();
   pending = null;
+  held = null;
   busy = false;
+  clearFocus();
   if (!game.over) show('home');
 }
 
@@ -312,7 +340,7 @@ const lineupFor = (state: Game) => {
 };
 
 const scoreLine = (state: Game) =>
-  `${isEx(state) ? `${ex.clockLine(state)}  ·  ` : ''}YOU ${state.score.home}  ·  CPU ${state.score.away}`;
+  `${isEx(state) ? `${ex.clockLine(state)}  ·  ` : ''}${TEAM_NAME.home.toUpperCase()} ${state.score.home}  ·  ${TEAM_NAME.away.toUpperCase()} ${state.score.away}`;
 
 function huddleSpec(state: Game, flip: boolean): HuddleSpec {
   return {
@@ -325,27 +353,44 @@ function huddleSpec(state: Game, flip: boolean): HuddleSpec {
   };
 }
 
+/** Two players: the first call of a snap, kept secret until the other player has called too. */
+let held: { team: TeamId; play: OffensivePlay | DefensivePlay } | null = null;
+/** Whose play-call sheet is up: the user's, or in a two-player game the offense first and then the defense. */
+const callerTeam = (): TeamId => (!twoPlayer() ? user : held ? other(held.team) : game.offense);
+
 async function callPlay(userPlay: OffensivePlay | DefensivePlay) {
   if (busy || game.over || dueKick()) return;
   busy = true;
   setFlip(false);
   hideSheet();
-  const onOffense = game.offense === user;
-  const offPlay = (onOffense ? userPlay : pick(pb().offense)) as OffensivePlay;
-  const defPlay = (onOffense ? pick(pb().defense) : userPlay) as DefensivePlay;
+  // Two players: the first call is held (hidden) while the other player picks; the snap runs on the second.
+  if (twoPlayer() && !held) {
+    held = { team: callerTeam(), play: userPlay };
+    showSheet(null);
+    busy = false;
+    return;
+  }
+  const mine = callerTeam();
+  const onOffense = mine === game.offense;
+  const heldPlay = held?.play;
+  held = null;
+  const offPlay = (twoPlayer() ? (onOffense ? userPlay : heldPlay) : onOffense ? userPlay : pick(pb().offense)) as OffensivePlay;
+  const defPlay = (twoPlayer() ? (onOffense ? heldPlay : userPlay) : onOffense ? pick(pb().defense) : userPlay) as DefensivePlay;
   const off = rosters[game.offense].off;
   const def = rosters[other(game.offense)].def;
   const seed = 1 + Math.floor(Math.random() * 999999);
-  const result = simulatePlay(off, def, offPlay, defPlay, { seed, record: true, lineOfScrimmage: game.ballOn, mode: game.mode });
-  const offName = onOffense ? 'You' : 'CPU';
-  const defName = onOffense ? 'CPU' : 'You';
+  const opts = { seed, record: true, lineOfScrimmage: game.ballOn, mode: game.mode };
+  const result = couchPlayers ? startLivePlay(off, def, offPlay, defPlay, { ...opts, live: steeredSides() }) : simulatePlay(off, def, offPlay, defPlay, opts);
+  const offName = TEAM_NAME[game.offense];
+  const defName = TEAM_NAME[other(game.offense)];
   await showPlay(result, `${offName}: ${offPlay.name}  vs  ${defName}: ${defPlay.name}   ·   ${downAndDistance(game)}`);
 }
 
-/** Run a finished play or kick in the 3D view, then count it. */
-async function showPlay(result: Recorded, hud: string) {
+/** Run a play or kick in the 3D view (already finished, or in Couch mode live with people steering), then count it. */
+async function showPlay(source: Recorded | LivePlay<Recorded>, hud: string) {
   const before = game;
-  const snap: Snap = { result, before };
+  const live = 'tick' in source ? source : null;
+  const snap: Snap = { result: live ? live.snapshot() : (source as Recorded), before };
   pending = snap;
   let v: GameView;
   try {
@@ -359,13 +404,15 @@ async function showPlay(result: Recorded, hud: string) {
     show('home');
     return;
   }
-  const kick = 'kickT' in result;
-  v.run(result, describe, {
+  const kick = 'kickT' in snap.result;
+  const opts = {
     colors: { off: TEAM_COLORS[before.offense], def: TEAM_COLORS[other(before.offense)] },
     firstDownX: kick ? undefined : before.lineToGain,
     hud,
     onDone: () => afterPlay(snap),
-  });
+  };
+  if (live) v.runLive(couchSession(live, before, snap), describe, opts);
+  else v.run(snap.result, describe, opts);
 }
 
 // ---- kicks (Exhibition only)
@@ -373,7 +420,7 @@ async function showPlay(result: Recorded, hud: string) {
 const nameOf = (team: TeamId, slot: string) => {
   const c = teams[team].find((p) => p.off === slot)!;
   if (c.kind && c.kind !== HUMAN) return kindOf(c.kind).name;
-  return `${team === user ? 'your' : 'their'} ${slot}`;
+  return `${twoPlayer() ? possessive(team) : team === user ? 'your' : 'their'} ${slot}`;
 };
 
 /** Who would kick for the team with the ball, and for a field goal how long it is and the chance it's good. */
@@ -389,16 +436,21 @@ function kickInfo(state: ex.ExState, type: KickType) {
 function dueKick(): KickType | null {
   if (!isEx(game) || game.over) return null;
   if (game.phase === 'kickoff') return 'kickoff';
-  return game.offense === user ? null : ex.cpuKick(game, kickInfo(game, 'fieldgoal').chance);
+  return isHuman(game.offense) ? null : ex.cpuKick(game, kickInfo(game, 'fieldgoal').chance);
 }
 
 async function runKick(type: KickType) {
   if (busy || !isEx(game) || game.over || (type === 'kickoff') !== (game.phase === 'kickoff')) return;
   busy = true;
   hideSheet();
-  const result: KickResult = simulateKick(type, rosters[game.offense].off, rosters[other(game.offense)].def, { seed: seedNow(), record: true, lineOfScrimmage: game.ballOn, mode: game.mode });
-  const verb = { kickoff: 'kick off', punt: 'punt', fieldgoal: `try a ${result.distance}-yard field goal` }[type];
-  await showPlay(result, game.offense === user ? `You ${verb}` : `CPU: ${verb}`);
+  const off = rosters[game.offense].off;
+  const def = rosters[other(game.offense)].def;
+  const opts = { seed: seedNow(), record: true, lineOfScrimmage: game.ballOn, mode: game.mode };
+  // (Nobody steers the defense on a field goal, so the CPU's are just shown.)
+  const live = couchPlayers > 0 && (type !== 'fieldgoal' || isHuman(game.offense));
+  const result: KickResult | LivePlay<KickResult> = live ? startLiveKick(type, off, def, { ...opts, live: steeredSides() }) : simulateKick(type, off, def, opts);
+  const verb = { kickoff: 'kick off', punt: 'punt', fieldgoal: `try a ${ex.fieldGoalLength(game)}-yard field goal` }[type];
+  await showPlay(result, `${TEAM_NAME[game.offense]}: ${verb}`);
 }
 $('cs-punt').onclick = () => runKick('punt');
 $('cs-fg').onclick = () => runKick('fieldgoal');
@@ -462,14 +514,16 @@ function showSheet(_outcome: PlayOutcome | ex.ExOutcome | null) {
   if (due && isEx(game)) {
     const mine = game.offense === user;
     const { who, yards } = kickInfo(game, due);
-    $('cs-kick-text').textContent =
-      due === 'kickoff'
+    const kicker = TEAM_NAME[game.offense];
+    $('cs-kick-text').textContent = twoPlayer()
+      ? `${kicker} kicks off. Kicking: ${who}.`
+      : due === 'kickoff'
         ? mine ? `You kick off. Kicking: ${who}.` : `The CPU kicks off to you. Kicking: ${who}.`
         : due === 'punt' ? `The CPU is punting. Kicking: ${who}.` : `The CPU is trying a ${yards}-yard field goal. Kicking: ${who}.`;
-    $('cs-kick-go').textContent = due === 'kickoff' ? (mine ? '🦶 Kick off' : '▶ Receive the kick') : '▶ Line up';
+    $('cs-kick-go').textContent = due === 'kickoff' ? (twoPlayer() ? '🦶 Kick off' : mine ? '🦶 Kick off' : '▶ Receive the kick') : '▶ Line up';
   }
   sheet.hidden = false;
-  const myBall = !over && !due && isEx(game) && game.offense === user;
+  const myBall = !over && !due && isEx(game) && callerTeam() === game.offense && isHuman(game.offense);
   $('cs-punt').hidden = !myBall || game.down < 4;
   $('cs-fg').hidden = true;
   if (myBall && isEx(game)) {
@@ -480,7 +534,12 @@ function showSheet(_outcome: PlayOutcome | ex.ExOutcome | null) {
     $('cs-fg').title = `Kicking: ${who}`;
     $('cs-punt').title = `Kicking: ${kickInfo(game, 'punt').who}`;
   }
-  if (!over && !due) buildPages(callSets(game.offense === user));
+  const who = $('cs-who');
+  who.hidden = !twoPlayer() || over || due !== null;
+  who.textContent = `${TEAM_NAME[callerTeam()]}: pick your ${callerTeam() === game.offense ? 'play' : 'defense'}${held ? '' : `  (${TEAM_NAME[other(callerTeam())]}, look away)`}`;
+  $('cs-coach').hidden = couchPlayers > 0;
+  $('cs-legend').hidden = !padSeen;
+  if (!over && !due) buildPages(callSets(callerTeam() === game.offense));
   sheet.classList.remove('up');
   void sheet.offsetWidth; // restart the slide-up
   sheet.classList.add('up');
@@ -539,11 +598,13 @@ function buildPages(sets: CallSet[]) {
   });
   sheetPage = 0;
   track.scrollLeft = 0;
+  markCard();
 }
 
 function goToPage(i: number) {
   sheetPage = (i + sheetPages) % sheetPages;
   track.scrollTo({ left: sheetPage * track.clientWidth, behavior: 'smooth' });
+  markCard();
 }
 
 track.addEventListener('scroll', () => {
@@ -613,7 +674,7 @@ function openBox(m: 'paused' | 'final') {
   $('bx-title').textContent = m === 'paused' ? 'Paused · Box score' : 'Final box score';
   $('bx-close').textContent = m === 'paused' ? '▶ Resume' : '✕ Close';
   $('bx-quit').hidden = m !== 'paused';
-  $('bx-pos').hidden = m !== 'paused';
+  $('bx-pos').hidden = m !== 'paused' || twoPlayer();
   $('bx-crowd').hidden = m !== 'paused' || !view;
   renderCrowd();
   // A play already on screen was run with the current lineups, so positions change between plays only.
@@ -655,8 +716,8 @@ window.addEventListener('keydown', (e) => {
 
 function showFinal() {
   const w = (isEx(game) ? ex.winner(game) : winner(game));
-  $('final-title').textContent = w === 'tie' ? "It's a tie!" : w === user ? 'You win! 🏆' : 'The CPU wins';
-  $('final-score').textContent = `You ${game.score.home}  ·  CPU ${game.score.away}`;
+  $('final-title').textContent = w === 'tie' ? "It's a tie!" : twoPlayer() ? `${TEAM_NAME[w as TeamId]} wins! 🏆` : w === user ? 'You win! 🏆' : 'The CPU wins';
+  $('final-score').textContent = `${TEAM_NAME.home} ${game.score.home}  ·  ${TEAM_NAME.away} ${game.score.away}`;
   const t = $<HTMLTableElement>('final-drives');
   if (isEx(game)) {
     t.innerHTML = '<tr><th>Quarter</th><th>Team</th><th>Score</th><th>Points</th></tr>';
@@ -746,10 +807,212 @@ for (const b of document.querySelectorAll<HTMLElement>('[data-coach]')) b.onclic
 $('cc-close').onclick = () => coachDialog.close();
 
 
+// ---------------------------------------------------------------- Couch mode
+// Xbox controllers on the PC, no phones. It is the Exhibition game with the play sheet and every
+// menu driven by controllers (web/gamepad.ts reads them, web/padnav.ts moves the highlight).
+// One player: controller vs the CPU. Two players: Player 1 is the home team, Player 2 the away
+// team, and each calls on their own controller (the offense first, hidden from the defense).
+
+function setCouch(n: 0 | 1 | 2) {
+  couchPlayers = n;
+  TEAM_NAME.home = n === 2 ? 'Player 1' : 'You';
+  TEAM_NAME.away = n === 2 ? 'Player 2' : 'CPU';
+  $('bx-home').textContent = TEAM_NAME.home;
+  $('bx-away').textContent = TEAM_NAME.away;
+}
+
+let couchChoice: 1 | 2 = 1;
+const couchQlen = $<HTMLSelectElement>('couch-qlen');
+for (const m of ex.QUARTER_MINUTES_CHOICES) couchQlen.append(new Option(`${m} minute${m === 1 ? '' : 's'}`, String(m), m === quarterMinutes, m === quarterMinutes));
+for (const b of document.querySelectorAll<HTMLElement>('#couch-players [data-players]')) {
+  b.onclick = () => {
+    couchChoice = Number(b.dataset.players) as 1 | 2;
+    renderCouch();
+  };
+}
+for (const b of document.querySelectorAll<HTMLElement>('#couch-mode [data-mode]')) {
+  b.onclick = () => {
+    setMode(b.dataset.mode as GameMode);
+    renderCouch();
+  };
+}
+document.querySelector<HTMLElement>('[data-go=couch]')!.addEventListener('click', renderCouch);
+$('couch-start').onclick = () => {
+  if (padsMissing()) return renderCouch();
+  setKind('exhibition');
+  quarterMinutes = Number(couchQlen.value);
+  qlen.value = couchQlen.value;
+  setCouch(couchChoice);
+  showCharacters();
+};
+
+/** Controller index in each seat: seat 0 is Player 1 (home), seat 1 is Player 2 (away). */
+const seatPads: (number | null)[] = [null, null];
+/** A controller has been used, so show the button hints. */
+let padSeen = false;
+let pads: GamepadInput | null = null;
+
+function renderCouch() {
+  for (const b of document.querySelectorAll<HTMLElement>('#couch-players [data-players]')) b.classList.toggle('active', Number(b.dataset.players) === couchChoice);
+  for (const b of document.querySelectorAll<HTMLElement>('#couch-mode [data-mode]')) b.classList.toggle('active', b.dataset.mode === mode);
+  const seat = (id: string, label: string, i: number) => {
+    const el = $(id);
+    el.hidden = i === 1 && couchChoice === 1;
+    el.classList.toggle('ready', seatPads[i] !== null);
+    el.textContent = seatPads[i] !== null ? `🎮 ${label}: controller ready` : `🎮 ${label}: press any button`;
+  };
+  seat('couch-p1', couchChoice === 2 ? 'Player 1' : 'Player', 0);
+  seat('couch-p2', 'Player 2', 1);
+  $('couch-warn').textContent = !padsMissing() ? '' : couchChoice === 2 ? 'Two players need two controllers. Press a button on each one.' : 'You steer the players, so you need a controller. Press a button on it.';
+}
+const padsMissing = () => seatPads.slice(0, couchChoice).some((p) => p === null);
+
+/** A controller was unplugged: its seat is free for it (or another one) to take again. */
+function padsChanged() {
+  const live = pads?.connected() ?? [];
+  seatPads.forEach((p, i) => {
+    if (p === null || live.includes(p)) return;
+    seatPads[i] = null;
+    // Somebody lost their controller in the middle of a game: wait for them.
+    if (i < couchPlayers) padPause();
+  });
+  renderCouch();
+}
+
+// ---- steering players during a play (web/padplay.ts has the buttons, src/sim/live.ts the moves)
+
+const PAD_COLOR: Record<PassButton, string> = { a: '#2e9e3e', b: '#d32f2f', x: '#1976d2', y: '#d99a00', rb: '#4a5568' };
+const SEAT_COLOR = ['#1565c0', '#c2185b'];
+/** Pulled-back camera, switched with D-pad down during a play. */
+let zoomedOut = false;
+/** Which sides of this snap a person plays. */
+const steeredSides = (): Record<LiveSide, boolean> => ({ off: isHuman(game.offense), def: isHuman(other(game.offense)) });
+
+/** Hooks the controllers up to one live play. */
+function couchSession(play: LivePlay<Recorded>, before: Game, snap: Snap): LiveSession {
+  const people = (['off', 'def'] as const)
+    .map((side) => ({ side, team: side === 'off' ? before.offense : other(before.offense) }))
+    .filter(({ team }) => isHuman(team))
+    .map(({ side, team }) => {
+      const seat = team === 'home' ? 0 : 1;
+      const player = new PadPlayer(side);
+      const sticks = () => (seatPads[seat] === null ? null : (pads?.sticks(seatPads[seat]!) ?? null));
+      player.prime(sticks());
+      return { side, seat, player, sticks, label: twoPlayer() ? `P${seat + 1}` : 'YOU', color: SEAT_COLOR[seat], zoom: true };
+    })
+    .sort((a, b) => a.seat - b.seat);
+  const offense = people.find((p) => p.side === 'off');
+  return {
+    play,
+    badges: Object.fromEntries(people.map((p) => [p.side, { label: p.label, color: p.color }])),
+    poll(info, facing) {
+      for (const p of people) {
+        const s = p.sticks();
+        p.player.poll(s, info.control[p.side]?.context, info.receivers.map((r) => r.slot), performance.now() / 1000, facing);
+        const zoom = !!s?.held.has('down');
+        if (zoom && !p.zoom) zoomedOut = !zoomedOut;
+        p.zoom = zoom;
+      }
+    },
+    inputs: (info, facing) => Object.fromEntries(people.map((p) => [p.side, p.player.take(info.control[p.side]?.context, facing)])),
+    buttons(info) {
+      const context = info.control.off?.context;
+      // Before the snap only with the play art up when two people share the screen, so the offense can keep it quiet.
+      if (!offense || !(context === 'passer' || (context === 'presnap' && (!twoPlayer() || offense.player.showArt)))) return [];
+      return passButtons(info.receivers).map(({ receiver, button }) => ({ id: receiver.id, label: button.toUpperCase(), color: PAD_COLOR[button] }));
+    },
+    showArt: () => !!offense?.player.showArt,
+    wide: () => zoomedOut,
+    onResult(result) {
+      // (The wait for the snap isn't part of the play: it doesn't come off the game clock.)
+      snap.result = 'snapT' in result ? { ...result, snapT: 0 } : result;
+    },
+  };
+}
+
+function padPause() {
+  if (!view || !boxEl.hidden) return;
+  view.setPaused(true);
+  openBox('paused');
+}
+
+/** Which of the three cards on the current page the controller has highlighted. */
+let padCard = 0;
+function markCard() {
+  const cards = [...(track.children[sheetPage]?.children ?? [])] as HTMLElement[];
+  padCard = Math.min(padCard, Math.max(0, cards.length - 1));
+  cards.forEach((c, i) => c.classList.toggle('pad-on', padSeen && i === padCard));
+}
+
+/** Buttons on the play-call sheet. Left and right pick a card, up and down (or LB and RB) change the set. */
+function sheetPad(seat: number, btn: PadButton) {
+  if (btn === 'start') return padPause();
+  const turn = callerTeam() === 'home' ? 0 : 1;
+  if (twoPlayer() && seat !== turn) return; // the other player's turn
+  const click = (id: string) => {
+    const el = $(id);
+    if (!el.hidden) el.click();
+  };
+  if (btn === 'left' || btn === 'right') padCard = Math.max(0, Math.min(2, padCard + (btn === 'right' ? 1 : -1)));
+  else if (btn === 'up' || btn === 'lb') goToPage(sheetPage - 1);
+  else if (btn === 'down' || btn === 'rb') goToPage(sheetPage + 1);
+  else if (btn === 'a') (track.children[sheetPage]?.children[padCard] as HTMLElement | undefined)?.click();
+  else if (btn === 'y') click('cs-flip');
+  else if (btn === 'x') click('cs-punt');
+  else if (btn === 'b') click('cs-fg');
+  markCard();
+}
+
+function onPad(pad: number, btn: PadButton) {
+  if (!padSeen) {
+    padSeen = true;
+    document.body.classList.add('has-pad');
+    if (!sheet.hidden) {
+      $('cs-legend').hidden = false;
+      markCard();
+    }
+  }
+  let seat = seatPads.indexOf(pad);
+  if (seat < 0) {
+    // The first press on a controller gives it the first free seat.
+    seat = seatPads.indexOf(null);
+    if (seat < 0) return;
+    seatPads[seat] = pad;
+    renderCouch();
+  }
+  if (!boxEl.hidden) {
+    if (btn === 'b' || (btn === 'start' && boxMode === 'paused')) closeBox();
+    else padNavigate(boxEl, btn);
+    return;
+  }
+  if (coachDialog.open) return;
+  if (!sheet.hidden && !$('cs-calls').hidden) return sheetPad(seat, btn);
+  if (!sheet.hidden) {
+    // Kickoff and end-of-game prompts: A goes straight to the main button.
+    if (btn === 'a' && !sheet.querySelector('.pad-focus')) sheet.querySelector<HTMLElement>('button.primary:not([hidden])')?.click();
+    else padNavigate(sheet, btn);
+    return;
+  }
+  if (view) return btn === 'start' ? padPause() : undefined; // a play is running
+  const scope = document.querySelector<HTMLElement>('.screen:not([hidden])');
+  if (!scope) return;
+  if (scope.id === 'characters' && (btn === 'start' || btn === 'x')) {
+    // Start moves on; X puts a Human back on the highlighted spot.
+    if (btn === 'start') $('chs-continue').click();
+    else scope.querySelector('.chs-spot.pad-focus')?.dispatchEvent(new MouseEvent('contextmenu', { cancelable: true }));
+    return;
+  }
+  if (btn === 'b') scope.querySelector<HTMLElement>('.back')?.click();
+  else padNavigate(scope, btn);
+}
+if ('getGamepads' in navigator) pads = startGamepads(onPad, padsChanged);
+renderCouch();
+
 // Exposed for automated checks.
 (window as unknown as { fbGame: unknown }).fbGame = {
   state: () => game,
-  callPlay: (i: number) => callPlay(game.offense === user ? pb().offense[i] : pb().defense[i]),
+  callPlay: (i: number) => callPlay(callerTeam() === game.offense ? pb().offense[i] : pb().defense[i]),
+  pad: (pad: number, btn: PadButton) => onPad(pad, btn),
   startGame,
   dueKick,
   runKick,

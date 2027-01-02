@@ -12,7 +12,7 @@
  * sim y (yards across, 0-40) -> three.js z, height -> three.js y.
  */
 import * as THREE from 'three';
-import type { Frame, FramePlayer } from '../src/sim';
+import type { Frame, FramePlayer, LiveInfo, LiveInput, LivePlay, LiveSide } from '../src/sim';
 import { BODY, fieldFor, FieldSpec, GameMode } from '../src/sim';
 
 /** The field being drawn: 7v7 by default, set by each open*() call from its `mode` option. */
@@ -1043,6 +1043,28 @@ export interface LivePlayOptions {
 }
 
 /**
+ * A play being simulated as it's watched, and the people steering it. The caller starts the sim and
+ * owns the controllers; the view only asks for the next tick and draws what comes back.
+ */
+export interface LiveSession {
+  play: LivePlay<Recorded>;
+  /** Called every screen frame, to read the controllers. `facing`: +1 when up the screen is +x, -1 when it's -x. */
+  poll(info: LiveInfo, facing: 1 | -1): void;
+  /** Inputs for the next tick. */
+  inputs(info: LiveInfo, facing: 1 | -1): Partial<Record<LiveSide, LiveInput>>;
+  /** Name and color of the marker over each side's controlled player. */
+  badges: Partial<Record<LiveSide, { label: string; color: string }>>;
+  /** Button to show over each receiver the passer can throw to. */
+  buttons(info: LiveInfo): { id: string; label: string; color: string }[];
+  /** Draw the routes before the snap. */
+  showArt(): boolean;
+  /** Pulled-back camera. */
+  wide(): boolean;
+  /** The finished result, as soon as the whistle goes. */
+  onResult(result: Recorded): void;
+}
+
+/**
  * A 3D view that stays open for a whole game: players break the huddle, run a play,
  * then jog back to huddle up for the next one.
  */
@@ -1051,6 +1073,8 @@ export interface GameView extends Replay3D {
   huddle(spec: HuddleSpec, instant?: boolean): void;
   /** Players break the huddle, line up, and the recorded play runs. */
   run(result: Recorded, describe: (r: Recorded) => string, opts?: LivePlayOptions): void;
+  /** Same, but the play is simulated as it's shown, with people steering players (Couch mode). */
+  runLive(session: LiveSession, describe: (r: Recorded) => string, opts?: LivePlayOptions): void;
   /** Camera currently shown. */
   readonly camera: CameraMode;
   /** Freeze or unfreeze the action (the game's pause). */
@@ -1231,6 +1255,8 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     </div>
     <div class="r3-stage"></div>
     <div class="r3-hud" hidden></div>
+    <div class="r3-meter" hidden><div><i class="mark"></i><i class="power"></i><i class="bar"></i></div><span></span></div>
+    <div class="r3-snap" hidden></div>
     <div class="r3-log"></div>`;
   document.body.append(overlay);
   const q = <T extends HTMLElement>(sel: string) => overlay.querySelector(sel) as T;
@@ -1253,6 +1279,8 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   const resultEl = q<HTMLSpanElement>('.r3-result');
   const logEl = q<HTMLDivElement>('.r3-log');
   const hudEl = q<HTMLDivElement>('.r3-hud');
+  const meterEl = q<HTMLDivElement>('.r3-meter');
+  const snapEl = q<HTMLDivElement>('.r3-snap');
   if (opts.closeLabel) q<HTMLButtonElement>('[data-a=close]').textContent = opts.closeLabel;
   const setHud = (text?: string) => {
     hudEl.textContent = text ?? '';
@@ -1345,6 +1373,15 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   /** Middle of the two huddles, for the camera. */
   const huddleFocus = new THREE.Vector3();
 
+  // Live play (Couch mode): the sim runs just ahead of what's drawn.
+  let session: LiveSession | null = null;
+  let liveInfo: LiveInfo | null = null;
+  let liveAcc = 0;
+  /** A live play's camera stays behind the play until the next huddle, after the whistle too. */
+  let liveCam: { facing: 1 | -1; wide: boolean } | null = null;
+  /** When the ball is snapped, for linemen coming out of their stance. */
+  let snapAt = 0;
+
   const byId = (f: Frame) => new Map(f.players.map((p) => [p.id, p]));
 
   function sample(time: number) {
@@ -1368,6 +1405,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     const arc = Math.sin(Math.PI * u);
     switch (a.kind) {
       case 'throw':
+      case 'windup':
         // Ball at the chest, cocked by the ear with the elbow up and the front shoulder turned to
         // the target, elbow leads through, arm snaps straight at release (u = 0.62), follow through.
         return keyed(u, [
@@ -1470,6 +1508,22 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
           ],
           false,
         );
+      case 'spin':
+        // Ball in tight, low and compact; the turn itself is added when he's drawn.
+        return keyed(u, [
+          [0, { bend: -0.2, lean: -0.05, armL: 0.5, armLx: 0.1, turnL: 1.0, elbowL: 1.6, legL: 0.5, kneeL: 0.9, legR: 0, kneeR: 0.6 }],
+          [0.5, { bend: -0.4, lean: -0.1, armL: 0.7, armLx: 0.05, turnL: 1.3, elbowL: 1.9, legL: 0.1, kneeL: 1.0, legR: 0.6, kneeR: 1.2 }],
+          [1, { bend: -0.2, lean: -0.1, armL: 0.3, armLx: 0.15, turnL: 0.5, elbowL: 1.3, legL: 0.5, kneeL: 0.8, legR: 0.1, kneeR: 0.6 }],
+        ]);
+      case 'hurdle':
+        // Up and over: lead leg thrown high, trail leg folded behind, free arm out for balance.
+        return keyed(u, [
+          [0, { bend: -0.25, lean: -0.05, lift: 0, armL: -0.3, armLx: 0.2, turnL: 0.2, elbowL: 1.2, legL: 0.5, kneeL: 1.0, legR: -0.1, kneeR: 0.9 }],
+          [0.5, { bend: -0.35, lean: -0.1, lift: 1.15, armL: 1.1, armLx: 0.7, turnL: 0, elbowL: 0.5, legL: 1.75, kneeL: 0.5, legR: -0.5, kneeR: 1.9 }],
+          [1, { bend: -0.3, lean: -0.05, lift: 0, armL: 0.2, armLx: 0.3, turnL: 0.3, elbowL: 1.1, legL: 0.6, kneeL: 0.9, legR: 0, kneeR: 1.0 }],
+        ]);
+      case 'stiffArm':
+        return { bend: -0.3, lean: -0.1, twist: -0.3, armL: 0.3 + 1.25 * smooth(0, 0.25, u), armLx: 0.35, turnL: 0.2, elbowL: 1.3 - 1.2 * smooth(0.05, 0.3, u) };
       case 'whiff':
         // Bites on the jab: lunges that way with both arms out, they close on air, then he
         // twists to look back at the runner going past and stumbles on crossed feet.
@@ -1904,7 +1958,8 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
         // A smooth curve through the recorded spots (Catmull-Rom), so a change of direction is a
         // curve rather than a corner, and speed and facing change smoothly too.
         const p0 = behind.get(id) ?? pa;
-        const p3 = frameMaps[Math.min(i + 2, lastIdx)].get(id) ?? pb;
+        // (A live play has no frame after the next one yet: assume he keeps going the same way.)
+        const p3 = session && i + 2 > lastIdx ? { x: 2 * pb.x - pa.x, y: 2 * pb.y - pa.y } : frameMaps[Math.min(i + 2, lastIdx)].get(id) ?? pb;
         const cr = (a0: number, a1: number, a2: number, a3: number) => {
           const c1 = a2 - a0;
           const c2 = 2 * a0 - 5 * a1 + 4 * a2 - a3;
@@ -1994,9 +2049,11 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
         for (const k of Object.keys(target) as (keyof Pose)[]) pose[k] = lerp(pose[k] ?? 0, target[k]!, w);
       }
       // Linemen sit in a three-point stance until the snap, then come up out of it.
-      const set = 1 - smooth(0, 0.25, time);
+      const set = 1 - smooth(snapAt, snapAt + 0.25, time);
       if (set > 0 && LINEMEN.test(pa.slot)) pose = blend(pose, THREE_POINT, set);
       applyPose(c, pose);
+      const spin = mine.find((a) => a.kind === 'spin' && time >= a.t0 && time <= a.t1);
+      if (spin) c.body.rotation.y -= spin.dir * Math.PI * 2 * smooth(0, 1, (time - spin.t0) / (spin.t1 - spin.t0));
       c.upright = { pose, tilt: c.body.quaternion.clone(), yaw: c.root.rotation.y, x: c.root.position.x, z: c.root.position.z, vx, vz: vy, t: time };
       const ringMat = c.ring.material as THREE.MeshBasicMaterial;
       const move = (actionsFor.get(id) ?? []).find((act) => time >= act.t0 && time <= act.t1 && (act.kind === 'swimStuffed' || act.kind === 'bullStuffed' || act.kind === 'swim' || act.kind === 'bull'));
@@ -2040,7 +2097,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     const cur = frames[Math.max(0, Math.min(lastIdx, Math.round(Math.min(time, duration) / dt)))];
     clock.textContent = time < 0 ? `Set… snap in ${(-time).toFixed(1)}s` : post > 0 ? `+${post.toFixed(1)}s after whistle` : `t = ${cur.t.toFixed(2)}s`;
     scrub.value = String(time);
-    resultEl.textContent = time >= duration - 1e-6 ? describe(result!) : '';
+    resultEl.textContent = !session && time >= duration - 1e-6 ? describe(result!) : '';
     playBtn.textContent = live ? '⏸ Pause' : playing ? '⏸ Pause' : '▶ Play';
     const lines = result!.events.filter((e) => e.t <= time + 1e-6).slice(-4);
     logEl.textContent = lines.map((e) => `${e.t.toFixed(2)}s  ${e.text}`).join('\n');
@@ -2423,10 +2480,40 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
       // Both huddles from the sideline, kept in the top half of the screen above the play-call sheet.
       look.set(huddleFocus.x, 0, F.width / 2 + 9);
       pos.set(huddleFocus.x - 1, 11, F.width + 13);
-    } else if (camMode === 'broadcast' && result && isKick(result) && result.kind === 'fieldgoal') {
+    } else if (camMode === 'broadcast' && result && isKick(result) && result.kind === 'fieldgoal' && !liveCam) {
       // From behind the kicker, so you can see whether it splits the posts.
       look.set(F.length + F.endZone, 0, F.width / 2);
       pos.set(result.los - 27, 8, F.width / 2 + 3);
+    } else if (liveCam) {
+      // Steering: always from behind the play, so up on the stick is up the screen.
+      const { facing, wide } = liveCam;
+      // Waiting for a kick: stay with the returner while the ball is up.
+      const returner = liveInfo?.control.def;
+      const on = new THREE.Vector3().copy(facing < 0 && returner?.context === 'returner' && chars.get(returner.id) ? chars.get(returner.id)!.root.position : focus);
+      // ...and far enough back to see where it's coming down.
+      if (facing < 0 && session && liveInfo?.landing) on.x = Math.max(on.x, liveInfo.landing.x - 4);
+      // Keep whoever a person is steering in the picture when the ball gets away from him (covering a kick, a deep throw).
+      if (facing > 0 && session) {
+        const ballX = on.x;
+        for (const side of ['off', 'def'] as const) {
+          const me = chars.get(liveInfo?.control[side]?.id ?? '')?.root.position;
+          if (!me) continue;
+          on.x = Math.min(on.x, Math.max(me.x + 2, result && isKick(result) ? -Infinity : ballX - 12));
+          on.z += (me.z - on.z) * 0.35;
+        }
+        if (liveInfo?.meter) on.x -= 4; // the kicker's run-up
+      }
+      const mid = on.z * 0.65 + (F.width / 2) * 0.35;
+      const up = Math.min(8, Math.max(0, on.y - 2));
+      if (result && isKick(result) && result.kind === 'fieldgoal') {
+        look.set(F.length + F.endZone, 2, F.width / 2);
+        pos.set(result.los - 21, 6.5, F.width / 2);
+      } else {
+        // (A step further back before the snap, to get the wide receivers in.)
+        const back = (wide ? 20 : 14.5) + (liveInfo?.phase === 'set' ? 4 : 0);
+        look.set(on.x + (wide ? 11 : 9) * facing, 0.5 + up * 0.6, mid);
+        pos.set(on.x - back * facing, (wide ? 15 : 10) + up * 0.5, mid);
+      }
     } else {
       switch (camMode) {
         case 'broadcast':
@@ -2462,7 +2549,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     }
     // Test hook: `overlay.lockCamera = true` keeps the camera fixed on its target (for recording clips).
     const locked = (overlay as unknown as { lockCamera?: boolean }).lockCamera;
-    const k = snap || !camInit || locked ? 1 : Math.min(1, realDt * (mode === 'free' ? 1.8 : 3));
+    const k = snap || !camInit || locked ? 1 : Math.min(1, realDt * (mode === 'free' ? 1.8 : liveCam ? 4 : 3));
     camPos.lerp(pos, k);
     camLook.lerp(look, k);
     if (!camInit) {
@@ -2492,12 +2579,247 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     renderer.render(scene, camera);
   }
 
+  // ---------------------------------------------------------------- live play (Couch mode)
+
+  /** Speed of a live play. A touch under real time, so there's time to read it and react. */
+  const LIVE_SPEED = 0.85;
+
+  /** A round (button) or arrow-shaped (player marker) badge that always faces the camera. */
+  function badge(label: string, color: string, arrow: boolean) {
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = 128;
+    const g = cv.getContext('2d')!;
+    g.lineWidth = 8;
+    g.strokeStyle = '#ffffff';
+    g.fillStyle = color;
+    g.beginPath();
+    if (arrow) {
+      g.moveTo(8, 8);
+      g.lineTo(120, 8);
+      g.lineTo(120, 78);
+      g.lineTo(86, 78);
+      g.lineTo(64, 118);
+      g.lineTo(42, 78);
+      g.lineTo(8, 78);
+      g.closePath();
+    } else g.arc(64, 64, 54, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+    g.fillStyle = '#ffffff';
+    g.font = `800 ${[76, 50, 42][Math.min(label.length, 3) - 1]}px system-ui, sans-serif`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(label, 64, arrow ? 46 : 68);
+    const map = new THREE.CanvasTexture(cv);
+    map.colorSpace = THREE.SRGBColorSpace;
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, depthTest: false, depthWrite: false, toneMapped: false, fog: false }));
+    sp.renderOrder = 20;
+    sp.visible = false;
+    scene.add(sp);
+    return sp;
+  }
+  /** A flat shape painted on the turf. */
+  const paint = (geo: THREE.BufferGeometry, color: THREE.ColorRepresentation, opacity: number) => {
+    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide }));
+    m.rotation.x = -Math.PI / 2;
+    m.visible = false;
+    m.renderOrder = 5;
+    scene.add(m);
+    return m;
+  };
+  const v2 = (x: number, y: number) => new THREE.Vector2(x, y);
+  const markers = new Map<LiveSide, { arrow: THREE.Sprite; ring: THREE.Mesh }>();
+  const buttonBadges = new Map<string, THREE.Sprite>();
+  const artLines: THREE.Mesh[] = [];
+  const landingRing = live ? paint(new THREE.RingGeometry(0.75, 1, 32), 0xffe23d, 0.9) : null;
+  const aimArrow = live ? paint(new THREE.ShapeGeometry(new THREE.Shape([v2(1, -0.18), v2(9, -0.18), v2(9, -0.7), v2(11, 0), v2(9, 0.7), v2(9, 0.18), v2(1, 0.18)])), 0xffffff, 0.85) : null;
+  const drop = (o: THREE.Object3D) => {
+    scene.remove(o);
+    disposeTree(o);
+  };
+  function clearLive() {
+    for (const m of markers.values()) {
+      drop(m.arrow);
+      drop(m.ring);
+    }
+    markers.clear();
+    for (const b of buttonBadges.values()) drop(b);
+    buttonBadges.clear();
+    for (const l of artLines.splice(0)) drop(l);
+    if (landingRing) landingRing.visible = false;
+    if (aimArrow) aimArrow.visible = false;
+    meterEl.hidden = true;
+    snapEl.hidden = true;
+  }
+  /** A route painted on the turf as a ribbon. */
+  function ribbon(points: { x: number; y: number }[]) {
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1];
+      const b = points[i];
+      const l = Math.hypot(b.x - a.x, b.y - a.y);
+      if (l < 0.05) continue;
+      const seg = paint(new THREE.PlaneGeometry(l, 0.28), 0xffe23d, 0.85);
+      seg.rotation.z = Math.atan2(-(b.y - a.y), b.x - a.x);
+      seg.position.set((a.x + b.x) / 2, 0.05, (a.y + b.y) / 2);
+      seg.visible = true;
+      artLines.push(seg);
+    }
+  }
+
+  const METER_TEXT = { ready: 'Aim with the left stick, A to start', power: 'A to set the power', accuracy: 'A on the green mark', done: '' };
+  /** Player markers, buttons over the receivers, the landing spot, play art, kick meter and play clock. */
+  function drawLive(s: LiveSession, info: LiveInfo) {
+    for (const side of ['off', 'def'] as const) {
+      const look = s.badges[side];
+      if (!look) continue;
+      let m = markers.get(side);
+      if (!m) markers.set(side, (m = { arrow: badge(look.label, look.color, true), ring: paint(new THREE.RingGeometry(0.62, 0.85, 32), look.color, 0.95) }));
+      const c = chars.get(info.control[side]?.id ?? '');
+      m.arrow.visible = m.ring.visible = !!c;
+      if (!c) continue;
+      const { x, z } = c.root.position;
+      m.ring.position.set(x, 0.06, z);
+      m.arrow.position.set(x, BODY.height + 1.1, z);
+      m.arrow.scale.setScalar(1.1);
+    }
+    const shown = new Set<string>();
+    for (const b of s.buttons(info)) {
+      const c = chars.get(b.id);
+      if (!c) continue;
+      shown.add(b.id);
+      let sp = buttonBadges.get(b.id);
+      if (!sp) buttonBadges.set(b.id, (sp = badge(b.label, b.color, false)));
+      sp.visible = true;
+      sp.position.set(c.root.position.x, BODY.height + 1, c.root.position.z);
+      // Bigger the further off he is, so a deep receiver's button can still be read.
+      sp.scale.setScalar(Math.max(1, camera.position.distanceTo(sp.position) * 0.05));
+    }
+    for (const [id, sp] of buttonBadges) if (!shown.has(id)) sp.visible = false;
+    if (landingRing) {
+      landingRing.visible = !!info.landing;
+      if (info.landing) {
+        landingRing.position.set(info.landing.x, 0.07, info.landing.y);
+        landingRing.scale.setScalar(1 + 0.15 * Math.sin(last / 90));
+      }
+    }
+    const art = s.showArt() && info.phase === 'set' && info.routes.length > 0;
+    if (art && !artLines.length) for (const r of info.routes) ribbon(r.points);
+    else if (!art) for (const l of artLines.splice(0)) drop(l);
+
+    const m = info.meter;
+    meterEl.hidden = !m;
+    if (aimArrow) {
+      aimArrow.visible = !!m;
+      if (m) {
+        aimArrow.position.set(frames[0].ball.x, 0.07, frames[0].ball.y);
+        aimArrow.rotation.z = -m.aim;
+      }
+    }
+    if (m) {
+      const part = (c: string) => meterEl.querySelector<HTMLElement>('.' + c)!;
+      part('bar').style.left = `${m.value * 100}%`;
+      part('power').hidden = m.power === undefined;
+      part('power').style.left = `${(m.power ?? 0) * 100}%`;
+      meterEl.querySelector('span')!.textContent = METER_TEXT[m.phase];
+    }
+
+    // The play clock, once it's nearly out.
+    snapEl.hidden = info.playClock === undefined || info.playClock >= 10;
+    if (!snapEl.hidden) snapEl.textContent = `Snap it! ${Math.ceil(info.playClock!)}`;
+  }
+
+  /** Which way the camera looks: downfield behind the offense, or from behind a returner a person is steering. */
+  function liveFacing(info: LiveInfo): 1 | -1 {
+    const kicking = result && isKick(result) && result.kind !== 'fieldgoal';
+    return kicking && info.control.def && !(info.control.off && info.phase === 'set') ? -1 : 1;
+  }
+
+  /** Show what the sim has so far. */
+  function loadSnapshot(r: Recorded) {
+    result = r;
+    frames = r.frames!;
+    lastIdx = frames.length - 1;
+    duration = frames[lastIdx].t;
+    // Only the newest frames need indexing.
+    frameMaps.length = Math.min(frameMaps.length, Math.max(0, lastIdx - 1));
+    for (let i = frameMaps.length; i <= lastIdx; i++) frameMaps.push(byId(frames[i]));
+    const had = [plan.clashes.length, plan.puffs.length, plan.ragdolls.size];
+    plan = choreograph(r);
+    actionsFor = new Map();
+    for (const a of plan.actions) actionsFor.set(a.id, [...(actionsFor.get(a.id) ?? []), a]);
+    if (plan.clashes.length !== had[0]) buildClashes();
+    if (plan.puffs.length !== had[1]) buildPuffs();
+    if (plan.ragdolls.size !== had[2]) buildDizzy();
+    liveCues = soundsOf(r);
+  }
+
+  const soundsOf = (r: Recorded) => {
+    snapAt = isKick(r) ? 0 : (r.events.find((e) => e.text === 'Snap')?.t ?? Infinity);
+    return buildCues(plan, duration).map((c) => (c.kind === 'snap' ? { ...c, t: snapAt + 0.02 } : c));
+  };
+  // The plan is worked out again every tick, so each sound is ticked off as it's played. One the
+  // plan only just found out about plays right away.
+  let liveCues: ReturnType<typeof buildCues> = [];
+  let heard = new Set<string>();
+  const soundKey = (c: { kind: string; t: number }) => `${c.kind}${Math.round(c.t * 3)}`;
+  function playDue() {
+    const due = liveCues.filter((c) => c.t <= t && c.kind !== 'whistle' && c.kind !== 'cheer' && !heard.has(soundKey(c)));
+    for (const c of due) heard.add(soundKey(c));
+    audio.setCues(due.filter((c) => c.t > t - 0.6).map((c) => ({ ...c, t: 1 })));
+    audio.advance(0.5, 1);
+  }
+
+  function stepLive(realDt: number) {
+    const s = session!;
+    let info = s.play.info();
+    s.poll(info, liveFacing(info));
+    liveAcc += realDt * LIVE_SPEED;
+    let ticked = false;
+    while (liveAcc >= dt && !s.play.result) {
+      s.play.tick(s.inputs(info, liveFacing(info)));
+      info = s.play.info();
+      liveAcc -= dt;
+      ticked = true;
+    }
+    if (ticked) loadSnapshot(s.play.result ?? s.play.snapshot());
+    t = Math.max(t, Math.min(duration, duration - dt + liveAcc));
+    liveInfo = info;
+    const facing = liveFacing(info);
+    // Turning round to the returner's side is a cut, not a swoop over the field.
+    if (liveCam && liveCam.facing !== facing) camInit = false;
+    liveCam = { facing, wide: s.wide() };
+    playDue();
+    if (!s.play.result) return;
+    // The whistle: from here it runs on like a recorded play.
+    session = null;
+    total = plan.total;
+    playing = true;
+    audio.setCues(liveCues.filter((c) => c.t > t && !heard.has(soundKey(c))));
+    clearLive();
+    s.onResult(s.play.result);
+  }
+
+  function runLive(s: LiveSession, desc: (r: Recorded) => string, o: LivePlayOptions = {}) {
+    clearLive();
+    liveInfo = s.play.info();
+    heard = new Set();
+    liveCues = [];
+    liveAcc = 0;
+    session = s;
+    const first = s.play.snapshot();
+    snapAt = isKick(first) ? 0 : Infinity;
+    run(first, desc, o);
+    liveCam = { facing: liveFacing(liveInfo), wide: s.wide() };
+  }
+
   let gamePaused = false;
   function loop(now: number) {
     // The first frame's timestamp can be a hair older than `last`; time never runs backwards.
     const realDt = Math.max(0, Math.min(0.1, (now - last) / 1000));
     last = now;
-    if (mode === 'play' && playing && !gamePaused) {
+    if (mode === 'play' && session) {
+      if (!gamePaused) stepLive(realDt);
+    } else if (mode === 'play' && playing && !gamePaused) {
       const prevT = t;
       t += realDt * Number(speedSel.value);
       audio.advance(prevT, Math.min(t, total));
@@ -2506,9 +2828,10 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
         playing = false;
       }
     }
-    const animDt = gamePaused ? 0 : mode === 'free' ? realDt : playing ? realDt * Number(speedSel.value) : 0;
+    const animDt = gamePaused ? 0 : mode === 'free' || session ? realDt : playing ? realDt * Number(speedSel.value) : 0;
+    if (session && mode === 'play' && liveInfo) drawLive(session, liveInfo);
     render(animDt, false, realDt);
-    if (!gamePaused && mode === 'play' && t >= total && !doneFired) {
+    if (!gamePaused && mode === 'play' && !session && t >= total && !doneFired) {
       doneFired = true;
       playOpts.onDone?.();
     }
@@ -2521,7 +2844,8 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   function startSnap() {
     mode = 'play';
     // Everyone stands set at the line for a moment before the ball is snapped.
-    t = -PRE_SNAP;
+    // (In a live play they stand there until a person snaps it.)
+    t = session ? 0 : -PRE_SNAP;
     playing = true;
     doneFired = false;
     setLines(losX(), playOpts.firstDownX);
@@ -2535,6 +2859,9 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   }
 
   function huddle(spec: HuddleSpec, instant = false) {
+    session = null;
+    liveCam = null;
+    clearLive();
     const prev = new Map([...chars].map(([id, c]) => [id, { x: c.root.position.x, z: c.root.position.z, heading: c.root.rotation.y, pose: currentPose(c), team: teamOf(id) }]));
     const mirror = (x: number, z: number) => (spec.flip ? { x: F.length - x, z: F.width - z } : { x, z });
     // Old players by team, in order, so a team's new lineup can start where its old one stood.
@@ -2620,6 +2947,11 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
 
   function run(r: Recorded, desc: (r: Recorded) => string, o: LivePlayOptions = {}) {
     if (!r.frames?.length) throw new Error('This play has no recorded frames.');
+    if (!session) {
+      liveCam = null;
+      snapAt = 0;
+    }
+    overlay.classList.toggle('steer', !!session);
     result = r;
     describe = desc;
     playOpts = o;
@@ -2716,6 +3048,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   const api: GameView = {
     huddle,
     run,
+    runLive,
     setPaused(p: boolean) {
       gamePaused = p;
     },

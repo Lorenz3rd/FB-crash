@@ -12,6 +12,7 @@
 import type { Frame, FramePlayer, PlayEvent } from './engine';
 import { Rng } from './rng';
 import { ALL_DEF_SLOTS, ALL_OFF_SLOTS, AnyDefSlot, AnyOffSlot, DefenseLineup, fieldFor, GameMode, isOffensiveLine, OffenseLineup, PlayerDef, Stats } from './types';
+import { idleInput, KickMeter, LiveContext, LiveCue, LiveInfo, LiveInput, LivePlay, LiveSide, RunMove, TackleMove } from './live';
 import { add, clamp, clampLen, dist, len, norm, scale, sub, Vec, vec } from './vec';
 
 export type KickType = 'kickoff' | 'punt' | 'fieldgoal';
@@ -40,6 +41,8 @@ export interface KickResult {
   events: PlayEvent[];
   credits: { kicker: AnyOffSlot; holder?: AnyOffSlot; returner?: AnyDefSlot; tackler?: AnyOffSlot; blocker?: AnyDefSlot };
   frames?: Frame[];
+  /** Live kicks only: moves made by the controlled players, for the 3D view. */
+  cues?: LiveCue[];
 }
 
 export interface KickOptions {
@@ -48,6 +51,8 @@ export interface KickOptions {
   lineOfScrimmage?: number;
   mode?: GameMode;
   record?: boolean;
+  /** Sides with a player steered by a person (see live.ts). Drive the kick with startLiveKick(). */
+  live?: Partial<Record<LiveSide, boolean>>;
 }
 
 const DT = 0.05;
@@ -134,7 +139,45 @@ interface Man {
 const topSpeed = (s: Stats) => 7 + p01(s.speed) * 5;
 const accel = (s: Stats) => 9 + p01(s.speed * 0.6 + s.agility * 0.4) * 9;
 
-class KickSim {
+// ---- Live control (a person kicking, covering or returning)
+/** Seconds the kick meter takes to fill, and to come back to the accuracy mark. */
+const METER_UP = 0.95;
+const METER_DOWN = 0.95;
+/** Where on the way back the accuracy mark is, and how far off it a press can be before it's a shank. */
+export const METER_MARK = 0.12;
+/** Furthest a kick can be aimed to either side (radians). */
+const MAX_AIM = 0.42;
+/** Share of top speed without the sprint button. */
+const JOG = 0.82;
+/** Chance each move adds to getting away from a tackler, how long it stays on, and what it costs in speed. */
+const RETURN_MOVE: Record<RunMove, { bonus: number; time: number; keep: number }> = {
+  juke: { bonus: 0.34, time: 0.45, keep: 0.75 },
+  spin: { bonus: 0.3, time: 0.5, keep: 0.72 },
+  deadLeg: { bonus: 0.26, time: 0.4, keep: 0.3 },
+  truck: { bonus: 0.2, time: 0.55, keep: 0.95 },
+  stiffArm: { bonus: 0.24, time: 0.7, keep: 0.93 },
+  hurdle: { bonus: 0.16, time: 0.55, keep: 1 },
+};
+/** What each tackle move adds to the chance of bringing him down, extra reach, lunge speed and recovery if he misses. */
+const COVER_TACKLE: Record<TackleMove, { bonus: number; reach: number; time: number; boost: number; miss: number }> = {
+  wrap: { bonus: 0.16, reach: 0.1, time: 0.5, boost: 0.85, miss: 0 },
+  strip: { bonus: -0.1, reach: 0, time: 0.4, boost: 1, miss: 0.2 },
+  hit: { bonus: 0.18, reach: 0.3, time: 0.3, boost: 1.2, miss: 0.55 },
+  cut: { bonus: 0.12, reach: 0.7, time: 0.3, boost: 1.15, miss: 0.75 },
+  dive: { bonus: 0.04, reach: 1, time: 0.35, boost: 1.3, miss: 0.9 },
+};
+
+interface Steered {
+  side: LiveSide;
+  man: Man;
+  input: LiveInput;
+  touched: boolean;
+  run: { kind: RunMove; until: number; dir: number; from: number } | null;
+  tackle: { kind: TackleMove; until: number; aim: Vec } | null;
+  readyAt: number;
+}
+
+class KickSim implements LivePlay<KickResult> {
   private readonly rng: Rng;
   private readonly field;
   private readonly men: Man[] = [];
@@ -153,6 +196,14 @@ class KickSim {
   private carrier: Man | null = null;
   private runDir = vec(-1, 0);
   private runUntil = 0;
+  result: KickResult | null = null;
+  private readonly live: Partial<Record<LiveSide, Steered>> = {};
+  private readonly cues: LiveCue[] = [];
+  private meter: KickMeter | null = null;
+  private playing: Generator<void, KickResult> | null = null;
+  private landing: Vec | null = null;
+  private fairCatch = false;
+  private gaveUp: string | null = null;
 
   constructor(
     private readonly type: KickType,
@@ -174,6 +225,12 @@ class KickSim {
     const returnerSlot = pickReturner(defense);
     this.returner = this.def.find((m) => m.slot === returnerSlot)!;
     this.lineUp();
+    const steer = (side: LiveSide, m: Man): Steered => ({ side, man: m, input: idleInput(), touched: false, run: null, tackle: null, readyAt: 0 });
+    if (opts.live?.off) {
+      this.live.off = steer('off', this.kicker);
+      this.meter = { phase: 'ready', value: 0, aim: 0 };
+    }
+    if (opts.live?.def) this.live.def = steer('def', this.returner);
   }
 
   // ---------------------------------------------------------------- formations
@@ -244,6 +301,8 @@ class KickSim {
 
   /** Move toward a point, slowing down to stop on it when `stop` is set. */
   private go(m: Man, to: Vec, share = 1, stop = false) {
+    const own = this.steering(m);
+    if (own) return this.goLive(m, own);
     if (this.t < m.stunnedUntil) share *= 0.15;
     const d = sub(to, m.pos);
     const far = len(d);
@@ -303,6 +362,7 @@ class KickSim {
       }
   }
   private kicked = false;
+  private kickT = 0;
 
   private finish(outcome: KickOutcomeKind, r: Partial<KickResult> & { clock: number }): KickResult {
     return {
@@ -320,6 +380,7 @@ class KickSim {
       duration: Math.round(this.t * 100) / 100,
       events: this.events,
       frames: this.opts.record ? this.frames : undefined,
+      ...(this.opts.live ? { cues: this.cues } : {}),
       ...r,
       credits: { kicker: this.kicker.slot as AnyOffSlot, holder: this.holder?.slot as AnyOffSlot | undefined, ...r.credits },
       clock: Math.max(0, Math.round(r.clock)),
@@ -327,12 +388,13 @@ class KickSim {
   }
 
   /** Let a loose ball come to rest, for the replay. The play is already over. */
-  private settle(maxTime: number) {
+  private *settle(maxTime: number): Generator<void> {
     const until = this.t + maxTime;
     while (this.t < until && (this.ballVel.x || this.ballVel.y || this.ballVel.z || this.ball.z > BALL_R)) {
       this.flyBall();
       for (const m of this.men) this.go(m, m.pos, 0, true);
       this.step();
+      yield;
     }
   }
 
@@ -355,12 +417,22 @@ class KickSim {
   // ---------------------------------------------------------------- the plays
 
   run(): KickResult {
+    const play = this.play();
+    for (;;) {
+      const next = play.next();
+      if (next.done) return next.value;
+    }
+  }
+
+  /** The whole kick, pausing after every tick. */
+  private *play(): Generator<void, KickResult> {
     this.record();
-    return this.type === 'fieldgoal' ? this.fieldGoal() : this.fieldKick();
+    if (this.opts.live) yield* this.awaitKick();
+    return yield* this.type === 'fieldgoal' ? this.fieldGoal() : this.fieldKick();
   }
 
   /** Snap the ball back to a spot, waiting `flight` seconds. */
-  private snapTo(to: Vec, z: number, flight: number) {
+  private *snapTo(to: Vec, z: number, flight: number): Generator<void> {
     this.log(`${this.snapper!.slot} snaps it back`);
     const from = { ...this.ball };
     const steps = Math.round(flight / DT);
@@ -369,16 +441,17 @@ class KickSim {
       this.ball = { x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k, z: BALL_R + (z - BALL_R) * k + Math.sin(Math.PI * k) * 0.8 };
       this.holdLine();
       this.step();
+      yield;
     }
   }
 
-  private fieldGoal(): KickResult {
+  private *fieldGoal(): Generator<void, KickResult> {
     const mid = this.field.center;
     const distance = Math.round(fieldGoalDistance(this.los, this.opts.mode));
     const exact = fieldGoalDistance(this.los, this.opts.mode);
     const spot = vec(this.los - HOLD_DEPTH, mid);
     this.log(`${this.kicker.slot} lines up a ${distance}-yard field goal`);
-    this.snapTo(spot, BALL_R, 0.45);
+    yield* this.snapTo(spot, BALL_R, 0.45);
     const plant = vec(spot.x - 0.45, mid - 0.35);
     const start = this.kicker.pos;
     for (let i = 1; i <= 15; i++) {
@@ -386,14 +459,17 @@ class KickSim {
       const k = Math.max(0, (i - 4) / 11);
       this.kicker.pos = add(start, scale(sub(plant, start), k * k));
       this.step();
+      yield;
     }
     const kickT = this.t;
     this.kicked = true;
+    this.kickT = kickT;
     this.log(`${this.kicker.slot} kicks`);
 
     // Strength: how far it carries. Agility: how straight it goes.
-    const carry = Math.min(kickRange('fieldgoal', this.kicker.s) + this.rng.normal(0, RANGE_SD), exact * 1.25 + 4) + OVER_BAR;
-    const angle = this.rng.normal(0, kickSpread(this.kicker.s));
+    const own = this.meterKick();
+    const carry = Math.min(kickRange('fieldgoal', this.kicker.s) * own.power + this.rng.normal(0, RANGE_SD * own.luck), exact * 1.25 + 4) + OVER_BAR;
+    const angle = own.angle + this.rng.normal(0, kickSpread(this.kicker.s) * own.luck);
     const hang = 1.5 + carry * 0.024;
     this.launch(spot, vec(spot.x + Math.cos(angle) * carry, mid + Math.sin(angle) * carry), hang, BALL_R);
 
@@ -431,23 +507,25 @@ class KickSim {
         decided = this.t + DT;
       }
       this.step();
+      yield;
     }
-    this.settle(1.6);
+    yield* this.settle(1.6);
     return this.finish(outcome, { clock: decided, kickT, distance, endX: Math.round(spot.x * 10) / 10, credits: { kicker: this.kicker.slot as AnyOffSlot, blocker: blocker?.slot as AnyDefSlot | undefined } });
   }
 
-  private fieldKick(): KickResult {
+  private *fieldKick(): Generator<void, KickResult> {
     const punt = this.type === 'punt';
     const { length, width, center } = this.field;
     let from: Vec;
     if (punt) {
-      this.snapTo(vec(this.kicker.pos.x, this.kicker.pos.y), 1, 0.6);
+      yield* this.snapTo(vec(this.kicker.pos.x, this.kicker.pos.y), 1, 0.6);
       this.carrier = this.kicker;
       const start = this.kicker.pos;
       for (let i = 1; i <= 18; i++) {
         this.holdLine();
         this.kicker.pos = add(start, vec((i / 18) ** 2 * 2, 0));
         this.step();
+        yield;
       }
       from = add(this.kicker.pos, vec(0.6, 0));
     } else {
@@ -458,24 +536,29 @@ class KickSim {
         const k = Math.max(0, (i - 6) / 18);
         this.kicker.pos = add(start, scale(sub(plant, start), k * k));
         this.step();
+        yield;
       }
     }
     const kickT = this.t;
     this.kicked = true;
+    this.kickT = kickT;
     for (const m of this.men) m.engaged = null;
     // Up front, the rush peels off and the kicking team gets away from its blocks.
     for (const m of this.off) m.freeUntil = this.t + this.rng.range(0.6, 1.2);
 
     // Strength: how far. Agility: how close to the aimed spot, both long/short and left/right.
     const range = kickRange(this.type, this.kicker.s) + (punt ? this.los - from.x : 0);
-    const wanted = punt ? Math.min(range, length - 10 - from.x) : range;
-    const carry = Math.max(8, wanted + this.rng.normal(0, 7 - 5 * p01(this.kicker.s.agility)));
+    const own = this.meterKick();
+    const wanted = this.live.off ? range * own.power : punt ? Math.min(range, length - 10 - from.x) : range;
+    const carry = Math.max(8, wanted + this.rng.normal(0, (7 - 5 * p01(this.kicker.s.agility)) * own.luck));
     const side = this.rng.chance(0.5) ? 1 : -1;
     const aim = Math.atan2(side * (width / 2) * 0.45, Math.max(20, wanted));
-    const angle = aim + this.rng.normal(0, kickSpread(this.kicker.s));
+    const angle = (this.live.off ? own.angle : aim) + this.rng.normal(0, kickSpread(this.kicker.s) * own.luck);
     const landing = add(from, scale(vec(Math.cos(angle), Math.sin(angle)), carry));
     const hang = 2.6 + 0.9 * p01(this.kicker.s.strength) + this.rng.range(-0.15, 0.15);
     this.launch(from, landing, hang, punt ? 0.8 : BALL_R);
+    this.landing = landing;
+    if (this.live.off) this.switchCoverage(this.live.off);
     this.log(`${this.kicker.slot} ${punt ? 'punts' : 'kicks off'}`);
 
     const deep = landing.x > (punt ? length - 5 : length + 4);
@@ -485,30 +568,32 @@ class KickSim {
 
     // ---- the ball in the air, then bouncing if nobody gets to it
     while (!this.carrier) {
+      this.commands();
       const wasDown = this.flyBall();
       bounced ||= wasDown;
       const ball = vec(this.ball.x, this.ball.y);
       const reacting = this.t - kickT > 0.3;
       // Leave a deep ball alone and hope for a touchback; a bouncing punt is too risky to touch.
-      const leave = deep || (punt && bounced);
+      const leave = (deep || (punt && bounced)) && !this.steering(this.returner);
       if (reacting && !leave) this.go(this.returner, bounced ? ball : landing, 1, true);
       else this.go(this.returner, this.returner.pos, 0, true);
       this.cover(bounced ? ball : landing, true);
       this.block(landing);
       this.step();
+      yield;
 
       const outside = this.ball.y < 0 || this.ball.y > width;
       if (bounced && this.ball.x >= length && (punt || deep || outside)) {
         this.log('Into the end zone: touchback');
         const clock = punt ? this.t : 0;
-        this.settle(1.4);
+        yield* this.settle(1.4);
         return this.finish('touchback', { ...base(), clock, distance: Math.round(length - this.los), endX: length });
       }
       if (outside && (bounced || this.ball.z < 3)) {
         this.log('Kick goes out of bounds');
         const x = clamp(this.ball.x, 1, length - 1);
         const clock = punt ? this.t : 0;
-        this.settle(1.2);
+        yield* this.settle(1.2);
         return this.finish('outOfBounds', { ...base(), clock, distance: Math.round(x - this.los), endX: Math.round(x * 10) / 10 });
       }
       if (!leave && this.ball.z < 1.7 && this.ballVel.z <= 0.5 && dist(this.returner.pos, ball) < 1.4) this.carrier = this.returner;
@@ -519,7 +604,7 @@ class KickSim {
           const x = clamp(this.ball.x, 1, length - 1);
           const clock = this.t;
           this.ballVel = { x: 0, y: 0, z: Math.min(0, this.ballVel.z) };
-          this.settle(0.6);
+          yield* this.settle(0.6);
           return this.finish('downed', { ...base(), clock, distance: Math.round(x - this.los), endX: Math.round(x * 10) / 10 });
         }
       }
@@ -533,18 +618,21 @@ class KickSim {
     const credits = { kicker, returner: ret.slot as AnyDefSlot };
     const clock = () => (punt ? this.t : this.t - caughtT);
     this.record0();
-    if (punt && this.off.some((m) => dist(m.pos, ret.pos) < 4.5)) {
+    this.landing = null;
+    if (this.live.def ? this.fairCatch : punt && this.off.some((m) => dist(m.pos, ret.pos) < 4.5)) {
       this.log(`${ret.slot} calls for a fair catch`);
       return this.finish('fairCatch', { ...base(), credits, clock: clock(), distance, endX: Math.round(ret.pos.x * 10) / 10 });
     }
     this.log(`${ret.slot} fields the kick`);
 
     while (this.t - caughtT < 20) {
+      this.commands();
       this.carry();
       this.cover(ret.pos, false);
       this.block(ret.pos);
       this.unlock();
       this.step();
+      yield;
       const x = ret.pos.x;
       const done = (extra: Partial<KickResult> = {}) => {
         // Caught in his own end zone and never got out: a touchback.
@@ -559,16 +647,21 @@ class KickSim {
         this.log(`${ret.slot} pushed out of bounds`);
         return done();
       }
+      if (this.gaveUp) {
+        this.log(`${ret.slot} ${this.gaveUp}`);
+        return done();
+      }
       for (const m of this.off) {
-        if (m.engaged || this.t < m.stunnedUntil || dist(m.pos, ret.pos) > 1.35) continue;
+        const edge = this.liveEdge(ret, m);
+        if (m.engaged || this.t < m.stunnedUntil || dist(m.pos, ret.pos) > 1.35 + edge.reach) continue;
         const slip = ret.s.agility * 0.6 + ret.s.strength * 0.4;
-        if (this.rng.chance(clamp(0.72 + (m.s.tackle - slip) / 180, 0.35, 0.93))) {
+        if (this.rng.chance(clamp(0.72 + (m.s.tackle - slip) / 180, 0.35, 0.93) + edge.odds)) {
           this.log(`${ret.slot} tackled by ${m.slot}`);
           return done({ credits: { ...credits, tackler: m.slot as AnyOffSlot } });
         }
         this.log(`${ret.slot} jukes ${m.slot}`);
         m.stunnedUntil = this.t + 1;
-        ret.vel = scale(ret.vel, 0.75);
+        if (!this.live.def) ret.vel = scale(ret.vel, 0.75);
       }
     }
     this.log('Whistle (play ran too long)');
@@ -643,6 +736,8 @@ class KickSim {
   /** The returner picks the heading with the most room, then sticks with it briefly. */
   private carry() {
     const r = this.returner;
+    const own = this.steering(r);
+    if (own) return this.goLive(r, own);
     if (this.t >= this.runUntil) {
       let top = -Infinity;
       for (let k = -4; k <= 4; k++) {
@@ -668,9 +763,178 @@ class KickSim {
     }
     this.go(r, add(r.pos, scale(this.runDir, 5)), 0.95);
   }
+
+  // ---------------------------------------------------------------- live control
+
+  /** Set when a person is steering this player right now (not idle since he got him, not asking for help). */
+  private steering(m: Man): Steered | null {
+    const h = this.live[m.side];
+    if (!h || h.man !== m || !h.touched || h.input.assist || (m === this.kicker && !this.kicked)) return null;
+    // A kick lying dead on the turf has to be picked up: he goes and gets it himself.
+    if (this.kicked && !this.carrier && m === this.returner && this.ball.z <= BALL_R && !this.ballVel.x && !this.ballVel.y) return null;
+    return h;
+  }
+
+  private goLive(m: Man, h: Steered) {
+    const dazed = this.t < m.stunnedUntil ? 0.15 : 1;
+    let want = scale(clampLen(h.input.move, 1), topSpeed(m.s) * (h.input.sprint ? 1 : h.input.strafe ? 0.55 : JOG) * dazed);
+    const lunge = h.tackle && COVER_TACKLE[h.tackle.kind];
+    if (h.tackle && lunge && lunge.boost > 1) want = scale(h.tackle.aim, topSpeed(m.s) * lunge.boost);
+    if (!(h.run && this.t < h.run.from + 0.2)) m.vel = add(m.vel, clampLen(sub(want, m.vel), accel(m.s) * DT * 2));
+    m.pos = add(m.pos, scale(m.vel, DT));
+  }
+
+  /** Before the kick: a person aims and works the meter; otherwise the kicker just gets set. */
+  private *awaitKick(): Generator<void> {
+    const h = this.live.off;
+    const m = this.meter;
+    let waited = 0;
+    if (!h || !m) {
+      for (; waited < 1.2; waited += DT) yield;
+      return;
+    }
+    while (m.phase !== 'done') {
+      const pressed = h.input.commands.some((c) => c.k === 'kick');
+      if (m.phase === 'ready') {
+        m.aim = clamp(m.aim + h.input.move.y * 0.45 * DT, -MAX_AIM, MAX_AIM);
+        if (pressed) m.phase = 'power';
+      } else if (m.phase === 'power') {
+        m.value = Math.min(1, m.value + DT / METER_UP);
+        if (pressed || m.value >= 1) {
+          m.power = m.value;
+          m.phase = 'accuracy';
+        }
+      } else {
+        m.value -= DT / METER_DOWN;
+        if (pressed || m.value <= 0) {
+          m.value = Math.max(0, m.value);
+          m.phase = 'done';
+        }
+      }
+      yield;
+    }
+  }
+
+  /** How the meter came out: share of full range, direction, and how much luck is left in it. */
+  private meterKick(): { power: number; angle: number; luck: number } {
+    const m = this.meter;
+    if (!m) return { power: 1, angle: 0, luck: 1 };
+    // Off the mark it hooks (late) or slices (early), less for an agile kicker.
+    const miss = m.value - METER_MARK;
+    const off = Math.abs(miss) < 0.04 ? 0 : miss;
+    return { power: 0.45 + 0.55 * (m.power ?? 0), angle: m.aim + clamp(off * (1.5 - 0.9 * p01(this.kicker.s.agility)), -0.35, 0.35), luck: 0.3 };
+  }
+
+  private switchCoverage(h: Steered) {
+    const to = this.carrier?.pos ?? this.landing ?? vec(this.ball.x, this.ball.y);
+    const list = this.off.filter((m) => m !== h.man && m !== this.kicker && this.t >= m.stunnedUntil);
+    if (!list.length) return;
+    h.man = best(list, (m) => -dist(m.pos, to) - (m.engaged ? 6 : 0));
+    Object.assign(h, { touched: false, run: null, tackle: null, readyAt: this.t });
+  }
+
+  private commands() {
+    for (const h of [this.live.off, this.live.def]) {
+      if (!h) continue;
+      if (h.tackle && this.t >= h.tackle.until) {
+        const { miss } = COVER_TACKLE[h.tackle.kind];
+        if (miss) {
+          h.man.stunnedUntil = this.t + miss;
+          this.cue(h.man, 'whiff');
+        }
+        h.tackle = null;
+      }
+      for (const c of h.input.commands) {
+        if (c.k === 'switch' && h.side === 'off') this.switchCoverage(h);
+        else if (c.k === 'fairCatch' && h.side === 'def' && !this.carrier) this.fairCatch = true;
+        else if ((c.k === 'slide' || c.k === 'dive') && h.man === this.carrier) this.gaveUp = h.man.pos.x >= this.field.length ? 'takes a knee' : c.k === 'dive' ? 'dives forward' : 'slides';
+        else if (c.k === 'run' && h.man === this.carrier && this.t >= h.readyAt) {
+          const move = RETURN_MOVE[c.move];
+          const dir = c.dir ?? 1;
+          h.run = { kind: c.move, from: this.t, until: this.t + move.time, dir };
+          h.readyAt = h.run.until + 0.45;
+          h.man.vel = scale(h.man.vel, move.keep);
+          if (c.move === 'juke' || c.move === 'spin') h.man.vel = add(h.man.vel, vec(0, dir * (c.move === 'juke' ? 5 : 2.5)));
+          h.man.vel = clampLen(h.man.vel, topSpeed(h.man.s));
+          this.cue(h.man, c.move, dir);
+        } else if (c.k === 'tackle' && h.side === 'off' && this.carrier && !h.man.engaged && this.t >= h.readyAt && this.t >= h.man.stunnedUntil) {
+          const t = COVER_TACKLE[c.move];
+          const to = sub(add(this.carrier.pos, scale(this.carrier.vel, 0.2)), h.man.pos);
+          const aim = len(to) < 5 || len(h.input.move) < 0.3 ? norm(to) : norm(h.input.move);
+          h.tackle = { kind: c.move, until: this.t + t.time, aim };
+          h.readyAt = this.t + t.time + 0.35;
+          if (t.boost > 1) h.man.vel = scale(aim, topSpeed(h.man.s) * t.boost);
+          if (t.miss > 0.5) this.cue(h.man, 'lunge');
+        }
+      }
+    }
+  }
+
+  /** What the two people's moves do to one tackle attempt: extra reach, and the change in its odds. */
+  private liveEdge(ret: Man, m: Man): { reach: number; odds: number } {
+    let reach = 0;
+    let odds = 0;
+    const back = this.live.def;
+    if (back && back.man === ret && back.run && this.t < back.run.until) odds -= RETURN_MOVE[back.run.kind].bonus;
+    if (back?.input.protect) odds += 0.08;
+    const cover = this.live.off;
+    if (cover && cover.man === m && cover.tackle) {
+      reach = COVER_TACKLE[cover.tackle.kind].reach;
+      odds += COVER_TACKLE[cover.tackle.kind].bonus;
+    }
+    return { reach, odds };
+  }
+
+  private cue(m: Man, kind: LiveCue['kind'], dir = 1) {
+    this.cues.push({ t: Math.round(this.t * 1000) / 1000, slot: m.slot, kind, dir });
+  }
+
+  tick(inputs: Partial<Record<LiveSide, LiveInput>>): void {
+    if (this.result) return;
+    for (const side of ['off', 'def'] as const) {
+      const h = this.live[side];
+      if (!h) continue;
+      h.input = inputs[side] ?? idleInput();
+      if (len(h.input.move) > 0.2 && (this.kicked || side === 'def')) h.touched = true;
+    }
+    this.playing ??= this.play();
+    const next = this.playing.next();
+    if (next.done) this.result = next.value;
+  }
+
+  /** The play so far; the outcome only means something once it's over. */
+  snapshot(): KickResult {
+    return this.result ?? this.finish('returned', { clock: this.t, kickT: this.kicked ? this.kickT : Infinity });
+  }
+
+  info(): LiveInfo {
+    const control: LiveInfo['control'] = {};
+    const { off, def } = this.live;
+    const context = (h: Steered): LiveContext => {
+      if (h.side === 'off') return this.kicked ? (h.man.engaged ? 'engaged' : 'pursuit') : this.meter!.phase === 'done' ? 'wait' : 'kicker';
+      return this.carrier === h.man ? 'runner' : 'returner';
+    };
+    if (off && !(this.type === 'fieldgoal' && this.kicked)) control.off = { id: off.man.id, context: context(off) };
+    if (def && this.type !== 'fieldgoal') control.def = { id: def.man.id, context: context(def) };
+    return {
+      phase: this.result ? 'over' : this.kicked ? 'play' : 'set',
+      control,
+      receivers: [],
+      routes: [],
+      landing: this.kicked && !this.carrier && this.landing ? { ...this.landing } : undefined,
+      meter: this.kicked ? undefined : (this.meter ?? undefined),
+    };
+  }
 }
 
 /** Simulate one kick. `offense` is the kicking team's offensive lineup, `defense` the other team's defensive one. */
 export function simulateKick(type: KickType, offense: OffenseLineup, defense: DefenseLineup, opts: KickOptions): KickResult {
   return new KickSim(type, offense, defense, opts).run();
+}
+
+/** Start a kick that is simulated as it's watched, with people steering a player on the `live` sides. */
+export function startLiveKick(type: KickType, offense: OffenseLineup, defense: DefenseLineup, opts: KickOptions & { live: Partial<Record<LiveSide, boolean>> }): LivePlay<KickResult> {
+  const sim = new KickSim(type, offense, defense, { ...opts, record: true });
+  sim.tick({}); // everyone in place, so there's something to show
+  return sim;
 }

@@ -16,8 +16,35 @@
     <p class="tag">Football for 7 v 7 or 11 v 11</p>
     <button class="big primary" data-go="gamemenu" data-type="exhibition">🏈 Exhibition</button>
     <button class="big" data-go="gamemenu" data-type="quick">⚡ Quick Crash</button>
+    <button class="big" data-go="couch">🎮 Couch (Xbox controllers)</button>
     <a class="big button" href="h2h.html">📱 Head-To-Head</a>
     <a class="big button" href="dev.html">🛠 Developer</a>
+  </div>
+</section>
+
+<!-- Couch mode: Xbox controllers on this PC, no phones. Exhibition rules; web/game.ts drives it -->
+<section class="screen" id="couch" hidden>
+  <div class="menu">
+    <h2 class="menu-title">🎮 Couch</h2>
+    <p class="tag">Plug in or pair Xbox controllers, then press any button on each one to join. D-pad or left stick moves, A picks, B goes back.</p>
+    <div class="tabs" id="couch-players">
+      <button data-players="1" class="active">1 Player vs CPU</button>
+      <button data-players="2">2 Players</button>
+    </div>
+    <div class="couch-pads">
+      <div id="couch-p1" class="couch-pad"></div>
+      <div id="couch-p2" class="couch-pad"></div>
+    </div>
+    <div class="tabs" id="couch-mode">
+      <button data-mode="7v7" class="active">7 v 7</button>
+      <button data-mode="11v11">11 v 11</button>
+    </div>
+    <label class="qlen">Quarter length
+      <select id="couch-qlen"></select>
+    </label>
+    <p class="tag" id="couch-warn"></p>
+    <button class="big primary" id="couch-start">▶ Start game</button>
+    <button class="back" data-go="home">← Back</button>
   </div>
 </section>
 
@@ -62,9 +89,10 @@
 <section class="screen" id="characters" hidden>
   <div class="chs-page">
     <div class="page-head">
-      <button class="back" data-go="gamemenu">← Back</button>
+      <button class="back" id="chs-back" data-go="gamemenu">← Back</button>
       <h2>Choose your characters</h2>
     </div>
+    <p class="chs-pad-help">🎮 D-pad or left stick moves · A picks a character, then A on a spot puts them there · X resets a spot to Human · Start goes on</p>
     <div id="chs-select"></div>
     <div class="page-foot"><button class="big primary" id="chs-continue">▶ To the coin toss</button></div>
   </div>
@@ -98,6 +126,7 @@
 <!-- Play-call sheet: slides up over the 3D view while the teams huddle -->
 <div class="call-sheet" id="call-sheet" hidden>
   <div id="cs-calls">
+    <div class="cs-who" id="cs-who" hidden></div>
     <div class="cs-coach"><button class="cs-coach-btn" id="cs-flip" title="Mirror every play to the other side of the field" aria-pressed="false">↔ Flip play</button> <button class="cs-coach-btn" id="cs-coach" data-coach>✏️ Coach’s Call: draw your own</button> <button class="cs-coach-btn" id="cs-punt" hidden>🦶 Punt</button> <button class="cs-coach-btn" id="cs-fg" hidden>🥅 Field goal</button></div>
     <div class="cs-carousel">
       <button class="cs-arrow" id="cs-prev" title="Previous set (←)">‹</button>
@@ -105,6 +134,7 @@
       <button class="cs-arrow" id="cs-next" title="Next set (→)">›</button>
     </div>
   </div>
+  <div class="cs-legend" id="cs-legend">◀ ▶ pick a play · ▲ ▼ or LB RB more plays · A call it · Y flip · X punt · B field goal · Start pause</div>
   <!-- Kickoffs, and the CPU's punts and field goals: nothing to pick, just start it -->
   <div id="cs-kick" hidden>
     <p id="cs-kick-text"></p>

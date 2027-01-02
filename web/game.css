@@ -343,3 +343,18 @@ dialog.cc::backdrop { background: rgba(23, 51, 107, .45); }
 .ph-positions { overflow: auto; padding: 8px; }
 
 .chs-face svg { width: 100%; height: 100%; display: block; pointer-events: none; }
+
+/* How to pick characters with a controller, once one has been used */
+.chs-pad-help { display: none; width: fit-content; margin: 12px auto 0; padding: 6px 16px; border-radius: 999px; text-align: center; font-weight: 700; color: #fff; background: var(--ink); }
+.has-pad .chs-pad-help { display: block; }
+
+/* Couch mode: controller highlight, turn banner, button legend, controller slots */
+.pad-focus { outline: 5px solid #ffd23f !important; outline-offset: 3px; }
+.cs-card.pad-on { transform: translateY(-4px) scale(1.03); box-shadow: 0 0 0 3px var(--rim), 0 0 0 9px #ffd23f, 0 10px 0 3px rgba(23, 51, 107, .14); }
+.cs-who { text-align: center; font-size: 22px; font-weight: 700; color: var(--ink); margin: 0 0 6px; }
+.cs-who[hidden], .cs-legend[hidden], .couch-pad[hidden], #couch-warn:empty { display: none !important; }
+.cs-legend { text-align: center; font-size: 14px; font-weight: 700; color: var(--ink-soft); margin-top: 4px; }
+.couch-pads { display: flex; gap: 12px; justify-content: center; margin: 0 0 12px; flex-wrap: wrap; }
+.couch-pad { font-size: 17px; font-weight: 700; color: var(--ink); background: #fff; border-radius: 999px; padding: 6px 16px; border: 3px solid #b9dcf5; }
+.couch-pad.ready { border-color: #2fc244; color: #1a7d28; }
+#couch-warn { color: var(--red); font-weight: 700; }
