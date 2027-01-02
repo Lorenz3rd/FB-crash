@@ -871,7 +871,8 @@ function padsChanged() {
 // ---- steering players during a play (web/padplay.ts has the buttons, src/sim/live.ts the moves)
 
 const PAD_COLOR: Record<PassButton, string> = { a: '#2e9e3e', b: '#d32f2f', x: '#1976d2', y: '#d99a00', rb: '#4a5568' };
-const SEAT_COLOR = ['#1565c0', '#c2185b'];
+/** Ring around the controlled player, for Player 1 and Player 2. */
+const SEAT_COLOR = ['#0a5cff', '#ff1f8f'];
 /** Pulled-back camera, switched with D-pad down during a play. */
 let zoomedOut = false;
 /** Which sides of this snap a person plays. */
@@ -887,13 +888,12 @@ function couchSession(play: LivePlay<Recorded>, before: Game, snap: Snap): LiveS
       const player = new PadPlayer(side);
       const sticks = () => (seatPads[seat] === null ? null : (pads?.sticks(seatPads[seat]!) ?? null));
       player.prime(sticks());
-      return { side, seat, player, sticks, label: twoPlayer() ? `P${seat + 1}` : 'YOU', color: SEAT_COLOR[seat], zoom: true };
-    })
-    .sort((a, b) => a.seat - b.seat);
+      return { side, seat, player, sticks, zoom: true };
+    });
   const offense = people.find((p) => p.side === 'off');
   return {
     play,
-    badges: Object.fromEntries(people.map((p) => [p.side, { label: p.label, color: p.color }])),
+    rings: Object.fromEntries(people.map((p) => [p.side, SEAT_COLOR[p.seat]])),
     poll(info, facing) {
       for (const p of people) {
         const s = p.sticks();

@@ -1053,8 +1053,8 @@ export interface LiveSession {
   poll(info: LiveInfo, facing: 1 | -1): void;
   /** Inputs for the next tick. */
   inputs(info: LiveInfo, facing: 1 | -1): Partial<Record<LiveSide, LiveInput>>;
-  /** Name and color of the marker over each side's controlled player. */
-  badges: Partial<Record<LiveSide, { label: string; color: string }>>;
+  /** Color of the ring around each side's controlled player. */
+  rings: Partial<Record<LiveSide, string>>;
   /** Button to show over each receiver the passer can throw to. */
   buttons(info: LiveInfo): { id: string; label: string; color: string }[];
   /** Draw the routes before the snap. */
@@ -2588,8 +2588,8 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   /** Speed of a live play. A touch under real time, so there's time to read it and react. */
   const LIVE_SPEED = 0.85;
 
-  /** A round (button) or arrow-shaped (player marker) badge that always faces the camera. */
-  function badge(label: string, color: string, arrow: boolean) {
+  /** A round controller button that always faces the camera. */
+  function badge(label: string, color: string) {
     const cv = document.createElement('canvas');
     cv.width = cv.height = 128;
     const g = cv.getContext('2d')!;
@@ -2597,23 +2597,14 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     g.strokeStyle = '#ffffff';
     g.fillStyle = color;
     g.beginPath();
-    if (arrow) {
-      g.moveTo(8, 8);
-      g.lineTo(120, 8);
-      g.lineTo(120, 78);
-      g.lineTo(86, 78);
-      g.lineTo(64, 118);
-      g.lineTo(42, 78);
-      g.lineTo(8, 78);
-      g.closePath();
-    } else g.arc(64, 64, 54, 0, Math.PI * 2);
+    g.arc(64, 64, 54, 0, Math.PI * 2);
     g.fill();
     g.stroke();
     g.fillStyle = '#ffffff';
-    g.font = `800 ${[76, 50, 42][Math.min(label.length, 3) - 1]}px system-ui, sans-serif`;
+    g.font = `800 ${label.length > 1 ? 50 : 76}px system-ui, sans-serif`;
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.fillText(label, 64, arrow ? 46 : 68);
+    g.fillText(label, 64, 68);
     const map = new THREE.CanvasTexture(cv);
     map.colorSpace = THREE.SRGBColorSpace;
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, depthTest: false, depthWrite: false, toneMapped: false, fog: false }));
@@ -2632,7 +2623,13 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     return m;
   };
   const v2 = (x: number, y: number) => new THREE.Vector2(x, y);
-  const markers = new Map<LiveSide, { arrow: THREE.Sprite; ring: THREE.Mesh }>();
+  const rings = new Map<LiveSide, THREE.Mesh>();
+  /** The bold ring around a controlled player: his person's color with a white edge. */
+  const playerRing = (color: string) => {
+    const ring = paint(new THREE.RingGeometry(0.75, 1.15, 48), color, 1);
+    ring.add(new THREE.Mesh(new THREE.RingGeometry(1.15, 1.25, 48), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthWrite: false })));
+    return ring;
+  };
   const buttonBadges = new Map<string, THREE.Sprite>();
   const artLines: THREE.Mesh[] = [];
   const landingRing = live ? paint(new THREE.RingGeometry(0.75, 1, 32), 0xffe23d, 0.9) : null;
@@ -2642,11 +2639,8 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     disposeTree(o);
   };
   function clearLive() {
-    for (const m of markers.values()) {
-      drop(m.arrow);
-      drop(m.ring);
-    }
-    markers.clear();
+    for (const r of rings.values()) drop(r);
+    rings.clear();
     for (const b of buttonBadges.values()) drop(b);
     buttonBadges.clear();
     for (const l of artLines.splice(0)) drop(l);
@@ -2671,20 +2665,16 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   }
 
   const METER_TEXT = { ready: 'Aim with the left stick, A to start', power: 'A to set the power', accuracy: 'A on the green mark', done: '' };
-  /** Player markers, buttons over the receivers, the landing spot, play art, kick meter and play clock. */
+  /** Rings around the controlled players, buttons over the receivers, the landing spot, play art, kick meter and play clock. */
   function drawLive(s: LiveSession, info: LiveInfo) {
     for (const side of ['off', 'def'] as const) {
-      const look = s.badges[side];
-      if (!look) continue;
-      let m = markers.get(side);
-      if (!m) markers.set(side, (m = { arrow: badge(look.label, look.color, true), ring: paint(new THREE.RingGeometry(0.62, 0.85, 32), look.color, 0.95) }));
+      const color = s.rings[side];
+      if (!color) continue;
+      let ring = rings.get(side);
+      if (!ring) rings.set(side, (ring = playerRing(color)));
       const c = chars.get(info.control[side]?.id ?? '');
-      m.arrow.visible = m.ring.visible = !!c;
-      if (!c) continue;
-      const { x, z } = c.root.position;
-      m.ring.position.set(x, 0.06, z);
-      m.arrow.position.set(x, BODY.height + 1.1, z);
-      m.arrow.scale.setScalar(1.1);
+      ring.visible = !!c;
+      if (c) ring.position.set(c.root.position.x, 0.06, c.root.position.z);
     }
     const shown = new Set<string>();
     for (const b of s.buttons(info)) {
@@ -2692,7 +2682,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
       if (!c) continue;
       shown.add(b.id);
       let sp = buttonBadges.get(b.id);
-      if (!sp) buttonBadges.set(b.id, (sp = badge(b.label, b.color, false)));
+      if (!sp) buttonBadges.set(b.id, (sp = badge(b.label, b.color)));
       sp.visible = true;
       sp.position.set(c.root.position.x, BODY.height + 1, c.root.position.z);
       // Bigger the further off he is, so a deep receiver's button can still be read.
