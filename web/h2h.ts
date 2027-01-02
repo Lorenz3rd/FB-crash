@@ -25,6 +25,7 @@ import QRCode from 'qrcode';
 import { openRelay } from './relay';
 import { lookOf, renderCharacterSelect } from './charselect';
 import type { GameView, HuddleSpec, TeamColors } from './replay3d';
+import type { Scoreboard } from './scoreboard';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 type Screen = 'lobby' | 'offline' | 'characters' | 'toss' | 'game' | 'final';
@@ -85,8 +86,6 @@ const isEx = (g: Game): g is ex.ExState => 'quarter' in g;
 let game: Game = newGame('home', config.mode);
 /** Per-character stats for the game in progress. */
 let box: BoxScore = newBoxScore();
-/** The last big thing that happened (score, kick, turnover, end of a quarter), shown in the 3D view's score pill. */
-let note = '';
 /** Plays called for the next snap, by team. */
 let calls: Partial<Record<TeamId, OffensivePlay | DefensivePlay>> = {};
 let running = false;
@@ -381,7 +380,6 @@ function startGame(first: TeamId) {
   // `first` receives the opening kickoff (Exhibition) or gets the ball first (Quick Crash).
   game = config.kind === 'exhibition' ? ex.newGame(first, config.mode, config.quarterMinutes) : newGame(first, config.mode);
   box = newBoxScore();
-  note = '';
   calls = {};
   running = false;
   lastText = undefined;
@@ -491,6 +489,12 @@ const sideColors = (s: Game) => ({ off: colorsOf(byTeam(s.offense)), def: colors
 
 const kickoffDue = (s: Game) => isEx(s) && s.phase === 'kickoff' && !s.over;
 
+/** The TV-style score graphic over the field. `down` replaces the down and distance, for kicks. */
+const scoreboard = (state: Game, down = kickoffDue(state) ? 'Kickoff' : downAndDistance(state)): Scoreboard => {
+  const team = (t: TeamId) => ({ name: byTeam(t).name, score: state.score[t], color: colorsOf(byTeam(t)).jersey });
+  return { home: team('home'), away: team('away'), ...(isEx(state) ? { quarter: `Q${state.quarter}`, time: ex.clockText(state.clock) } : {}), down, offense: state.offense };
+};
+
 function huddleSpec(state: Game, flip: boolean): HuddleSpec {
   return {
     ballX: state.ballOn,
@@ -498,7 +502,7 @@ function huddleSpec(state: Game, flip: boolean): HuddleSpec {
     colors: sideColors(state),
     flip,
     firstDownX: kickoffDue(state) ? undefined : state.lineToGain,
-    hud: `${note ? `${note}   ·   ` : ''}${scoreLine(state)}   ·   ${kickoffDue(state) ? 'Kickoff' : `${downAndDistance(state)} at ${spotFor(state.ballOn, state.offense)}`}`,
+    hud: scoreboard(state),
   };
 }
 
@@ -540,8 +544,7 @@ async function runKick(type: KickType) {
     return;
   }
   broadcast();
-  const verb = { kickoff: 'kicks off', punt: 'punts', fieldgoal: `tries a ${result.distance}-yard field goal` }[type];
-  await showSnap(result, before, `${kicker.name} ${verb}`);
+  await showSnap(result, before, scoreboard(before, { kickoff: 'Kickoff', punt: 'Punt', fieldgoal: 'Field goal' }[type]));
 }
 
 async function runSnap() {
@@ -567,11 +570,11 @@ async function runSnap() {
   }
   calls = {};
   broadcast();
-  await showSnap(result, before, `${offTeam.name}: ${offPlay.name}  vs  ${defTeam.name}: ${defPlay.name}   ·   ${downAndDistance(before)}`);
+  await showSnap(result, before, scoreboard(before));
 }
 
 /** Run a finished play or kick in the 3D view, then count it. */
-async function showSnap(result: Recorded, before: Game, hud: string) {
+async function showSnap(result: Recorded, before: Game, hud: Scoreboard) {
   let v: GameView;
   try {
     v = await openView();
@@ -590,20 +593,16 @@ async function showSnap(result: Recorded, before: Game, hud: string) {
   });
 }
 
-const QUARTER_END = ['', 'End of the 1st quarter.', 'Halftime.', 'End of the 3rd quarter.', 'Final.'];
-
 function afterSnap(before: Game, result: Recorded) {
   if (phase !== 'game') return;
   const off = lineups(byTeam(before.offense).roster).off;
   const def = lineups(byTeam(other(before.offense)).roster).def;
-  note = '';
   if (isEx(before)) {
     const kick = 'kickT' in result;
     const { state, outcome } = kick ? ex.applyKick(before, result as KickResult) : ex.applyPlay(before, result as PlayResult);
     box = kick ? addKick(box, before.offense, off, def, result as KickResult) : addPlay(box, before.offense, off, def, result as PlayResult);
     game = state;
     lastText = outcome.text;
-    note = [outcome.change ? outcome.text : '', outcome.quarterEnded ? QUARTER_END[outcome.quarterEnded] : ''].filter(Boolean).join(' ');
   } else {
     const { state, outcome } = applyPlay(before, result as PlayResult);
     box = addPlay(box, before.offense, off, def, result as PlayResult);
