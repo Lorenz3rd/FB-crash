@@ -55,20 +55,16 @@ body.r3-open { overflow: hidden; }
 .r3-log:empty { display: none; }
 /* Live play (Couch mode): the camera stays behind the play, so there's nothing to choose. */
 .replay3d.steer .r3-bar label, .replay3d.steer .r3-log { display: none; }
-.r3-hints, .r3-meter { position: absolute; left: 50%; transform: translateX(-50%); pointer-events: none; color: #fff; font: 600 14px/1.5 system-ui, sans-serif; }
-.r3-hints { bottom: 12px; display: grid; gap: 6px; justify-items: center; width: max-content; max-width: 96vw; }
-.r3-hints > div { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 14px; background: rgba(15, 24, 15, .78); padding: 6px 12px; border-radius: 8px; }
-.r3-hints span b { display: inline-block; min-width: 1.5em; text-align: center; padding: 0 5px; border-radius: 5px; background: rgba(255, 255, 255, .2); }
-.r3-hints .r3-who { padding: 0 8px; border-radius: 5px; }
-.r3-hints .r3-snap { background: #c62828; padding: 4px 12px; border-radius: 8px; font-size: 16px; }
-.r3-meter { bottom: 96px; width: min(440px, 86vw); text-align: center; text-shadow: 0 1px 3px #000; }
+.r3-snap, .r3-meter { position: absolute; left: 50%; transform: translateX(-50%); pointer-events: none; color: #fff; font: 600 14px/1.5 system-ui, sans-serif; }
+.r3-snap { bottom: 16px; background: #c62828; padding: 4px 12px; border-radius: 8px; font-size: 16px; }
+.r3-meter { bottom: 28px; width: min(440px, 86vw); text-align: center; text-shadow: 0 1px 3px #000; }
 .r3-meter > div { position: relative; height: 24px; margin-bottom: 6px; border: 2px solid #fff; border-radius: 6px; background: linear-gradient(90deg, #2e5d34 0 12%, #2f7bd0 12%, #f4c430 72%, #d64532); }
 .r3-meter i { position: absolute; top: -4px; bottom: -4px; }
 .r3-meter .mark { left: 10%; width: 4%; background: #37e05a; }
 .r3-meter .power { width: 3px; background: #111; }
 .r3-meter .bar { width: 5px; margin-left: -2px; background: #fff; box-shadow: 0 0 5px #000; }
 .r3-meter span { display: block; min-height: 1.5em; }
-.r3-hints[hidden], .r3-meter[hidden], .r3-meter i[hidden] { display: none; }
+.r3-snap[hidden], .r3-meter[hidden], .r3-meter i[hidden] { display: none; }
 
 /* ---- play designer */
 .dz-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }

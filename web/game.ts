@@ -13,7 +13,6 @@ import {
   GameMode,
   KickResult,
   KickType,
-  LiveInfo,
   LivePlay,
   LiveSide,
   OffensivePlay,
@@ -44,7 +43,7 @@ import { initDefDesigner } from './defdesigner';
 import type { GameView, HuddleSpec, LiveSession, TeamColors } from './replay3d';
 import { GamepadInput, PadButton, startGamepads } from './gamepad';
 import { clearFocus, focusOn, padNavigate } from './padnav';
-import { HINTS, PadPlayer, passButtons, PassButton, PRESNAP_HINTS } from './padplay';
+import { PadPlayer, passButtons, PassButton } from './padplay';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -922,12 +921,6 @@ function couchSession(play: LivePlay<Recorded>, before: Game, snap: Snap): LiveS
       if (!offense || !(context === 'passer' || (context === 'presnap' && (!twoPlayer() || offense.player.showArt)))) return [];
       return passButtons(info.receivers).map(({ receiver, button }) => ({ id: receiver.id, label: button.toUpperCase(), color: PAD_COLOR[button] }));
     },
-    hints: (info: LiveInfo) =>
-      people.flatMap((p) => {
-        const context = info.control[p.side]?.context;
-        const items = !context ? [] : context === 'presnap' ? PRESNAP_HINTS[p.side] : HINTS[context];
-        return items.length ? [{ label: p.label, color: p.color, items }] : [];
-      }),
     showArt: () => !!offense?.player.showArt,
     wide: () => zoomedOut,
     onResult(result) {

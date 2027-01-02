@@ -33,7 +33,7 @@ Plug in or pair Xbox controllers (USB or Bluetooth; any controller the browser r
 - **Two players:** Player 1 is the home team, Player 2 the away team. Each call comes from that player's own controller. The offense calls first and its pick is hidden while the defense calls. The toss winner chooses receive or defer.
 - **Characters:** the same character select as the other modes, before the coin toss. **A** picks a character and **A** on a spot puts them there, **X** puts a Human back, **Start** goes on. Either controller can change either team. (The roster stat editor is left out.)
 
-Plays are played, not watched: each person steers one player at a time with Madden's Xbox layout. The marker and ring show who you have, and the strip along the bottom shows what the buttons do right now.
+Plays are played, not watched: each person steers one player at a time with Madden's Xbox layout. The marker and ring show who you have.
 
 | When | Controls |
 | --- | --- |

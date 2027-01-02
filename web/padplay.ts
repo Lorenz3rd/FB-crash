@@ -26,24 +26,6 @@ export function passButtons<T>(receivers: readonly T[]): { receiver: T; button: 
   return receivers.slice(0, 5).map((receiver, i) => ({ receiver, button: layout[i] }));
 }
 
-/** What the buttons do right now, for the strip along the bottom of the screen. */
-export const HINTS: Record<LiveContext, [string, string][]> = {
-  presnap: [],
-  wait: [['Left stick', 'get ready to run']],
-  passer: [['Receiver button', 'tap lob, hold bullet'], ['Left stick', 'move, lead the throw'], ['RT', 'scramble'], ['Click RS', 'throw it away']],
-  runner: [['RT', 'sprint'], ['Right stick', 'juke, truck, dead leg'], ['B', 'spin'], ['A', 'stiff arm'], ['Y', 'hurdle'], ['X', 'slide, hold to dive'], ['LB', 'pitch'], ['RB', 'protect ball']],
-  target: [['Left stick', 'go get it'], ['A', 'possession catch'], ['X', 'catch and run'], ['Y', 'aggressive catch']],
-  pursuit: [['RT', 'sprint'], ['B', 'switch player'], ['A', 'wrap up'], ['X', 'dive'], ['RS up', 'hit stick'], ['RS down', 'cut stick'], ['RB', 'strip'], ['LB', 'assist']],
-  engaged: [['Right stick', 'side: swim, up: rip, down: bull rush'], ['Y', 'hands up'], ['B', 'switch player']],
-  ball: [['Y', 'intercept'], ['X', 'swat'], ['A', 'play the receiver'], ['B', 'switch player']],
-  kicker: [['Left stick', 'aim'], ['A', 'start, set power, set accuracy']],
-  returner: [['Left stick', 'get under it'], ['Y', 'fair catch']],
-};
-export const PRESNAP_HINTS = {
-  off: [['A', 'snap the ball'], ['LT', 'show the play']] as [string, string][],
-  def: [['B', 'switch player'], ['Left stick', 'move']] as [string, string][],
-};
-
 type Flick = 'up' | 'down' | 'left' | 'right';
 
 /** One player's controller over a play. Call poll() every screen frame and take() every sim tick. */

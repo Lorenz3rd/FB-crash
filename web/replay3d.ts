@@ -1056,8 +1056,6 @@ export interface LiveSession {
   badges: Partial<Record<LiveSide, { label: string; color: string }>>;
   /** Button to show over each receiver the passer can throw to. */
   buttons(info: LiveInfo): { id: string; label: string; color: string }[];
-  /** Button help along the bottom, one line per person. */
-  hints(info: LiveInfo): { label: string; color: string; items: [string, string][] }[];
   /** Draw the routes before the snap. */
   showArt(): boolean;
   /** Pulled-back camera. */
@@ -1258,7 +1256,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     <div class="r3-stage"></div>
     <div class="r3-hud" hidden></div>
     <div class="r3-meter" hidden><div><i class="mark"></i><i class="power"></i><i class="bar"></i></div><span></span></div>
-    <div class="r3-hints" hidden></div>
+    <div class="r3-snap" hidden></div>
     <div class="r3-log"></div>`;
   document.body.append(overlay);
   const q = <T extends HTMLElement>(sel: string) => overlay.querySelector(sel) as T;
@@ -1282,7 +1280,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   const logEl = q<HTMLDivElement>('.r3-log');
   const hudEl = q<HTMLDivElement>('.r3-hud');
   const meterEl = q<HTMLDivElement>('.r3-meter');
-  const hintsEl = q<HTMLDivElement>('.r3-hints');
+  const snapEl = q<HTMLDivElement>('.r3-snap');
   if (opts.closeLabel) q<HTMLButtonElement>('[data-a=close]').textContent = opts.closeLabel;
   const setHud = (text?: string) => {
     hudEl.textContent = text ?? '';
@@ -2500,7 +2498,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
         for (const side of ['off', 'def'] as const) {
           const me = chars.get(liveInfo?.control[side]?.id ?? '')?.root.position;
           if (!me) continue;
-          on.x = Math.min(on.x, Math.max(me.x + 6, result && isKick(result) ? -Infinity : ballX - 12));
+          on.x = Math.min(on.x, Math.max(me.x + 2, result && isKick(result) ? -Infinity : ballX - 12));
           on.z += (me.z - on.z) * 0.35;
         }
         if (liveInfo?.meter) on.x -= 4; // the kicker's run-up
@@ -2651,8 +2649,7 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     if (landingRing) landingRing.visible = false;
     if (aimArrow) aimArrow.visible = false;
     meterEl.hidden = true;
-    hintsEl.hidden = true;
-    hintText = '';
+    snapEl.hidden = true;
   }
   /** A route painted on the turf as a ribbon. */
   function ribbon(points: { x: number; y: number }[]) {
@@ -2669,9 +2666,8 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
     }
   }
 
-  let hintText = '';
   const METER_TEXT = { ready: 'Aim with the left stick, A to start', power: 'A to set the power', accuracy: 'A on the green mark', done: '' };
-  /** Player markers, buttons over the receivers, the landing spot, play art, kick meter and button help. */
+  /** Player markers, buttons over the receivers, the landing spot, play art, kick meter and play clock. */
   function drawLive(s: LiveSession, info: LiveInfo) {
     for (const side of ['off', 'def'] as const) {
       const look = s.badges[side];
@@ -2727,28 +2723,9 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
       meterEl.querySelector('span')!.textContent = METER_TEXT[m.phase];
     }
 
-    const lines = s.hints(info);
-    const clock = info.playClock !== undefined && info.playClock < 10 ? `Snap it! ${Math.ceil(info.playClock)}` : '';
-    const key = JSON.stringify([lines, clock]);
-    if (key !== hintText) {
-      hintText = key;
-      const el = (tag: string, text = '', cls = '') => Object.assign(document.createElement(tag), { textContent: text, className: cls });
-      hintsEl.replaceChildren();
-      if (clock) hintsEl.append(el('b', clock, 'r3-snap'));
-      for (const l of lines) {
-        const row = el('div');
-        const who = el('b', l.label, 'r3-who');
-        who.style.background = l.color;
-        row.append(who);
-        for (const [btn, what] of l.items) {
-          const item = el('span');
-          item.append(el('b', btn), ` ${what}`);
-          row.append(item);
-        }
-        hintsEl.append(row);
-      }
-    }
-    hintsEl.hidden = !lines.length && !clock;
+    // The play clock, once it's nearly out.
+    snapEl.hidden = info.playClock === undefined || info.playClock >= 10;
+    if (!snapEl.hidden) snapEl.textContent = `Snap it! ${Math.ceil(info.playClock!)}`;
   }
 
   /** Which way the camera looks: downfield behind the offense, or from behind a returner a person is steering. */
