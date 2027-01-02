@@ -29,7 +29,7 @@ import {
 import { playbookFor } from '../src/game/playbook';
 import { flipPlay, fieldFor } from '../src/sim';
 import { callSets, CallSet, describe, drawDefense, drawOffense, setCardMode } from './playcards';
-import { applyPlay, downAndDistance, GameState, newGame, other, PlayOutcome, spotName, TeamId, winner } from '../src/game/quickcrash';
+import { applyPlay, downAndDistance, GameState, newGame, other, PlayOutcome, TeamId, winner } from '../src/game/quickcrash';
 import * as ex from '../src/game/exhibition';
 import { defaultTeam, lineups, swapPositions, Team } from '../src/game/team';
 import { makePicker, renderPositions } from './positions-ui';
@@ -42,6 +42,7 @@ import { GAME_THEME, initDesigner } from './designer';
 import { initDefDesigner } from './defdesigner';
 import type { GameView, HuddleSpec, LiveSession, TeamColors } from './replay3d';
 import { GamepadInput, PadButton, startGamepads } from './gamepad';
+import type { Scoreboard } from './scoreboard';
 import { clearFocus, focusOn, padNavigate } from './padnav';
 import { PadPlayer, passButtons, PassButton } from './padplay';
 
@@ -246,13 +247,10 @@ type Game = GameState | ex.ExState;
 const isEx = (g: Game): g is ex.ExState => 'quarter' in g;
 let game: Game = newGame('home');
 let busy = false;
-/** The last big thing that happened (score, kick, turnover, end of a quarter), shown in the 3D view's score pill. */
-let note = '';
 /** Per-character stats for the game in progress. */
 let box: BoxScore = newBoxScore();
 
 function startGame(first: TeamId) {
-  note = '';
   if (kind === 'exhibition') {
     game = ex.newGame(first, mode, quarterMinutes); // `first` receives the opening kickoff
   } else game = newGame(first, mode);
@@ -272,14 +270,6 @@ function startGame(first: TeamId) {
       alert(`Could not open the 3D view: ${(err as Error).message}`);
       show('home');
     });
-}
-
-/** "your 20", "the CPU's 35" or "midfield", from the user's point of view. */
-function spotFor(ballOn: number, offense: TeamId) {
-  const n = spotName(ballOn, game.mode);
-  if (n === 'Midfield') return 'midfield';
-  const own = n.startsWith('Own');
-  return `${possessive(own ? offense : other(offense))} ${n.split(' ')[1]}`;
 }
 
 // ---------------------------------------------------------------- running a play
@@ -342,6 +332,12 @@ const lineupFor = (state: Game) => {
 const scoreLine = (state: Game) =>
   `${isEx(state) ? `${ex.clockLine(state)}  ·  ` : ''}${TEAM_NAME.home.toUpperCase()} ${state.score.home}  ·  ${TEAM_NAME.away.toUpperCase()} ${state.score.away}`;
 
+/** The TV-style score graphic over the field. `down` replaces the down and distance, for kicks. */
+const scoreboard = (state: Game, down = isEx(state) && state.phase === 'kickoff' ? 'Kickoff' : downAndDistance(state)): Scoreboard => {
+  const team = (t: TeamId) => ({ name: TEAM_NAME[t], score: state.score[t], color: TEAM_COLORS[t].jersey });
+  return { home: team('home'), away: team('away'), ...(isEx(state) ? { quarter: `Q${state.quarter}`, time: ex.clockText(state.clock) } : {}), down, offense: state.offense };
+};
+
 function huddleSpec(state: Game, flip: boolean): HuddleSpec {
   return {
     ballX: state.ballOn,
@@ -349,7 +345,7 @@ function huddleSpec(state: Game, flip: boolean): HuddleSpec {
     colors: { off: TEAM_COLORS[state.offense], def: TEAM_COLORS[other(state.offense)] },
     flip,
     firstDownX: isEx(state) && state.phase === 'kickoff' ? undefined : state.lineToGain,
-    hud: `${note ? `${note}   ·   ` : ''}${scoreLine(state)}   ·   ${isEx(state) && state.phase === 'kickoff' ? 'Kickoff' : `${downAndDistance(state)} at ${spotFor(state.ballOn, state.offense)}`}`,
+    hud: scoreboard(state),
   };
 }
 
@@ -381,13 +377,11 @@ async function callPlay(userPlay: OffensivePlay | DefensivePlay) {
   const seed = 1 + Math.floor(Math.random() * 999999);
   const opts = { seed, record: true, lineOfScrimmage: game.ballOn, mode: game.mode };
   const result = couchPlayers ? startLivePlay(off, def, offPlay, defPlay, { ...opts, live: steeredSides() }) : simulatePlay(off, def, offPlay, defPlay, opts);
-  const offName = TEAM_NAME[game.offense];
-  const defName = TEAM_NAME[other(game.offense)];
-  await showPlay(result, `${offName}: ${offPlay.name}  vs  ${defName}: ${defPlay.name}   ·   ${downAndDistance(game)}`);
+  await showPlay(result, scoreboard(game));
 }
 
 /** Run a play or kick in the 3D view (already finished, or in Couch mode live with people steering), then count it. */
-async function showPlay(source: Recorded | LivePlay<Recorded>, hud: string) {
+async function showPlay(source: Recorded | LivePlay<Recorded>, hud: Scoreboard) {
   const before = game;
   const live = 'tick' in source ? source : null;
   const snap: Snap = { result: live ? live.snapshot() : (source as Recorded), before };
@@ -449,8 +443,7 @@ async function runKick(type: KickType) {
   // (Nobody steers the defense on a field goal, so the CPU's are just shown.)
   const live = couchPlayers > 0 && (type !== 'fieldgoal' || isHuman(game.offense));
   const result: KickResult | LivePlay<KickResult> = live ? startLiveKick(type, off, def, { ...opts, live: steeredSides() }) : simulateKick(type, off, def, opts);
-  const verb = { kickoff: 'kick off', punt: 'punt', fieldgoal: `try a ${ex.fieldGoalLength(game)}-yard field goal` }[type];
-  await showPlay(result, `${TEAM_NAME[game.offense]}: ${verb}`);
+  await showPlay(result, scoreboard(game, { kickoff: 'Kickoff', punt: 'Punt', fieldgoal: 'Field goal' }[type]));
 }
 $('cs-punt').onclick = () => runKick('punt');
 $('cs-fg').onclick = () => runKick('fieldgoal');
@@ -473,13 +466,10 @@ function afterPlay(snap: Snap) {
   showSheet(outcome);
 }
 
-const QUARTER_END = ['', 'End of the 1st quarter.', 'Halftime.', 'End of the 3rd quarter.', 'Final.'];
-
 function finishPlay({ before, result }: Snap): PlayOutcome | ex.ExOutcome {
   const off = rosters[before.offense].off;
   const def = rosters[other(before.offense)].def;
   busy = false;
-  note = '';
   if (!isEx(before)) {
     const { state, outcome } = applyPlay(before, result as PlayResult);
     box = addPlay(box, before.offense, off, def, result as PlayResult);
@@ -490,7 +480,6 @@ function finishPlay({ before, result }: Snap): PlayOutcome | ex.ExOutcome {
   const { state, outcome } = kick ? ex.applyKick(before, result) : ex.applyPlay(before, result);
   box = kick ? addKick(box, before.offense, off, def, result) : addPlay(box, before.offense, off, def, result);
   game = state;
-  note = [outcome.change ? outcome.text : '', outcome.quarterEnded ? QUARTER_END[outcome.quarterEnded] : ''].filter(Boolean).join(' ');
   return outcome;
 }
 

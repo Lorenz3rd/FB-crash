@@ -19,6 +19,7 @@ import { BODY, fieldFor, FieldSpec, GameMode } from '../src/sim';
 let F: FieldSpec = fieldFor('7v7');
 import { buildCues, createAudio } from './audio';
 import { Action, choreograph, Choreography, coastAt, strideAdvance, strideLength, isKick, looseBallAt, PRE_SNAP, Ragdoll, ragdollAt, Recorded } from './anim';
+import { drawScoreboard, Scoreboard } from './scoreboard';
 import { hasModel, instantiateModel, preloadModels } from './models';
 import { buildOf, widthOf } from '../src/game/characters';
 import { HUMAN, kindOf } from '../src/game/characters';
@@ -1008,8 +1009,8 @@ export interface Replay3DOptions {
   colors?: Partial<Record<'off' | 'def', TeamColors>>;
   /** Draw a yellow first-down line at this ball spot. */
   firstDownX?: number;
-  /** A line of text shown at the top of the field, like a TV score bug. */
-  hud?: string;
+  /** Shown at the top of the field: the scoreboard, or a line of text. */
+  hud?: string | Scoreboard;
   /** Live game view: shows a "Pause" button in the top left that freezes the action and calls this. */
   onPause?: () => void;
   /** Camera to start with (default broadcast). */
@@ -1030,14 +1031,14 @@ export interface HuddleSpec {
   /** The other team has the ball next: the next play's coordinates are the field turned around. */
   flip?: boolean;
   firstDownX?: number;
-  hud?: string;
+  hud?: string | Scoreboard;
 }
 
 /** Options for one play run inside a live game view. */
 export interface LivePlayOptions {
   colors?: Partial<Record<'off' | 'def', TeamColors>>;
   firstDownX?: number;
-  hud?: string;
+  hud?: string | Scoreboard;
   /** Called once the play and its after-whistle moment have finished. */
   onDone?: () => void;
 }
@@ -1282,9 +1283,12 @@ function createView(opts: Replay3DOptions, live: boolean): GameView {
   const meterEl = q<HTMLDivElement>('.r3-meter');
   const snapEl = q<HTMLDivElement>('.r3-snap');
   if (opts.closeLabel) q<HTMLButtonElement>('[data-a=close]').textContent = opts.closeLabel;
-  const setHud = (text?: string) => {
-    hudEl.textContent = text ?? '';
-    hudEl.hidden = !text;
+  const setHud = (hud?: string | Scoreboard) => {
+    const board = typeof hud === 'object';
+    hudEl.classList.toggle('scoreboard', board);
+    if (board) drawScoreboard(hudEl, hud);
+    else hudEl.textContent = hud ?? '';
+    hudEl.hidden = !hud;
   };
   setHud(opts.hud);
   if (opts.camera) camSel.value = opts.camera;

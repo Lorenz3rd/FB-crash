@@ -161,6 +161,17 @@ body.game .page h3 { font-size: 20px; color: #fff; -webkit-text-stroke: 5px var(
 .replay3d.live .r3-bar button:hover, .replay3d.live .r3-bar select:hover { box-shadow: 0 0 0 2px var(--rim), 0 0 0 6px rgba(143, 216, 255, .6), 0 3px 0 2px var(--rim-dark); }
 .replay3d.live .r3-result, .replay3d.live .r3-bar label { color: var(--ink); font-size: 15px; }
 .replay3d.live .r3-hud { background: #fff; color: var(--ink); font-family: var(--font); font-weight: 700; font-size: 17px; border: 3px solid #fff; border-radius: 999px; box-shadow: 0 0 0 3px var(--ink), 0 5px 0 3px rgba(23, 51, 107, .3); }
+/* TV-style scoreboard (web/scoreboard.ts) */
+.replay3d.live .r3-hud.scoreboard { top: 68px; display: flex; align-items: stretch; height: 58px; padding: 0; overflow: hidden; background: #10213f; color: #fff; font-size: 24px; line-height: 1; border: 3px solid #fff; border-radius: 4px; box-shadow: 0 5px 14px rgba(0, 0, 0, .45); }
+.replay3d.live .r3-hud.scoreboard[hidden] { display: none; }
+.scoreboard > span { display: flex; align-items: center; justify-content: center; padding: 0 16px; }
+.scoreboard .sb-team { display: block !important; max-width: 11em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 52px; text-transform: uppercase; letter-spacing: .5px; }
+.scoreboard .sb-score { min-width: 60px; padding: 0 10px; font-size: 36px; font-variant-numeric: tabular-nums; }
+.scoreboard .sb-time { gap: 10px; background: #f4f7fb; color: #10213f; font-variant-numeric: tabular-nums; }
+.scoreboard .sb-quarter { font-size: 18px; color: #4a5c7d; }
+.scoreboard .sb-clock { min-width: 2.2em; text-align: center; }
+.scoreboard .sb-down { min-width: 120px; }
+@media (max-width: 800px) { .replay3d.live .r3-hud.scoreboard { height: 42px; font-size: 16px; } .scoreboard .sb-team { line-height: 36px; } .scoreboard > span { padding: 0 8px; } .scoreboard .sb-score { min-width: 36px; font-size: 24px; } .scoreboard .sb-down { min-width: 76px; } .scoreboard .sb-quarter { font-size: 13px; } }
 
 /* play-call sheet: a white bubble panel with a sky-blue rim, sliding up over the field */
 .call-sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; max-height: 62vh; overflow: hidden; color: var(--ink); font-family: var(--font);
