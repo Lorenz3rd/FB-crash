@@ -162,7 +162,7 @@ body.game .page h3 { font-size: 20px; color: #fff; -webkit-text-stroke: 5px var(
 .replay3d.live .r3-result, .replay3d.live .r3-bar label { color: var(--ink); font-size: 15px; }
 .replay3d.live .r3-hud { background: #fff; color: var(--ink); font-family: var(--font); font-weight: 700; font-size: 17px; border: 3px solid #fff; border-radius: 999px; box-shadow: 0 0 0 3px var(--ink), 0 5px 0 3px rgba(23, 51, 107, .3); }
 /* TV-style scoreboard (web/scoreboard.ts) */
-.replay3d.live .r3-hud.scoreboard { top: 68px; display: flex; align-items: stretch; height: 58px; padding: 0; overflow: hidden; background: #10213f; color: #fff; font-size: 24px; line-height: 1; border: 3px solid #fff; border-radius: 4px; box-shadow: 0 5px 14px rgba(0, 0, 0, .45); }
+.replay3d.live .r3-hud.scoreboard { top: 48px; z-index: 3; display: flex; align-items: stretch; height: 58px; padding: 0; overflow: hidden; background: #10213f; color: #fff; font-size: 24px; line-height: 1; border: 3px solid #fff; border-radius: 4px; box-shadow: 0 5px 14px rgba(0, 0, 0, .45); }
 .replay3d.live .r3-hud.scoreboard[hidden] { display: none; }
 .scoreboard > span { display: flex; align-items: center; justify-content: center; padding: 0 16px; }
 .scoreboard .sb-team { display: block !important; max-width: 11em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 52px; text-transform: uppercase; letter-spacing: .5px; }
