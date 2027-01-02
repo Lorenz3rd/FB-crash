@@ -278,7 +278,8 @@ const seedNow = () => 1 + Math.floor(Math.random() * 999999);
 const pick = <T>(list: T[]) => list[Math.floor(Math.random() * list.length)];
 
 
-type Snap = { result: Recorded; before: Game };
+/** `off` and `def` are the lineups it was run with (positions can be changed while it's on screen). */
+type Snap = { result: Recorded; before: Game; off: ReturnType<typeof lineups>['off']; def: ReturnType<typeof lineups>['def'] };
 /** The play on the field that hasn't been added to the game yet. */
 let pending: Snap | null = null;
 
@@ -384,7 +385,7 @@ async function callPlay(userPlay: OffensivePlay | DefensivePlay) {
 async function showPlay(source: Recorded | LivePlay<Recorded>, hud: Scoreboard) {
   const before = game;
   const live = 'tick' in source ? source : null;
-  const snap: Snap = { result: live ? live.snapshot() : (source as Recorded), before };
+  const snap: Snap = { result: live ? live.snapshot() : (source as Recorded), before, off: rosters[before.offense].off, def: rosters[other(before.offense)].def };
   pending = snap;
   let v: GameView;
   try {
@@ -466,9 +467,7 @@ function afterPlay(snap: Snap) {
   showSheet(outcome);
 }
 
-function finishPlay({ before, result }: Snap): PlayOutcome | ex.ExOutcome {
-  const off = rosters[before.offense].off;
-  const def = rosters[other(before.offense)].def;
+function finishPlay({ before, result, off, def }: Snap): PlayOutcome | ex.ExOutcome {
   busy = false;
   if (!isEx(before)) {
     const { state, outcome } = applyPlay(before, result as PlayResult);
@@ -635,21 +634,28 @@ let boxTeam: TeamId = 'home';
 let boxMode: 'paused' | 'final' = 'paused';
 
 let boxView: 'box' | 'positions' = 'box';
+/** Whose positions are being changed: the user's, or in a two-player game either player's. */
+let posTeam: TeamId = user;
+/** Positions changed since the pause menu opened. */
+let posChanged = false;
 const posPicker = makePicker(
-  (side, a, b) => swapPositions(teams[user], side, a, b),
+  (side, a, b) => {
+    if (swapPositions(teams[posTeam], side, a, b)) posChanged = true;
+  },
   () => renderBox(),
 );
 
 function renderBox() {
   const showPos = boxView === 'positions' && boxMode === 'paused';
+  if (boxMode === 'paused') $('bx-title').textContent = !showPos ? 'Paused · Box score' : busy ? 'Positions for the next play' : 'Paused · Positions';
   $('bx-body').hidden = showPos;
   $('bx-positions').hidden = !showPos;
   $('bx-pos').textContent = showPos ? '📊 Box score' : '🔀 Positions';
   if (showPos) {
-    $('bx-home').classList.remove('active');
-    $('bx-away').classList.remove('active');
+    $('bx-home').classList.toggle('active', twoPlayer() && posTeam === 'home');
+    $('bx-away').classList.toggle('active', twoPlayer() && posTeam === 'away');
     $('bx-score').textContent = scoreLine(game);
-    renderPositions($('bx-positions'), teams[user], posPicker.pending, posPicker.pick);
+    renderPositions($('bx-positions'), teams[posTeam], posPicker.pending, posPicker.pick);
     return;
   }
   $('bx-home').classList.toggle('active', boxTeam === 'home');
@@ -660,16 +666,18 @@ function renderBox() {
 
 function openBox(m: 'paused' | 'final') {
   boxMode = m;
-  $('bx-title').textContent = m === 'paused' ? 'Paused · Box score' : 'Final box score';
+  if (m === 'final') $('bx-title').textContent = 'Final box score';
   $('bx-close').textContent = m === 'paused' ? '▶ Resume' : '✕ Close';
   $('bx-quit').hidden = m !== 'paused';
-  $('bx-pos').hidden = m !== 'paused' || twoPlayer();
+  $('bx-pos').hidden = m !== 'paused';
   $('bx-crowd').hidden = m !== 'paused' || !view;
   renderCrowd();
   // A play already on screen was run with the current lineups, so positions change between plays only.
-  $<HTMLButtonElement>('bx-pos').disabled = busy;
-  $('bx-pos').title = busy ? 'Positions can be changed between plays' : '';
+  // (Couch mode allows it any time, and the change counts from the next play.)
+  $<HTMLButtonElement>('bx-pos').disabled = busy && !couchPlayers;
+  $('bx-pos').title = !busy ? '' : couchPlayers ? 'Changes start with the next play' : 'Positions can be changed between plays';
   boxView = 'box';
+  posChanged = false;
   posPicker.reset();
   boxEl.hidden = false;
   renderBox();
@@ -686,11 +694,38 @@ $('bx-crowd').onclick = () => {
 
 function closeBox() {
   boxEl.hidden = true;
-  if (boxMode === 'paused') view?.setPaused(false);
+  if (boxMode !== 'paused') return;
+  view?.setPaused(false);
+  if (posChanged && view && !busy && !game.over) {
+    // Between plays: line the huddle and the kicker's name up with the new positions.
+    view.huddle(huddleSpec(game, false));
+    showSheet(null);
+  }
+  posChanged = false;
 }
-$('bx-home').onclick = () => ((boxTeam = 'home'), (boxView = 'box'), renderBox());
-$('bx-away').onclick = () => ((boxTeam = 'away'), (boxView = 'box'), renderBox());
-$('bx-pos').onclick = () => ((boxView = boxView === 'box' ? 'positions' : 'box'), posPicker.reset(), renderBox());
+/** The two team buttons: that team's box score, or in a two-player game on the positions screen, its positions. */
+function boxTab(team: TeamId) {
+  if (boxView === 'positions' && twoPlayer()) {
+    posTeam = team;
+    posPicker.reset();
+  } else {
+    boxTeam = team;
+    boxView = 'box';
+  }
+  renderBox();
+}
+$('bx-home').onclick = () => boxTab('home');
+$('bx-away').onclick = () => boxTab('away');
+function togglePositions() {
+  boxView = boxView === 'box' ? 'positions' : 'box';
+  // Two players: whoever opened it starts on their own team.
+  posTeam = twoPlayer() && padSeat === 1 ? 'away' : user;
+  posPicker.reset();
+  renderBox();
+  const first = boxEl.querySelector<HTMLElement>('.pos-btn');
+  if (padSeen && boxView === 'positions' && first) focusOn(first);
+}
+$('bx-pos').onclick = togglePositions;
 $('bx-close').onclick = closeBox;
 $('bx-quit').onclick = () => {
   if (!confirm('Quit this game and go back to the home screen?')) return;
@@ -839,6 +874,8 @@ $('couch-start').onclick = () => {
 const seatPads: (number | null)[] = [null, null];
 /** A controller has been used, so show the button hints. */
 let padSeen = false;
+/** The seat of the controller that was pressed last. */
+let padSeat = 0;
 let pads: GamepadInput | null = null;
 
 function renderCouch() {
@@ -969,8 +1006,18 @@ function onPad(pad: number, btn: PadButton) {
     seatPads[seat] = pad;
     renderCouch();
   }
+  padSeat = seat;
   if (!boxEl.hidden) {
-    if (btn === 'b' || (btn === 'start' && boxMode === 'paused')) closeBox();
+    if (btn === 'b' && boxView === 'positions') {
+      // One step back: drop the picked spot, then leave the positions screen.
+      if (posPicker.pending) {
+        posPicker.reset();
+        renderBox();
+      } else {
+        togglePositions();
+        focusOn($('bx-pos'));
+      }
+    } else if (btn === 'b' || (btn === 'start' && boxMode === 'paused')) closeBox();
     else padNavigate(boxEl, btn);
     return;
   }
