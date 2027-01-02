@@ -17,6 +17,8 @@ export type Side = 'off' | 'def';
 const label = (r: PositionRow) => (r.kind && r.kind !== HUMAN ? kindOf(r.kind).name : r.name.split(' / ')[0]);
 
 export function renderPositions(into: HTMLElement, rows: PositionRow[], pending: { side: Side; slot: string } | null, onPick: (side: Side, slot: string) => void) {
+  // Keep a controller's highlight on the same row (web/padnav.ts).
+  const marked = [...into.querySelectorAll('.pos-btn')].findIndex((b) => b.classList.contains('pad-focus'));
   into.innerHTML = '';
   into.classList.add('pos-swap');
   const hint = Object.assign(document.createElement('p'), { className: 'tag pos-hint' });
@@ -45,6 +47,7 @@ export function renderPositions(into: HTMLElement, rows: PositionRow[], pending:
     cols.append(col);
   }
   into.append(hint, cols);
+  into.querySelectorAll('.pos-btn')[marked]?.classList.add('pad-focus');
 }
 
 /** Click handling shared by both screens: first tap selects, second tap on the same side swaps, same spot again cancels. */
